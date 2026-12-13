@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Artag Stream Deck</string>
+    <string name="title_activity_main">Artag Stream Deck</string>
+    <string name="package_name">com.artag.streamdeck</string>
+    <string name="custom_url_scheme">com.artag.streamdeck</string>
+</resources>

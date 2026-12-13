@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "Artag Stream Deck Bridge",
+  "version": "2.0.1",
+  "description": "Conecta el navegador (YouTube y futuros módulos web) con Artag Stream Deck en tiempo real.",
+  "permissions": ["tabs", "alarms"],
+  "host_permissions": [
+    "*://*.youtube.com/*",
+    "http://127.0.0.1:3030/*",
+    "http://localhost:3030/*"
+  ],
+  "action": {
+    "default_title": "Artag Stream Deck Bridge (clic para reconectar)"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["*://*.youtube.com/*"],
+      "js": ["content/youtube.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

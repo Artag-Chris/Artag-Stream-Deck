@@ -1,0 +1,18 @@
+node_modules/
+dist/
+dist-test/
+*.log
+.env
+.env.local
+.DS_Store
+Thumbs.db
+
+# Android / Gradle build outputs
+apps/tablet-app/android/app/build/
+apps/tablet-app/android/build/
+apps/tablet-app/android/.gradle/
+apps/tablet-app/android/local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
