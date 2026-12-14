@@ -2529,7 +2529,8 @@ body,
   .topbar {
     padding: 8px 12px;
     gap: 8px;
-    min-height: 52px;
+    min-height: 50px;
+    flex-shrink: 0;
   }
 
   .brand-title {
@@ -2537,7 +2538,7 @@ body,
   }
 
   .host-badge {
-    max-width: 170px;
+    max-width: 175px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -2556,51 +2557,215 @@ body,
   .main-content {
     padding: 10px;
     overflow-y: auto;
+    overflow-x: hidden;
     -webkit-overflow-scrolling: touch;
   }
 
-  /* Home Grid: 2 columns on mobile portrait */
-  .modules-grid,
-  .home-grid {
+  /* ---- HOME VIEW ---- */
+  .home-view {
+    height: auto !important;
+    min-height: 100%;
+    overflow: visible !important;
+  }
+
+  .section-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .home-head-actions {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+
+  .modules-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-    grid-auto-rows: minmax(120px, auto) !important;
+    grid-auto-rows: minmax(135px, auto) !important;
     gap: 10px !important;
   }
 
-  /* Stack 2-column module layouts vertically on phones */
-  .yt-layout,
-  .steam-layout,
-  .recomp-layout,
-  .sys-layout,
-  .ag-layout,
-  .ag-main-grid {
+  /* ---- SHARED MODULE SUBBAR ---- */
+  .yt-view,
+  .steam-view,
+  .sys-view,
+  .ag-view {
+    height: auto !important;
+    min-height: 100%;
+    overflow: visible !important;
+    gap: 10px !important;
+  }
+
+  .yt-subbar {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 10px;
+  }
+
+  .yt-subbar-actions {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .yt-subbar .chip-btn {
+    padding: 6px 10px;
+    font-size: 0.78rem;
+  }
+
+  /* ---- YOUTUBE MODULE ---- */
+  .yt-body {
     display: flex !important;
     flex-direction: column !important;
     height: auto !important;
-    min-height: 0 !important;
     gap: 12px !important;
     overflow: visible !important;
   }
 
   .yt-left,
-  .yt-right,
-  .steam-left,
-  .steam-right,
-  .recomp-left,
-  .recomp-right,
-  .sys-left,
-  .sys-right,
-  .ag-sidebar,
-  .ag-chat-col {
+  .yt-right {
     width: 100% !important;
     max-width: 100% !important;
-    min-height: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+  }
+
+  .now-playing-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .np-thumb {
+    width: 100% !important;
+    height: 150px !important;
+  }
+
+  .yt-results {
+    max-height: 240px !important;
+    overflow-y: auto !important;
+  }
+
+  .yt-deck-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    grid-auto-rows: minmax(76px, auto) !important;
+  }
+
+  /* ---- STEAM & RECOMPLAUNCHER MODULES ---- */
+  .steam-body,
+  .steam-friends-body {
+    display: flex !important;
+    flex-direction: column !important;
+    height: auto !important;
+    gap: 12px !important;
+    overflow: visible !important;
+  }
+
+  .steam-left,
+  .steam-right,
+  .sf-left,
+  .sf-right {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+  }
+
+  .steam-games-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    max-height: 46vh !important;
+    overflow-y: auto !important;
+  }
+
+  .steam-deck-grid,
+  .recomp-deck-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    grid-auto-rows: minmax(74px, auto) !important;
+  }
+
+  /* ---- SYSTEM UTILITIES MODULE ---- */
+  .sys-tab-switcher {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+
+  .sys-pane.active {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .sys-controls-layout {
+    height: auto !important;
+    gap: 12px !important;
+  }
+
+  .sys-audio-row {
+    flex-direction: column !important;
+    gap: 10px !important;
+  }
+
+  .sys-mic-card {
+    width: 100% !important;
+    min-height: 68px !important;
+  }
+
+  .sys-actions-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    grid-auto-rows: minmax(78px, auto) !important;
+  }
+
+  .sys-status-grid,
+  .sys-hud-grid,
+  .sys-specs-grid {
+    grid-template-columns: 1fr !important;
+  }
+
+  /* ---- ANTIGRAVITY MODULE ---- */
+  .ag-chat-layout {
+    display: flex !important;
+    flex-direction: column !important;
+    height: auto !important;
+    gap: 10px !important;
+    overflow: visible !important;
+  }
+
+  .ag-sidebar {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    height: auto !important;
+    flex-shrink: 0;
   }
 
   .ag-conv-list {
-    max-height: 220px !important;
+    max-height: 175px !important;
+    overflow-y: auto !important;
   }
 
+  .ag-chat-panel {
+    width: 100% !important;
+    min-height: 58vh !important;
+    height: auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+  }
+
+  .ag-messages,
+  .ag-chat-messages {
+    min-height: 36vh !important;
+    max-height: 55vh !important;
+    overflow-y: auto !important;
+  }
+
+  .ag-compose-row,
+  .ag-input-row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  /* ---- MODALS & ALERTS ---- */
   .modal-wide {
     width: 94vw !important;
     max-width: 94vw !important;
@@ -2629,5 +2794,45 @@ body,
     flex-direction: column;
     align-items: stretch;
     gap: 10px;
+  }
+}
+
+/* ============================================================
+   MOBILE LANDSCAPE (Short height phones in horizontal mode)
+   ============================================================ */
+@media (max-height: 500px) and (orientation: landscape) {
+  .topbar {
+    min-height: 40px;
+    padding: 4px 12px;
+  }
+
+  .brand-title {
+    display: none;
+  }
+
+  .main-content {
+    padding: 8px 10px;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .yt-subbar {
+    padding: 6px 10px;
+    gap: 8px;
+  }
+
+  .ag-chat-layout {
+    grid-template-columns: 220px 1fr !important;
+    min-height: 0;
+  }
+
+  .steam-body,
+  .yt-body {
+    min-height: 0;
+  }
+
+  .deck-key {
+    min-height: 56px;
+    padding: 6px;
   }
 }
