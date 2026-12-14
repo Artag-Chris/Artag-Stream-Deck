@@ -1,4 +1,12 @@
-import type { AntigravityConversation, AntigravityRunState } from '@artag/contracts';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { execFile } from 'child_process';
+import type {
+  AntigravityConversation,
+  AntigravityMessage,
+  AntigravityRunState,
+} from '@artag/contracts';
 import type {
   AntigravityPort,
   CreatePromptInput,
@@ -22,6 +30,14 @@ interface RawConversation {
     runState?: string;
     updateTime?: string;
   };
+}
+
+interface RawTranscriptLine {
+  step_index?: number;
+  source?: string;
+  type?: string;
+  created_at?: string;
+  content?: string;
 }
 
 function mapConversation(raw: RawConversation): AntigravityConversation {
@@ -49,15 +65,37 @@ function mapConversation(raw: RawConversation): AntigravityConversation {
   };
 }
 
+function extractUserRequest(content: string): string {
+  const match = content.match(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/);
+  if (match) return match[1].trim();
+  return content.trim();
+}
+
+function runPs(script: string, timeout = 8000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      'powershell.exe',
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script],
+      { timeout },
+      (err, stdout, stderr) => {
+        if (err) reject(new Error(stderr || err.message));
+        else resolve(stdout.trim());
+      }
+    );
+  });
+}
+
 export class LocalAntigravityAdapter implements AntigravityPort {
   private readonly lsAddress: string;
   private readonly csrfToken: string;
   private readonly projectId: string;
+  private readonly brainDir: string;
 
   constructor(lsAddress?: string, csrfToken?: string, projectId?: string) {
     this.lsAddress = (lsAddress || process.env.ANTIGRAVITY_LS_ADDRESS || '').trim();
     this.csrfToken = (csrfToken || process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim();
     this.projectId = (projectId || process.env.ANTIGRAVITY_PROJECT_ID || '').trim();
+    this.brainDir = path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
   }
 
   isApiConfigured(): boolean {
@@ -93,6 +131,72 @@ export class LocalAntigravityAdapter implements AntigravityPort {
       { pageSize, includeArchived: false }
     );
     return (data.conversations || []).map(mapConversation).filter((c) => Boolean(c.id));
+  }
+
+  async getConversationMessages(conversationId: string, limit = 25): Promise<AntigravityMessage[]> {
+    const safeId = conversationId.replace(/[^a-zA-Z0-9_-]/g, '');
+    if (!safeId) return [];
+
+    const transcriptPath = path.join(
+      this.brainDir,
+      safeId,
+      '.system_generated',
+      'logs',
+      'transcript.jsonl'
+    );
+    if (!fs.existsSync(transcriptPath)) return [];
+
+    try {
+      const raw = fs.readFileSync(transcriptPath, 'utf8');
+      const lines = raw.split(/\r?\n/);
+      const messages: AntigravityMessage[] = [];
+
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          const item = JSON.parse(line) as RawTranscriptLine;
+          if (item.type === 'USER_INPUT' && item.source === 'USER_EXPLICIT' && item.content) {
+            const text = extractUserRequest(item.content);
+            if (text) {
+              messages.push({
+                id: `u_${item.step_index ?? messages.length}`,
+                role: 'user',
+                text: text.slice(0, 2000),
+                createdAt: item.created_at || '',
+              });
+            }
+          } else if (item.type === 'PLANNER_RESPONSE' && item.content && item.content.trim()) {
+            messages.push({
+              id: `a_${item.step_index ?? messages.length}`,
+              role: 'assistant',
+              text: item.content.trim().slice(0, 3500),
+              createdAt: item.created_at || '',
+            });
+          }
+        } catch {
+          // Ignore malformed line
+        }
+      }
+
+      return messages.slice(-limit);
+    } catch {
+      return [];
+    }
+  }
+
+  async sendPromptToActiveWindow(prompt: string): Promise<void> {
+    const b64 = Buffer.from(prompt, 'utf8').toString('base64');
+    const ps = `
+Add-Type -AssemblyName System.Windows.Forms
+$bytes = [System.Convert]::FromBase64String('${b64}')
+$text = [System.Text.Encoding]::UTF8.GetString($bytes)
+Set-Clipboard -Value $text
+Start-Sleep -Milliseconds 220
+[System.Windows.Forms.SendKeys]::SendWait('^v')
+Start-Sleep -Milliseconds 120
+[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+`;
+    await runPs(ps);
   }
 
   async createConversation(input: CreatePromptInput): Promise<AntigravityConversation> {

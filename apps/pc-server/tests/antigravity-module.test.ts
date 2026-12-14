@@ -40,6 +40,15 @@ function createAntigravityMocks() {
     async listConversations() {
       return convs.map((c) => ({ ...c }));
     },
+    async getConversationMessages(id) {
+      return [
+        { id: 'u_1', role: 'user', text: `Hola desde ${id}`, createdAt: '2026-12-13T20:00:00Z' },
+        { id: 'a_2', role: 'assistant', text: 'Respuesta de prueba', createdAt: '2026-12-13T20:00:05Z' },
+      ];
+    },
+    async sendPromptToActiveWindow(prompt) {
+      calls.push(`activeWindow:${prompt}`);
+    },
     async createConversation(input) {
       calls.push(`create:${input.model}:${input.prompt}`);
       const created: AntigravityConversation = {
@@ -104,4 +113,12 @@ test('AntigravityModule creates new prompt conversation and pins existing one', 
   const pinRes = await mod.executeAction('toggle_pin', { id: 'conv-1' });
   assert.equal(pinRes.ok, true);
   assert.ok(calls.some((c) => c.includes('update:conv-1:{"pinned":true}')));
+
+  const selRes = await mod.executeAction('select_conversation', { id: 'conv-1' });
+  assert.equal(selRes.ok, true);
+  assert.equal(mod.getState().selectedMessages.length, 2);
+
+  const sendRes = await mod.executeAction('send_to_active_window', { prompt: 'Sigue con el plan' });
+  assert.equal(sendRes.ok, true);
+  assert.ok(calls.includes('activeWindow:Sigue con el plan'));
 });

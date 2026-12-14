@@ -1,4 +1,4 @@
-import type { AntigravityConversation } from '@artag/contracts';
+import type { AntigravityConversation, AntigravityMessage } from '@artag/contracts';
 
 export interface CreatePromptInput {
   prompt: string;
@@ -16,6 +16,8 @@ export interface UpdateConversationInput {
 export interface AntigravityPort {
   isApiConfigured(): boolean;
   listConversations(pageSize?: number): Promise<AntigravityConversation[]>;
+  getConversationMessages(conversationId: string, limit?: number): Promise<AntigravityMessage[]>;
+  sendPromptToActiveWindow(prompt: string): Promise<void>;
   createConversation(input: CreatePromptInput): Promise<AntigravityConversation>;
   updateConversation(
     conversationId: string,

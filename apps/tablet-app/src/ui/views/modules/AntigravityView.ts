@@ -1,31 +1,8 @@
-import type { AntigravityConversation } from '@artag/contracts';
+import type { AntigravityConversation, AntigravityMessage } from '@artag/contracts';
 import type { AppStore } from '../../../application/AppStore';
 import { ICONS } from '../../icons';
 
 type AgTab = 'all' | 'running' | 'pinned';
-
-const QUICK_PROMPTS = [
-  {
-    label: 'Correr tests',
-    title: 'Revisión de tests',
-    prompt: 'Ejecuta toda la suite de tests del proyecto actual y dime si hay algún fallo.',
-  },
-  {
-    label: 'Git status',
-    title: 'Estado Git',
-    prompt: 'Revisa git status y git diff del workspace actual y hazme un resumen breve de los cambios pendientes.',
-  },
-  {
-    label: 'Revisar errores',
-    title: 'Diagnóstico de errores',
-    prompt: 'Busca errores de TypeScript o build en el proyecto actual y propón cómo corregirlos.',
-  },
-  {
-    label: 'Resumen proyecto',
-    title: 'Resumen rápido',
-    prompt: 'Hazme un resumen corto del estado actual del proyecto y qué tareas faltan por terminar.',
-  },
-];
 
 function escapeHtml(text: string): string {
   return text
@@ -35,16 +12,24 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function formatMessageHtml(text: string): string {
+  // Lightweight readable formatting for assistant/user chat bubbles
+  return escapeHtml(text)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\n/g, '<br/>');
+}
+
 function formatRelativeTime(iso: string): string {
   if (!iso) return '';
   const ts = Date.parse(iso);
   if (!Number.isFinite(ts)) return '';
   const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000));
   if (diffMin < 1) return 'ahora';
-  if (diffMin < 60) return `hace ${diffMin}m`;
+  if (diffMin < 60) return `${diffMin}m`;
   const h = Math.floor(diffMin / 60);
-  if (h < 24) return `hace ${h}h`;
-  return `hace ${Math.floor(h / 24)}d`;
+  if (h < 24) return `${h}h`;
+  return `${Math.floor(h / 24)}d`;
 }
 
 export class AntigravityViewController {
@@ -52,15 +37,17 @@ export class AntigravityViewController {
   private activeTab: AgTab = 'all';
   private filterQuery = '';
   private lastListSig = '';
+  private lastChatSig = '';
   private sending = false;
 
   mount(container: HTMLElement, store: AppStore): void {
     this.activeTab = 'all';
     this.filterQuery = '';
     this.lastListSig = '';
+    this.lastChatSig = '';
 
     container.innerHTML = `
-      <div class="steam-view">
+      <div class="ag-view">
         <div class="yt-subbar">
           <button class="back-btn" id="agBackBtn">
             <span class="btn-svg">${ICONS.back}</span>
@@ -87,60 +74,61 @@ export class AntigravityViewController {
           </div>
         </div>
 
-        <div class="ag-body">
-          <!-- Izquierda: Lista de conversaciones -->
-          <section class="steam-left">
-            <div class="steam-library-panel">
-              <div class="steam-tabs-row">
-                <button class="st-tab active" data-ag-tab="all" id="agTabAll">Todas (0)</button>
-                <button class="st-tab" data-ag-tab="running" id="agTabRunning">Ejecutando (0)</button>
-                <button class="st-tab" data-ag-tab="pinned" id="agTabPinned">Fijadas / ★</button>
-              </div>
-              <div class="steam-filter-bar">
-                <input
-                  type="text"
-                  id="agFilterInput"
-                  placeholder="Buscar conversación..."
-                  autocomplete="off"
-                />
-                <span class="steam-count" id="agConvCount">0</span>
-              </div>
-              <div class="ag-conv-list" id="agConvList"></div>
+        <div class="ag-chat-layout">
+          <!-- Sidebar Izquierdo: Conversaciones -->
+          <aside class="ag-sidebar">
+            <div class="ag-filter-tabs">
+              <button class="ag-ftab active" data-ag-tab="all" id="agTabAll">Todas (0)</button>
+              <button class="ag-ftab" data-ag-tab="running" id="agTabRunning">Activas (0)</button>
+              <button class="ag-ftab" data-ag-tab="pinned" id="agTabPinned">★</button>
             </div>
-          </section>
+            <input
+              type="text"
+              class="ag-search-input"
+              id="agFilterInput"
+              placeholder="Filtrar conversaciones..."
+              autocomplete="off"
+            />
+            <div class="ag-conv-list" id="agConvList"></div>
+          </aside>
 
-          <!-- Derecha: Enviar nuevo prompt + Presets -->
-          <section class="ag-right">
-            <form class="ag-composer" id="agPromptForm">
-              <div class="ag-comp-head">
-                <h3>Nuevo Prompt para tu PC</h3>
-                <select id="agModelSelect">
-                  <option value="flash">Flash (Rápido)</option>
-                  <option value="pro">Pro (Complejo)</option>
-                  <option value="flash_lite">Flash Lite</option>
-                </select>
+          <!-- Panel Derecho: Chat en vivo + Envío directo -->
+          <section class="ag-chat-panel">
+            <div class="ag-chat-header">
+              <div class="ag-chat-header-info">
+                <span class="ag-state-dot" id="agChatDot"></span>
+                <strong id="agChatTitle">Selecciona una conversación</strong>
               </div>
-              <input
-                type="text"
-                id="agTitleInput"
-                placeholder="Título opcional (ej: Arreglar login)"
-                autocomplete="off"
-              />
+              <div class="ag-chat-header-actions">
+                <select id="agModelSelect" class="ag-model-select" title="Modelo para nuevo hilo">
+                  <option value="flash">Flash</option>
+                  <option value="pro">Pro</option>
+                  <option value="flash_lite">Lite</option>
+                </select>
+                <button type="button" class="ag-mini-btn" id="agPinSelected" title="Fijar">📌</button>
+                <button type="button" class="ag-mini-btn" id="agStarSelected" title="Destacar">★</button>
+              </div>
+            </div>
+
+            <div class="ag-messages-scroll" id="agMessagesScroll"></div>
+
+            <form class="ag-reply-bar" id="agReplyForm">
               <textarea
                 id="agPromptInput"
-                placeholder="Escribe la instrucción que quieres que Antigravity ejecute en tu PC..."
+                rows="2"
+                placeholder="Escribe tu prompt para continuar esta conversación en tu PC..."
                 required
               ></textarea>
-              <button type="submit" class="ag-send-btn" id="agSendBtn">
-                <span class="btn-svg">${ICONS.send}</span>
-                <span>Enviar y Ejecutar en PC</span>
-              </button>
+              <div class="ag-reply-buttons">
+                <button type="submit" class="ag-send-btn" id="agSendActiveBtn" title="Envía el prompt directo al chat abierto en Antigravity">
+                  <span class="btn-svg">${ICONS.send}</span>
+                  <span>Enviar al Chat</span>
+                </button>
+                <button type="button" class="ag-new-thread-btn" id="agNewThreadBtn" title="Crear una conversación nueva con este prompt">
+                  + Nuevo Hilo
+                </button>
+              </div>
             </form>
-
-            <div class="ag-presets-card">
-              <div class="ag-presets-title">Prompts Rápidos (1 toque)</div>
-              <div class="ag-presets-grid" id="agPresetsGrid"></div>
-            </div>
           </section>
         </div>
       </div>
@@ -159,6 +147,15 @@ export class AntigravityViewController {
       store.toggleSoundAlerts();
     });
 
+    container.querySelector('#agPinSelected')?.addEventListener('click', () => {
+      const id = store.getAntigravityState().selectedConversationId;
+      if (id) store.triggerAction('antigravity', 'toggle_pin', { id });
+    });
+    container.querySelector('#agStarSelected')?.addEventListener('click', () => {
+      const id = store.getAntigravityState().selectedConversationId;
+      if (id) store.triggerAction('antigravity', 'toggle_star', { id });
+    });
+
     container.querySelectorAll<HTMLButtonElement>('[data-ag-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.activeTab = (btn.dataset.agTab as AgTab) || 'all';
@@ -174,45 +171,41 @@ export class AntigravityViewController {
       this.update(store);
     });
 
-    const promptForm = container.querySelector<HTMLFormElement>('#agPromptForm');
-    const titleInput = container.querySelector<HTMLInputElement>('#agTitleInput');
+    const replyForm = container.querySelector<HTMLFormElement>('#agReplyForm');
     const promptInput = container.querySelector<HTMLTextAreaElement>('#agPromptInput');
     const modelSelect = container.querySelector<HTMLSelectElement>('#agModelSelect');
+    const newThreadBtn = container.querySelector<HTMLButtonElement>('#agNewThreadBtn');
 
-    promptForm?.addEventListener('submit', async (e) => {
+    // Primary action: send directly to the active Antigravity conversation window on PC
+    replyForm?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const prompt = promptInput?.value.trim() || '';
       if (!prompt || this.sending) return;
       this.sending = true;
+      const res = await store.triggerAction('antigravity', 'send_to_active_window', { prompt });
+      this.sending = false;
+      if (res.ok && promptInput) {
+        promptInput.value = '';
+      }
+    });
+
+    // Secondary action: create a brand-new conversation via API
+    newThreadBtn?.addEventListener('click', async () => {
+      const prompt = promptInput?.value.trim() || '';
+      if (!prompt || this.sending) {
+        store.showToast('Escribe primero el prompt arriba', true);
+        return;
+      }
+      this.sending = true;
       const res = await store.triggerAction('antigravity', 'create_prompt', {
-        title: titleInput?.value.trim() || undefined,
         prompt,
         model: modelSelect?.value || 'flash',
       });
       this.sending = false;
-      if (res.ok && promptInput && titleInput) {
+      if (res.ok && promptInput) {
         promptInput.value = '';
-        titleInput.value = '';
       }
     });
-
-    const presetsGrid = container.querySelector<HTMLElement>('#agPresetsGrid');
-    if (presetsGrid) {
-      for (const preset of QUICK_PROMPTS) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'ag-preset-btn';
-        btn.textContent = preset.label;
-        btn.addEventListener('click', () => {
-          store.triggerAction('antigravity', 'create_prompt', {
-            title: preset.title,
-            prompt: preset.prompt,
-            model: modelSelect?.value || 'flash',
-          });
-        });
-        presetsGrid.appendChild(btn);
-      }
-    }
 
     this.update(store);
   }
@@ -227,8 +220,13 @@ export class AntigravityViewController {
     const tabAll = this.root.querySelector<HTMLElement>('#agTabAll');
     const tabRunning = this.root.querySelector<HTMLElement>('#agTabRunning');
     const tabPinned = this.root.querySelector<HTMLElement>('#agTabPinned');
-    const convCount = this.root.querySelector<HTMLElement>('#agConvCount');
     const listEl = this.root.querySelector<HTMLElement>('#agConvList');
+
+    const chatDot = this.root.querySelector<HTMLElement>('#agChatDot');
+    const chatTitle = this.root.querySelector<HTMLElement>('#agChatTitle');
+    const pinBtn = this.root.querySelector<HTMLElement>('#agPinSelected');
+    const starBtn = this.root.querySelector<HTMLElement>('#agStarSelected');
+    const messagesEl = this.root.querySelector<HTMLElement>('#agMessagesScroll');
 
     if (soundLabel) {
       soundLabel.textContent = s.soundAlertsEnabled ? 'Alertas ON' : 'Alertas OFF';
@@ -236,7 +234,7 @@ export class AntigravityViewController {
 
     if (statusPill) {
       if (!ag.apiAvailable) {
-        statusPill.textContent = 'API local no conectada';
+        statusPill.textContent = 'API local offline';
         statusPill.className = 'np-status warn';
       } else if (ag.runningCount > 0) {
         statusPill.textContent = `${ag.runningCount} ejecutando...`;
@@ -252,13 +250,14 @@ export class AntigravityViewController {
       tabAll.classList.toggle('active', this.activeTab === 'all');
     }
     if (tabRunning) {
-      tabRunning.textContent = `Ejecutando (${ag.runningCount})`;
+      tabRunning.textContent = `Activas (${ag.runningCount})`;
       tabRunning.classList.toggle('active', this.activeTab === 'running');
     }
     if (tabPinned) {
       tabPinned.classList.toggle('active', this.activeTab === 'pinned');
     }
 
+    // Filter conversations
     let list: AntigravityConversation[] = ag.conversations;
     if (this.activeTab === 'running') {
       list = list.filter((c) => c.runState === 'RUN_STATE_RUNNING');
@@ -274,56 +273,84 @@ export class AntigravityViewController {
       );
     }
 
-    if (convCount) {
-      convCount.textContent = `${list.length}`;
+    if (listEl) {
+      const sig = `${this.activeTab}|${ag.selectedConversationId}|${list
+        .map((c) => `${c.id}:${c.runState}:${c.pinned ? 1 : 0}:${c.starred ? 1 : 0}`)
+        .join('|')}`;
+
+      if (sig !== this.lastListSig) {
+        this.lastListSig = sig;
+        if (!ag.apiAvailable) {
+          listEl.innerHTML = `<div class="yt-results-empty">API local de Antigravity no detectada.</div>`;
+        } else if (list.length === 0) {
+          listEl.innerHTML = `<div class="yt-results-empty">Sin conversaciones</div>`;
+        } else {
+          listEl.innerHTML = '';
+          for (const conv of list) {
+            const isRunning = conv.runState === 'RUN_STATE_RUNNING';
+            const isSelected = conv.id === ag.selectedConversationId;
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.className =
+              'ag-conv-row' + (isRunning ? ' running' : '') + (isSelected ? ' selected' : '');
+            item.innerHTML = `
+              <div class="ag-conv-top">
+                <span class="ag-state-dot ${isRunning ? 'running' : 'idle'}"></span>
+                <strong class="ag-conv-title">${escapeHtml(conv.title)}</strong>
+                <span class="ag-conv-time">${escapeHtml(formatRelativeTime(conv.updateTime))}</span>
+              </div>
+              <div class="ag-conv-meta-row">
+                <span class="ag-conv-sum">${escapeHtml(conv.summary || (isRunning ? 'Ejecutando...' : 'Lista'))}</span>
+                ${conv.pinned ? '<span class="ag-tag-mini">📌</span>' : ''}
+                ${conv.starred ? '<span class="ag-tag-mini">★</span>' : ''}
+              </div>
+            `;
+            item.addEventListener('click', () => {
+              store.triggerAction('antigravity', 'select_conversation', { id: conv.id }, true);
+            });
+            listEl.appendChild(item);
+          }
+        }
+      }
     }
 
-    if (!listEl) return;
-
-    const sig = `${this.activeTab}|${list
-      .map((c) => `${c.id}:${c.runState}:${c.pinned ? 1 : 0}:${c.starred ? 1 : 0}`)
-      .join('|')}`;
-    if (sig === this.lastListSig) return;
-    this.lastListSig = sig;
-
-    if (!ag.apiAvailable) {
-      listEl.innerHTML = `<div class="yt-results-empty">Inicia el servidor PC desde Antigravity (o con ANTIGRAVITY_LS_ADDRESS) para ver y crear conversaciones en vivo.</div>`;
-      return;
+    // Selected conversation chat pane
+    const selectedConv = ag.conversations.find((c) => c.id === ag.selectedConversationId) || null;
+    if (chatTitle && chatDot) {
+      if (selectedConv) {
+        const running = selectedConv.runState === 'RUN_STATE_RUNNING';
+        chatTitle.textContent = selectedConv.title;
+        chatDot.className = `ag-state-dot ${running ? 'running' : 'idle'}`;
+      } else {
+        chatTitle.textContent = 'Selecciona una conversación';
+        chatDot.className = 'ag-state-dot idle';
+      }
     }
+    pinBtn?.classList.toggle('on', Boolean(selectedConv?.pinned));
+    starBtn?.classList.toggle('on', Boolean(selectedConv?.starred));
 
-    if (list.length === 0) {
-      listEl.innerHTML = `<div class="yt-results-empty">No hay conversaciones en esta vista</div>`;
-      return;
-    }
-
-    listEl.innerHTML = '';
-    for (const conv of list) {
-      const isRunning = conv.runState === 'RUN_STATE_RUNNING';
-      const item = document.createElement('div');
-      item.className = 'ag-conv-item' + (isRunning ? ' running' : '');
-      item.innerHTML = `
-        <div class="ag-conv-main">
-          <div class="ag-conv-top">
-            <span class="ag-state-dot ${isRunning ? 'running' : 'idle'}"></span>
-            <strong class="ag-conv-title">${escapeHtml(conv.title)}</strong>
-            <span class="ag-conv-time">${escapeHtml(formatRelativeTime(conv.updateTime))}</span>
-          </div>
-          ${conv.summary && conv.summary !== conv.title ? `<div class="ag-conv-sum">${escapeHtml(conv.summary)}</div>` : ''}
-        </div>
-        <div class="ag-conv-actions">
-          <button type="button" class="ag-mini-btn ${conv.pinned ? 'on' : ''}" data-pin="${escapeHtml(conv.id)}" title="Fijar">📌</button>
-          <button type="button" class="ag-mini-btn ${conv.starred ? 'on' : ''}" data-star="${escapeHtml(conv.id)}" title="Destacar">★</button>
-        </div>
-      `;
-
-      item.querySelector<HTMLButtonElement>('[data-pin]')?.addEventListener('click', () => {
-        store.triggerAction('antigravity', 'toggle_pin', { id: conv.id });
-      });
-      item.querySelector<HTMLButtonElement>('[data-star]')?.addEventListener('click', () => {
-        store.triggerAction('antigravity', 'toggle_star', { id: conv.id });
-      });
-
-      listEl.appendChild(item);
+    if (messagesEl) {
+      const msgs: AntigravityMessage[] = ag.selectedMessages || [];
+      const chatSig = `${ag.selectedConversationId}|${msgs.length}|${msgs[msgs.length - 1]?.id || ''}|${msgs[msgs.length - 1]?.text.length || 0}`;
+      if (chatSig !== this.lastChatSig) {
+        this.lastChatSig = chatSig;
+        if (msgs.length === 0) {
+          messagesEl.innerHTML = `<div class="yt-results-empty">Sin mensajes recientes en esta conversación. Escribe abajo para enviar un prompt.</div>`;
+        } else {
+          messagesEl.innerHTML = '';
+          for (const m of msgs) {
+            const bubble = document.createElement('div');
+            bubble.className = `ag-bubble ${m.role}`;
+            bubble.innerHTML = `
+              <div class="ag-bubble-head">${m.role === 'user' ? 'Tú' : 'Antigravity'}</div>
+              <div class="ag-bubble-body">${formatMessageHtml(m.text)}</div>
+            `;
+            messagesEl.appendChild(bubble);
+          }
+          // Auto-scroll to latest message
+          messagesEl.scrollTop = messagesEl.scrollHeight;
+        }
+      }
     }
   }
 }

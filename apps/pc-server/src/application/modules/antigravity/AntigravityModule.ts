@@ -14,13 +14,15 @@ export class AntigravityModule implements DeckModulePort {
   readonly descriptor: ModuleDescriptor = {
     id: 'antigravity',
     name: 'Antigravity',
-    subtitle: 'Conversaciones, prompts y alertas',
+    subtitle: 'Chat en vivo, prompts y alertas',
     icon: 'antigravity',
     accentColor: '#38bdf8',
     category: 'ai',
     capabilities: [
       'focus',
       'refresh',
+      'select_conversation',
+      'send_to_active_window',
       'create_prompt',
       'toggle_pin',
       'toggle_star',
@@ -88,7 +90,6 @@ export class AntigravityModule implements DeckModulePort {
       const conversations = await this.antigravityPort.listConversations(30);
       let newNotification = this.state.lastNotification;
 
-      // Detect RUNNING -> IDLE transitions to alert the user on the tablet
       for (const conv of conversations) {
         const prev = this.previousRunStates.get(conv.id);
         if (prev === 'RUN_STATE_RUNNING' && conv.runState === 'RUN_STATE_IDLE') {
@@ -104,10 +105,21 @@ export class AntigravityModule implements DeckModulePort {
 
       const runningCount = conversations.filter((c) => c.runState === 'RUN_STATE_RUNNING').length;
 
+      let selectedId = this.state.selectedConversationId;
+      if (!selectedId || !conversations.some((c) => c.id === selectedId)) {
+        selectedId = conversations[0]?.id ?? null;
+      }
+
+      const selectedMessages = selectedId
+        ? await this.antigravityPort.getConversationMessages(selectedId, 25)
+        : [];
+
       this.patchState({
         apiAvailable: true,
         runningCount,
         conversations,
+        selectedConversationId: selectedId,
+        selectedMessages,
         lastNotification: newNotification,
         updatedAt: Date.now(),
       });
@@ -123,7 +135,7 @@ export class AntigravityModule implements DeckModulePort {
     if (byTitle) return { ok: true, message: 'Antigravity al frente' };
     const byProc = await this.windowControl.focusWindowByProcess(['antigravity', 'Antigravity']);
     if (byProc) return { ok: true, message: 'Antigravity al frente' };
-    return { ok: true, message: 'Antigravity abierto en el PC' };
+    return { ok: true, message: 'Antigravity enfocado' };
   }
 
   async onOpen(): Promise<ActionResult> {
@@ -148,8 +160,33 @@ export class AntigravityModule implements DeckModulePort {
           ok: true,
           message: this.state.apiAvailable
             ? `${this.state.conversations.length} conversaciones (${this.state.runningCount} activas)`
-            : 'API local de Antigravity no detectada en este servidor',
+            : 'API local de Antigravity no detectada',
         };
+
+      case 'select_conversation': {
+        const id = typeof payload.id === 'string' ? payload.id.trim() : '';
+        if (!id) return { ok: false, error: 'Falta ID de conversación' };
+        const messages = await this.antigravityPort.getConversationMessages(id, 25);
+        this.patchState({
+          selectedConversationId: id,
+          selectedMessages: messages,
+          updatedAt: Date.now(),
+        });
+        return { ok: true };
+      }
+
+      case 'send_to_active_window': {
+        const prompt = typeof payload.prompt === 'string' ? payload.prompt.trim() : '';
+        if (!prompt) {
+          return { ok: false, error: 'Escribe un mensaje para enviar' };
+        }
+        await this.focusAntigravity();
+        await this.antigravityPort.sendPromptToActiveWindow(prompt);
+        setTimeout(() => {
+          this.pollConversations().catch(() => {});
+        }, 1500);
+        return { ok: true, message: 'Prompt enviado al chat abierto en tu PC' };
+      }
 
       case 'create_prompt': {
         const prompt = typeof payload.prompt === 'string' ? payload.prompt.trim() : '';
@@ -164,10 +201,7 @@ export class AntigravityModule implements DeckModulePort {
           return { ok: false, error: 'Escribe un prompt para enviar a Antigravity' };
         }
         if (!this.antigravityPort.isApiConfigured()) {
-          return {
-            ok: false,
-            error: 'Antigravity API no conectada en el servidor PC',
-          };
+          return { ok: false, error: 'Antigravity API no conectada en el servidor PC' };
         }
 
         const created = await this.antigravityPort.createConversation({
@@ -176,10 +210,11 @@ export class AntigravityModule implements DeckModulePort {
           model,
         });
         this.previousRunStates.set(created.id, 'RUN_STATE_RUNNING');
+        this.patchState({ selectedConversationId: created.id });
         await this.pollConversations();
         return {
           ok: true,
-          message: `Prompt enviado a Antigravity (${model})`,
+          message: `Nueva conversación creada (${model})`,
           data: { conversation: created },
         };
       }
