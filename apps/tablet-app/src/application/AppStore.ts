@@ -23,11 +23,46 @@ const STORAGE_MODULE_ORDER_KEY = 'artag_module_order_v1';
 const LEGACY_HOST_KEY = 'artag_server_host';
 const DEFAULT_HOST = '192.168.80.11:3030';
 
+export type ConnectionMode = 'local' | 'remote';
+
 export interface ServerProfile {
   id: string;
   name: string;
   address: string;
+  remoteAddress?: string;
+  mode?: ConnectionMode;
   token?: string;
+}
+
+interface ArtagNativeBridge {
+  notifyTaskDone?: (title: string, body: string) => void;
+  syncBackgroundService?: (wsUrl: string, token: string, enabled: boolean) => void;
+  requestNotificationPermission?: () => void;
+}
+
+function getNativeBridge(): ArtagNativeBridge | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as { ArtagNative?: ArtagNativeBridge };
+  return w.ArtagNative ?? null;
+}
+
+export function resolveProfileAddress(profile: ServerProfile): string {
+  if (profile.mode === 'remote' && profile.remoteAddress?.trim()) {
+    return profile.remoteAddress.trim();
+  }
+  return profile.address.trim();
+}
+
+export function buildHttpBaseUrl(address: string): string {
+  const raw = address.trim().replace(/\/+$/, '');
+  if (/^https?:\/\//i.test(raw)) return raw;
+  if (/^wss:\/\//i.test(raw)) return raw.replace(/^wss:\/\//i, 'https://');
+  if (/^ws:\/\//i.test(raw)) return raw.replace(/^ws:\/\//i, 'http://');
+  const isIpOrLocal =
+    /^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/.test(raw) ||
+    /^localhost(:\d+)?$/i.test(raw) ||
+    raw.includes(':');
+  return `${isIpOrLocal ? 'http://' : 'https://'}${raw}`;
 }
 
 export interface AppState {
@@ -165,7 +200,7 @@ export class AppStore {
           if (ag?.lastNotification && ag.lastNotification.id !== this.lastSeenNotifId) {
             this.lastSeenNotifId = ag.lastNotification.id;
             nextAlert = ag.lastNotification;
-            this.triggerCompletionAlert();
+            this.triggerCompletionAlert(ag.lastNotification.title);
           }
         }
         this.patch({
@@ -181,8 +216,17 @@ export class AppStore {
   start(): void {
     const active = this.getActiveProfile();
     if (active) {
-      this.client.connect(active.address, active.token);
+      this.connectProfile(active);
     }
+    getNativeBridge()?.requestNotificationPermission?.();
+  }
+
+  private connectProfile(profile: ServerProfile): void {
+    const addr = resolveProfileAddress(profile);
+    this.client.connect(addr, profile.token);
+    const httpBase = buildHttpBaseUrl(addr);
+    const wsBase = httpBase.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:') + '/ws/client';
+    getNativeBridge()?.syncBackgroundService?.(wsBase, profile.token || '', Boolean(profile.token));
   }
 
   getState(): AppState {
@@ -273,7 +317,11 @@ export class AppStore {
     this.triggerAction('antigravity', 'dismiss_notification', undefined, true).catch(() => {});
   }
 
-  private triggerCompletionAlert(): void {
+  private triggerCompletionAlert(title?: string, summary?: string): void {
+    getNativeBridge()?.notifyTaskDone?.(
+      title || 'Tarea terminada en Antigravity',
+      summary || 'Toca para abrir Artag Stream Deck y ver el resultado.'
+    );
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
       navigator.vibrate([120, 80, 120, 80, 220]);
     }
@@ -319,25 +367,99 @@ export class AppStore {
     this.persistProfiles(this.state.profiles, target.id);
     this.patch({
       activeProfileId: target.id,
-      serverHost: target.address,
+      serverHost: resolveProfileAddress(target),
       activeView: 'home',
       telemetry: null,
       settingsOpen: false,
     });
-    this.client.connect(target.address, target.token);
+    this.connectProfile(target);
     this.showToast(`Conectando a ${target.name}...`);
+  }
+
+  toggleProfileMode(profileId: string): void {
+    const target = this.state.profiles.find((p) => p.id === profileId);
+    if (!target) return;
+    if (!target.remoteAddress?.trim()) {
+      this.showToast('Agrega primero una dirección remota (Tailscale/dominio) a este PC', true);
+      return;
+    }
+    const nextMode: ConnectionMode = target.mode === 'remote' ? 'local' : 'remote';
+    const next = this.state.profiles.map((p) =>
+      p.id === profileId ? { ...p, mode: nextMode } : p
+    );
+    const updated = next.find((p) => p.id === profileId)!;
+    this.persistProfiles(next, this.state.activeProfileId);
+    if (profileId === this.state.activeProfileId) {
+      this.patch({
+        profiles: next,
+        serverHost: resolveProfileAddress(updated),
+      });
+      this.connectProfile(updated);
+      this.showToast(
+        nextMode === 'remote' ? `Modo Remoto activado (${updated.remoteAddress})` : `Modo Casa Wi-Fi (${updated.address})`
+      );
+    } else {
+      this.patch({ profiles: next });
+    }
+  }
+
+  async pairProfileWithCode(
+    profileId: string,
+    code: string,
+    deviceName = 'Android Mobile'
+  ): Promise<boolean> {
+    const target = this.state.profiles.find((p) => p.id === profileId);
+    if (!target) return false;
+    const cleanCode = code.trim();
+    if (!/^\d{6}$/.test(cleanCode)) {
+      this.showToast('Ingresa un código válido de 6 dígitos', true);
+      return false;
+    }
+
+    const baseUrl = buildHttpBaseUrl(resolveProfileAddress(target));
+    try {
+      const res = await fetch(`${baseUrl}/api/pair`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: cleanCode, deviceName }),
+      });
+      const data = (await res.json()) as { ok?: boolean; token?: string; error?: string };
+      if (!res.ok || !data.ok || !data.token) {
+        this.showToast(data.error || 'No se pudo vincular el dispositivo', true);
+        return false;
+      }
+
+      const next = this.state.profiles.map((p) =>
+        p.id === profileId ? { ...p, token: data.token } : p
+      );
+      const updated = next.find((p) => p.id === profileId)!;
+      this.persistProfiles(next, updated.id);
+      this.patch({
+        profiles: next,
+        activeProfileId: updated.id,
+        serverHost: resolveProfileAddress(updated),
+        settingsOpen: false,
+      });
+      this.connectProfile(updated);
+      this.showToast(`🔒 Vinculado de forma segura a ${updated.name}`);
+      return true;
+    } catch {
+      this.showToast('No se pudo contactar el PC para vincular. Revisa la IP/red.', true);
+      return false;
+    }
   }
 
   reconnectActiveProfile(): void {
     const active = this.getActiveProfile();
     if (!active) return;
     this.patch({ settingsOpen: false });
-    this.client.connect(active.address, active.token);
+    this.connectProfile(active);
     this.showToast(`Reconectando a ${active.name}...`);
   }
 
-  addProfile(name: string, address: string, token?: string): void {
+  addProfile(name: string, address: string, remoteAddress?: string, token?: string): void {
     const cleanAddr = address.trim();
+    const cleanRemote = remoteAddress?.trim() || undefined;
     const cleanName = name.trim() || cleanAddr;
     if (!cleanAddr) return;
 
@@ -345,6 +467,8 @@ export class AppStore {
       id: `pc_${Date.now()}`,
       name: cleanName,
       address: cleanAddr,
+      remoteAddress: cleanRemote,
+      mode: 'local',
       token: token?.trim() || undefined,
     };
 
@@ -353,12 +477,12 @@ export class AppStore {
     this.patch({
       profiles: next,
       activeProfileId: newProfile.id,
-      serverHost: newProfile.address,
+      serverHost: resolveProfileAddress(newProfile),
       activeView: 'home',
       telemetry: null,
       settingsOpen: false,
     });
-    this.client.connect(newProfile.address, newProfile.token);
+    this.connectProfile(newProfile);
     this.showToast(`Guardado y conectando a ${newProfile.name}`);
   }
 

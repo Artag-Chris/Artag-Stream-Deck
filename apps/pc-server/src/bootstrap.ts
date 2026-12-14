@@ -15,12 +15,15 @@ import { WindowsSystemAdapter } from './infrastructure/adapters/out/system/Windo
 import { WindowsHardwareAdapter } from './infrastructure/adapters/out/system/WindowsHardwareAdapter.js';
 import { LocalAntigravityAdapter } from './infrastructure/adapters/out/antigravity/LocalAntigravityAdapter.js';
 import { NodeTelemetryAdapter } from './infrastructure/adapters/out/telemetry/NodeTelemetryAdapter.js';
+import { LocalAuthAdapter } from './infrastructure/adapters/out/auth/LocalAuthAdapter.js';
 import { WebSocketGateway } from './infrastructure/adapters/in/ws/WebSocketGateway.js';
 
 export interface ServerApp {
   start(port: number): Promise<void>;
   stop(): void;
   getLocalIp(): string;
+  getActivePairingCode(): { code: string; expiresAt: number } | null;
+  getPairedDeviceCount(): number;
 }
 
 export function createServerApp(): ServerApp {
@@ -82,8 +85,9 @@ export function createServerApp(): ServerApp {
   // Application Orchestrator
   const orchestrator = new DeckOrchestratorService(modules, telemetry, browserBridge);
 
-  // Inbound Adapter (WebSocket + HTTP)
-  const gateway = new WebSocketGateway(orchestrator, browserBridge, '2.1.0');
+  // Auth & Inbound Adapter (WebSocket + HTTP)
+  const auth = new LocalAuthAdapter();
+  const gateway = new WebSocketGateway(orchestrator, browserBridge, auth, '2.2.0');
 
   return {
     async start(port: number) {
@@ -100,6 +104,12 @@ export function createServerApp(): ServerApp {
     },
     getLocalIp() {
       return telemetry.getSnapshot(browserBridge.isConnected()).ip;
+    },
+    getActivePairingCode() {
+      return auth.getActivePairingCode();
+    },
+    getPairedDeviceCount() {
+      return auth.listDevices().length;
     },
   };
 }

@@ -60,18 +60,21 @@ appRoot.innerHTML = `
         <h2>Mis PCs y Servidores</h2>
         <button type="button" class="modal-btn" id="closeSettings">Cerrar</button>
       </div>
-      <p>Cambia de PC en 1 toque o agrega una IP local (<code>192.168.x.x:3030</code>) o dominio remoto (<code>https://mi-pc.dominio.com</code>).</p>
+      <p>Cambia de PC en 1 toque, alterna entre <strong>Casa (Wi-Fi)</strong> y <strong>Remoto (Tailscale)</strong>, o vincula con el código de 6 dígitos del PC.</p>
 
       <div class="pc-profiles-list" id="pcProfilesList"></div>
 
       <form class="add-pc-form" id="settingsForm">
         <h3>Agregar nuevo PC</h3>
         <div class="add-pc-row">
-          <input type="text" id="pcNameInput" placeholder="Nombre (ej: Portátil, Oficina)" required />
-          <input type="text" id="hostInput" placeholder="IP:puerto o dominio (https://...)" required />
+          <input type="text" id="pcNameInput" placeholder="Nombre (ej: PC Principal, Portátil)" required />
+          <input type="text" id="hostInput" placeholder="IP Local Wi-Fi (ej: 192.168.80.11:3030)" required />
         </div>
         <div class="add-pc-row">
-          <input type="password" id="tokenInput" placeholder="Token de acceso (opcional, para dominio remoto)" />
+          <input type="text" id="remoteHostInput" placeholder="IP Tailscale o dominio remoto (opcional)" />
+          <input type="password" id="tokenInput" placeholder="Token manual (opcional, o usa Vincular)" />
+        </div>
+        <div class="add-pc-row">
           <button type="submit" class="modal-btn primary">Guardar y Conectar</button>
         </div>
       </form>
@@ -97,6 +100,7 @@ const settingsModal = document.getElementById('settingsModal')!;
 const settingsForm = document.getElementById('settingsForm') as HTMLFormElement;
 const pcNameInput = document.getElementById('pcNameInput') as HTMLInputElement;
 const hostInput = document.getElementById('hostInput') as HTMLInputElement;
+const remoteHostInput = document.getElementById('remoteHostInput') as HTMLInputElement;
 const tokenInput = document.getElementById('tokenInput') as HTMLInputElement;
 const pcProfilesList = document.getElementById('pcProfilesList')!;
 const closeSettings = document.getElementById('closeSettings')!;
@@ -125,14 +129,22 @@ function renderProfilesModal(): void {
   pcProfilesList.innerHTML = '';
   for (const prof of s.profiles) {
     const isActive = prof.id === s.activeProfileId;
+    const isRemote = prof.mode === 'remote' && Boolean(prof.remoteAddress);
+    const activeAddr = isRemote ? prof.remoteAddress! : prof.address;
     const row = document.createElement('div');
     row.className = 'pc-profile-item' + (isActive ? ' active' : '');
     row.innerHTML = `
       <div class="pc-prof-meta">
-        <strong>${escapeHtml(prof.name)}</strong>
-        <span>${escapeHtml(prof.address)}${prof.token ? ' • 🔒 Token' : ''}</span>
+        <strong>${escapeHtml(prof.name)} ${prof.token ? '🔒' : '🔓'}</strong>
+        <span>${isRemote ? '🌐 ' : '🏠 '}${escapeHtml(activeAddr)}</span>
       </div>
       <div class="pc-prof-actions">
+        ${
+          prof.remoteAddress
+            ? `<button type="button" class="modal-btn" data-mode="${escapeHtml(prof.id)}" title="Cambiar entre Casa y Remoto">${isRemote ? '🌐 Remoto' : '🏠 Casa'}</button>`
+            : ''
+        }
+        <button type="button" class="modal-btn" data-pair="${escapeHtml(prof.id)}" title="Vincular con código de 6 dígitos">${prof.token ? 'Re-vincular' : '🔑 Vincular'}</button>
         ${
           isActive
             ? `<span class="pc-active-pill">${s.connectionStatus === 'connected' ? 'Conectado' : 'Activo'}</span><button type="button" class="modal-btn" data-reconnect="${escapeHtml(prof.id)}">↻</button>`
@@ -145,6 +157,16 @@ function renderProfilesModal(): void {
         }
       </div>
     `;
+    row.querySelector<HTMLButtonElement>('[data-mode]')?.addEventListener('click', () => {
+      store.toggleProfileMode(prof.id);
+    });
+    row.querySelector<HTMLButtonElement>('[data-pair]')?.addEventListener('click', async () => {
+      const code = prompt(`Ingresa el código de 6 dígitos mostrado en "${prof.name}":`);
+      if (code) {
+        const deviceName = /Mobile|Android/i.test(navigator.userAgent) ? 'Android Mobile' : 'Tablet Deck';
+        await store.pairProfileWithCode(prof.id, code, deviceName);
+      }
+    });
     row.querySelector<HTMLButtonElement>('[data-select]')?.addEventListener('click', () => {
       store.selectProfile(prof.id);
     });
@@ -256,7 +278,7 @@ settingsModal.addEventListener('click', (e) => {
 
 settingsForm.addEventListener('submit', (e) => {
   e.preventDefault();
-  store.addProfile(pcNameInput.value, hostInput.value, tokenInput.value);
+  store.addProfile(pcNameInput.value, hostInput.value, remoteHostInput.value, tokenInput.value);
   settingsForm.reset();
 });
 

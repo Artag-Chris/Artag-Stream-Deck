@@ -2,7 +2,68 @@ import http from 'http';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { ClientToServerMessage, ServerToClientMessage } from '@artag/contracts';
 import type { DeckUseCases } from '../../../../domain/ports/in/DeckUseCases.js';
+import type { AuthPort, PairedDevice } from '../../../../domain/ports/out/AuthPort.js';
 import type { BrowserBridgeAdapter } from '../../out/browser/BrowserBridgeAdapter.js';
+
+const ALLOWED_ORIGINS = new Set([
+  'http://localhost',
+  'https://localhost',
+  'capacitor://localhost',
+  'http://127.0.0.1',
+  'https://127.0.0.1',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+]);
+
+function isLoopbackAddress(remoteAddress?: string): boolean {
+  if (!remoteAddress) return false;
+  return (
+    remoteAddress === '127.0.0.1' ||
+    remoteAddress === '::1' ||
+    remoteAddress === '::ffff:127.0.0.1'
+  );
+}
+
+function isAllowedOrigin(origin?: string): boolean {
+  if (!origin) return true; // Clientes nativos / CLI sin Origin
+  return ALLOWED_ORIGINS.has(origin);
+}
+
+function extractBearerToken(req: http.IncomingMessage, parsedUrl?: URL): string {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  if (parsedUrl) {
+    return (parsedUrl.searchParams.get('token') || '').trim();
+  }
+  return '';
+}
+
+function readJsonBody(req: http.IncomingMessage, maxBytes = 8192): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    let total = 0;
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        reject(new Error('Payload too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8').trim();
+        resolve(raw ? (JSON.parse(raw) as Record<string, unknown>) : {});
+      } catch {
+        reject(new Error('Invalid JSON body'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
 
 export class WebSocketGateway {
   private readonly httpServer: http.Server;
@@ -15,28 +76,47 @@ export class WebSocketGateway {
   constructor(
     private readonly useCases: DeckUseCases,
     private readonly bridgeAdapter: BrowserBridgeAdapter,
-    private readonly serverVersion = '2.0.0'
+    private readonly auth: AuthPort,
+    private readonly serverVersion = '2.2.0'
   ) {
-    this.httpServer = http.createServer((req, res) => this.handleHttp(req, res));
+    this.httpServer = http.createServer((req, res) => {
+      void this.handleHttp(req, res);
+    });
     this.clientWss = new WebSocketServer({ noServer: true });
     this.bridgeWss = new WebSocketServer({ noServer: true });
-
-    const requiredToken = process.env.ARTAG_TOKEN?.trim() || '';
 
     this.httpServer.on('upgrade', (req, socket, head) => {
       const parsedUrl = new URL(req.url || '/', 'http://localhost');
       const urlPath = parsedUrl.pathname;
+      const origin = req.headers.origin;
 
       if (urlPath === '/ws/client') {
-        if (requiredToken && parsedUrl.searchParams.get('token') !== requiredToken) {
-          socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+        if (!isAllowedOrigin(origin)) {
+          socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
           socket.destroy();
           return;
         }
+
+        let authedDevice: PairedDevice | null = null;
+        if (this.auth.isAuthRequired()) {
+          const token = extractBearerToken(req, parsedUrl);
+          authedDevice = this.auth.verifyToken(token);
+          if (!authedDevice) {
+            socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+            socket.destroy();
+            return;
+          }
+        }
+
         this.clientWss.handleUpgrade(req, socket, head, (ws) => {
-          this.clientWss.emit('connection', ws, req);
+          this.clientWss.emit('connection', ws, req, authedDevice);
         });
       } else if (urlPath === '/ws/bridge') {
+        if (!isLoopbackAddress(req.socket.remoteAddress)) {
+          socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+          socket.destroy();
+          return;
+        }
         this.bridgeWss.handleUpgrade(req, socket, head, (ws) => {
           this.bridgeWss.emit('connection', ws, req);
         });
@@ -45,9 +125,11 @@ export class WebSocketGateway {
       }
     });
 
-    this.clientWss.on('connection', (ws) => this.handleClientConnection(ws));
+    this.clientWss.on('connection', (ws: WebSocket, _req: http.IncomingMessage, device?: PairedDevice | null) =>
+      this.handleClientConnection(ws, device ?? null)
+    );
     this.bridgeWss.on('connection', (ws) => {
-      console.log('[Bridge] Extensión de navegador conectada');
+      console.log('[Bridge] Extensión de navegador conectada (loopback)');
       this.bridgeAdapter.attachSocket(ws);
       this.broadcastTelemetry();
       ws.on('close', () => {
@@ -78,10 +160,21 @@ export class WebSocketGateway {
     this.httpServer.close();
   }
 
-  private handleHttp(req: http.IncomingMessage, res: http.ServerResponse): void {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  private isHttpAuthorized(req: http.IncomingMessage, parsedUrl: URL): boolean {
+    if (!this.auth.isAuthRequired()) return true;
+    if (isLoopbackAddress(req.socket.remoteAddress)) return true;
+    const token = extractBearerToken(req, parsedUrl);
+    return this.auth.verifyToken(token) !== null;
+  }
+
+  private async handleHttp(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const origin = req.headers.origin;
+    if (origin && ALLOWED_ORIGINS.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
@@ -89,9 +182,95 @@ export class WebSocketGateway {
       return;
     }
 
-    const urlPath = (req.url || '/').split('?')[0];
+    const parsedUrl = new URL(req.url || '/', 'http://localhost');
+    const urlPath = parsedUrl.pathname;
 
+    // Ping público mínimo (sin exponer hostname ni telemetría)
+    if (req.method === 'GET' && urlPath === '/api/ping') {
+      this.sendJson(res, 200, {
+        ok: true,
+        service: 'artag-stream-deck-server',
+        version: this.serverVersion,
+        authRequired: this.auth.isAuthRequired(),
+      });
+      return;
+    }
+
+    // Emparejamiento con código de 6 dígitos (con rate limit por IP)
+    if (req.method === 'POST' && urlPath === '/api/pair') {
+      if (origin && !isAllowedOrigin(origin)) {
+        this.sendJson(res, 403, { ok: false, error: 'Origen no permitido' });
+        return;
+      }
+      try {
+        const body = await readJsonBody(req);
+        const code = typeof body.code === 'string' ? body.code : '';
+        const deviceName = typeof body.deviceName === 'string' ? body.deviceName : 'Dispositivo móvil';
+        const remoteIp = req.socket.remoteAddress || 'unknown';
+        const result = this.auth.redeemPairingCode(code, deviceName, remoteIp);
+        if (!result.ok) {
+          this.sendJson(res, result.status, { ok: false, error: result.error });
+          return;
+        }
+        console.log(`[Auth] Dispositivo vinculado: ${result.device.name} (${result.device.id})`);
+        this.sendJson(res, 200, {
+          ok: true,
+          token: result.token,
+          device: result.device,
+        });
+      } catch (err) {
+        this.sendJson(res, 400, {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Solicitud inválida',
+        });
+      }
+      return;
+    }
+
+    // Generar nuevo código de emparejamiento (solo desde el propio PC o dispositivo ya autenticado)
+    if (req.method === 'POST' && urlPath === '/api/pair/code') {
+      if (!this.isHttpAuthorized(req, parsedUrl)) {
+        this.sendJson(res, 401, { ok: false, error: 'No autorizado' });
+        return;
+      }
+      const info = this.auth.createPairingCode();
+      console.log(`[Auth] Nuevo código de emparejamiento: ${info.code} (válido 5 min)`);
+      this.sendJson(res, 200, { ok: true, code: info.code, expiresAt: info.expiresAt });
+      return;
+    }
+
+    // Listar dispositivos vinculados (solo loopback o autenticado)
+    if (req.method === 'GET' && urlPath === '/api/devices') {
+      if (!this.isHttpAuthorized(req, parsedUrl)) {
+        this.sendJson(res, 401, { ok: false, error: 'No autorizado' });
+        return;
+      }
+      this.sendJson(res, 200, {
+        ok: true,
+        devices: this.auth.listDevices(),
+        activePairing: this.auth.getActivePairingCode(),
+      });
+      return;
+    }
+
+    // Revocar dispositivo vinculado
+    if (req.method === 'DELETE' && urlPath.startsWith('/api/devices/')) {
+      if (!this.isHttpAuthorized(req, parsedUrl)) {
+        this.sendJson(res, 401, { ok: false, error: 'No autorizado' });
+        return;
+      }
+      const deviceId = decodeURIComponent(urlPath.slice('/api/devices/'.length));
+      const revoked = this.auth.revokeDevice(deviceId);
+      this.sendJson(res, revoked ? 200 : 404, { ok: revoked });
+      return;
+    }
+
+    // Endpoints protegidos (requieren token válido o loopback)
     if (req.method === 'GET' && urlPath === '/api/health') {
+      if (!this.isHttpAuthorized(req, parsedUrl)) {
+        this.sendJson(res, 401, { ok: false, error: 'No autorizado' });
+        return;
+      }
       this.sendJson(res, 200, {
         ok: true,
         service: 'artag-stream-deck-server',
@@ -102,6 +281,10 @@ export class WebSocketGateway {
     }
 
     if (req.method === 'GET' && urlPath === '/api/modules') {
+      if (!this.isHttpAuthorized(req, parsedUrl)) {
+        this.sendJson(res, 401, { ok: false, error: 'No autorizado' });
+        return;
+      }
       this.sendJson(res, 200, {
         ok: true,
         modules: this.useCases.listModules(),
@@ -121,9 +304,10 @@ export class WebSocketGateway {
     res.end(JSON.stringify(body));
   }
 
-  private handleClientConnection(ws: WebSocket): void {
+  private handleClientConnection(ws: WebSocket, device: PairedDevice | null): void {
     this.clients.add(ws);
-    console.log(`[Client] Tablet conectada (activos: ${this.clients.size})`);
+    const label = device ? device.name : 'dev-unauthenticated';
+    console.log(`[Client] Dispositivo conectado: ${label} (activos: ${this.clients.size})`);
 
     this.send(ws, {
       type: 'hello',
@@ -147,7 +331,7 @@ export class WebSocketGateway {
 
     ws.on('close', () => {
       this.clients.delete(ws);
-      console.log(`[Client] Tablet desconectada (activos: ${this.clients.size})`);
+      console.log(`[Client] Dispositivo desconectado: ${label} (activos: ${this.clients.size})`);
     });
   }
 
