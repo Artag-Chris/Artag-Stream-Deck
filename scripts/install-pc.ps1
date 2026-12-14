@@ -1,0 +1,151 @@
+﻿# Artag Stream Deck — Instalador 1-Comando para Windows
+# Uso remoto:
+#   irm https://raw.githubusercontent.com/Artag-Chris/Artag-Stream-Deck/main/scripts/install-pc.ps1 | iex
+
+$ErrorActionPreference = 'Stop'
+
+$RepoUrl    = 'https://github.com/Artag-Chris/Artag-Stream-Deck.git'
+$InstallDir = Join-Path $env:LOCALAPPDATA 'ArtagStreamDeck'
+$Port       = if ($env:PORT) { $env:PORT } else { '3030' }
+$StartupDir = [Environment]::GetFolderPath('Startup')
+$VbsPath    = Join-Path $InstallDir 'start-hidden.vbs'
+$RunnerPath = Join-Path $InstallDir 'run-server.cmd'
+$Shortcut   = Join-Path $StartupDir 'ArtagStreamDeck.lnk'
+
+Write-Host ''
+Write-Host '=================================================' -ForegroundColor Cyan
+Write-Host '   Artag Stream Deck — Instalador para PC        ' -ForegroundColor Cyan
+Write-Host '=================================================' -ForegroundColor Cyan
+Write-Host ''
+
+# 1. Verificar Git y Node.js
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+  Write-Host '[!] Git no esta instalado. Instalalo con: winget install Git.Git' -ForegroundColor Red
+  exit 1
+}
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+  Write-Host '[!] Node.js no esta instalado. Instalalo con: winget install OpenJS.NodeJS.LTS' -ForegroundColor Red
+  exit 1
+}
+
+$nodeExe = (Get-Command node).Source
+Write-Host "[OK] Git encontrado" -ForegroundColor Green
+Write-Host "[OK] Node.js encontrado ($nodeExe)" -ForegroundColor Green
+
+# 2. Detener instancia previa del servidor si existe
+$existingConn = Get-NetTCPConnection -LocalPort ([int]$Port) -State Listen -ErrorAction SilentlyContinue
+if ($existingConn) {
+  foreach ($c in $existingConn) {
+    $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$($c.OwningProcess)" -ErrorAction SilentlyContinue
+    if ($proc -and $proc.Name -eq 'node.exe' -and $proc.CommandLine -like '*pc-server*') {
+      Write-Host "[*] Deteniendo instancia anterior del servidor (PID $($proc.ProcessId))..." -ForegroundColor Yellow
+      Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+      Start-Sleep -Milliseconds 600
+    }
+  }
+}
+
+# 3. Clonar o actualizar repositorio
+if (Test-Path (Join-Path $InstallDir '.git')) {
+  Write-Host "[*] Actualizando repositorio en $InstallDir..." -ForegroundColor Cyan
+  Push-Location $InstallDir
+  git pull origin main
+  Pop-Location
+} else {
+  if (Test-Path $InstallDir) {
+    Remove-Item -Recurse -Force $InstallDir
+  }
+  Write-Host "[*] Clonando Artag Stream Deck en $InstallDir..." -ForegroundColor Cyan
+  git clone $RepoUrl $InstallDir
+}
+
+# 4. Instalar dependencias y compilar servidor PC
+Write-Host '[*] Instalando dependencias y compilando servidor PC...' -ForegroundColor Cyan
+Push-Location $InstallDir
+npm install --no-audit --no-fund
+npm run build:contracts
+npm run build:server
+Pop-Location
+
+# 5. Crear scripts de arranque silencioso con auto-reinicio (sobrevive a reinicios de Windows)
+$runnerContent = @"
+@echo off
+cd /d "$InstallDir"
+:loop
+"$nodeExe" "$InstallDir\apps\pc-server\dist\index.js" >> "$InstallDir\server.log" 2>&1
+timeout /t 5 /nobreak >nul
+goto loop
+"@
+Set-Content -Path $RunnerPath -Value $runnerContent -Encoding ASCII
+
+$vbsContent = @"
+Set WshShell = CreateObject("WScript.Shell")
+WshShell.Run """$RunnerPath""", 0, False
+"@
+Set-Content -Path $VbsPath -Value $vbsContent -Encoding ASCII
+
+# Registrar en Startup de Windows (sin requerir permisos de administrador)
+$wshell = New-Object -ComObject WScript.Shell
+$lnk = $wshell.CreateShortcut($Shortcut)
+$lnk.TargetPath = 'wscript.exe'
+$lnk.Arguments = "`"$VbsPath`""
+$lnk.WorkingDirectory = $InstallDir
+$lnk.Description = 'Artag Stream Deck PC Server'
+$lnk.Save()
+Write-Host "[OK] Inicio automatico configurado (sobrevive a reinicios): $Shortcut" -ForegroundColor Green
+
+# 6. Intentar abrir puerto en Firewall de Windows (si tiene permisos de administrador)
+try {
+  $ruleName = "Artag Stream Deck Server (TCP $Port)"
+  $existingRule = Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue
+  if (-not $existingRule) {
+    New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Protocol TCP -LocalPort ([int]$Port) -Action Allow -Profile Private -ErrorAction Stop | Out-Null
+    Write-Host "[OK] Regla de Firewall creada para TCP $Port" -ForegroundColor Green
+  } else {
+    Write-Host "[OK] Regla de Firewall ya existe para TCP $Port" -ForegroundColor Green
+  }
+} catch {
+  Write-Host "[i] Si la tablet no logra conectar desde Wi-Fi, permite el puerto TCP $Port en Windows Firewall (ejecutando PowerShell como Administrador):" -ForegroundColor Yellow
+  Write-Host "    New-NetFirewallRule -DisplayName 'Artag Stream Deck' -Direction Inbound -Protocol TCP -LocalPort $Port -Action Allow -Profile Private" -ForegroundColor DarkGray
+}
+
+# 7. Iniciar servidor ahora mismo en segundo plano
+Write-Host '[*] Iniciando Artag Stream Deck PC Server...' -ForegroundColor Cyan
+Start-Process -FilePath 'wscript.exe' -ArgumentList "`"$VbsPath`""
+Start-Sleep -Seconds 3
+
+# 8. Verificar salud, modulos detectados e IP local
+$health = $null
+try {
+  $health = Invoke-RestMethod -Uri "http://localhost:$Port/api/health" -TimeoutSec 5
+} catch {}
+
+$modules = @()
+try {
+  $modRes = Invoke-RestMethod -Uri "http://localhost:$Port/api/modules" -TimeoutSec 5
+  $modules = $modRes.modules | ForEach-Object { $_.name }
+} catch {}
+
+$localIp = if ($health -and $health.telemetry.ip) {
+  $health.telemetry.ip
+} else {
+  (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -like '192.168.*' -or $_.IPAddress -like '10.*' } | Select-Object -First 1).IPAddress
+}
+if (-not $localIp) { $localIp = '127.0.0.1' }
+
+Write-Host ''
+Write-Host '=================================================' -ForegroundColor Green
+Write-Host '   INSTALACION COMPLETADA CON EXITO              ' -ForegroundColor Green
+Write-Host '=================================================' -ForegroundColor Green
+Write-Host "  Nombre del PC : $env:COMPUTERNAME" -ForegroundColor White
+Write-Host "  IP para Tablet: ${localIp}:${Port}" -ForegroundColor Yellow
+Write-Host "  Estado Server : $(if ($health.ok) { 'ONLINE' } else { 'Iniciando...' })" -ForegroundColor Green
+if ($modules.Count -gt 0) {
+  Write-Host "  Modulos activos: $($modules -join ', ')" -ForegroundColor Cyan
+}
+Write-Host "  Logs          : $InstallDir\server.log" -ForegroundColor DarkGray
+Write-Host '=================================================' -ForegroundColor Green
+Write-Host ''
+Write-Host 'En tu tablet -> Ajustes (engranaje) -> Agregar nuevo PC -> escribe:' -ForegroundColor White
+Write-Host "   ${localIp}:${Port}" -ForegroundColor Yellow
+Write-Host ''

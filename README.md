@@ -1,6 +1,6 @@
 # Artag Stream Deck (v2)
 
-Panel táctil nativo para Android (**Acer Iconia Tab A10**) con servidor Windows en **Arquitectura Hexagonal** y sistema **modular enchufable**.
+Panel táctil nativo para Android (**Acer Iconia Tab A10**) con servidor Windows en **Arquitectura Hexagonal**, **soporte Multi-PC / Dominios remotos** y sistema **modular enchufable** con auto-detección por PC.
 
 ## Arquitectura del Monorepo
 
@@ -10,51 +10,52 @@ Panel táctil nativo para Android (**Acer Iconia Tab A10**) con servidor Windows
 ├── apps/
 │   ├── pc-server/              # Servidor Windows (Arquitectura Hexagonal: domain / application / infrastructure)
 │   └── tablet-app/             # App Android nativa (Vite + TypeScript + Capacitor)
-└── extensions/
-    └── browser-bridge/         # Extensión Manifest V3 (Chrome/Edge) para control preciso de módulos web
+├── extensions/
+│   └── browser-bridge/         # Extensión Manifest V3 (Comet / Chrome / Edge)
+└── scripts/
+    ├── install-pc.ps1          # Instalador 1-comando con arranque automático en Windows
+    └── uninstall-pc.ps1        # Desinstalador limpio para Windows
 ```
 
-## Módulos Incluidos
+## Módulos Incluidos (auto-detectados por PC)
 
-### 1. YouTube (`youtube`)
-- **Abrir / Enfocar automático:** Al tocar YouTube en la tablet, si no está abierto lo abre en el navegador; si ya está abierto en otra pestaña o ventana minimizada, activa la pestaña y enfoca la ventana en Windows.
-- **Controles dedicados:** Play/Pausa, Anterior, Siguiente, -10s / +10s, Volumen propio del reproductor (botones + slider táctil 0–100%), Mute, Pantalla Completa, Modo Cine, Subtítulos, Inicio.
-- **Estado en vivo:** Miniatura, título, canal y barra de progreso en tiempo real.
-- **Búsqueda y reproducción directa:** Busca videos desde la tablet sin interrumpir lo que estás viendo y tócalo para reproducirlo al instante en el PC.
+1. **YouTube (`youtube`):** abrir/enfocar pestaña, reproducción, volumen propio del player, estado en vivo y buscador directo.
+2. **Steam (`steam`):** se activa automáticamente si Steam está instalado; lista instalados + biblioteca completa, lanzar, descargar (`steam://install/`) y cerrar juegos en vivo.
+3. **RecompLauncher (`recomp`):** se activa automáticamente si RecompLauncher está instalado; perfil de usuario, juegos instalados, catálogo, carpeta de mods/saves, lanzar y cerrar juegos.
+4. **Utilidades PC (`system`):** volumen maestro CoreAudio + mute micrófono, cerrar/traer navegador Comet, energía y temporizador de apagado, **Estado del PC** (specs, temperaturas CPU/GPU, discos) y **Gaming HUD** con gráficas en vivo.
+5. **Antigravity (`antigravity`):** chat en vivo de conversaciones (`transcript.jsonl`), envío directo de prompts, creación de nuevos hilos y alertas globales (vibración + sonido) al terminar tareas.
 
-## Inicio Rápido
+---
 
-### 1. Instalar dependencias y compilar
+## Instalar en otro PC Windows (1 comando, sobrevive a reinicios)
+
+En cualquier PC con Windows (con **Git** y **Node.js** instalados), abre **PowerShell** y ejecuta:
+
+```powershell
+irm https://raw.githubusercontent.com/Artag-Chris/Artag-Stream-Deck/main/scripts/install-pc.ps1 | iex
+```
+
+El instalador automáticamente:
+1. Clona o actualiza el código en `%LOCALAPPDATA%\ArtagStreamDeck`.
+2. Compila `@artag/contracts` y `@artag/pc-server`.
+3. Configura inicio automático silencioso en Windows (**sobrevive a reinicios**).
+4. Inicia el servidor en segundo plano, intenta abrir el puerto `3030` en Firewall y te muestra la **IP local exacta (`IP:3030`)** lista para agregar en **Ajustes → Agregar nuevo PC** en tu tablet.
+
+Para desinstalar de un PC:
+```powershell
+irm https://raw.githubusercontent.com/Artag-Chris/Artag-Stream-Deck/main/scripts/uninstall-pc.ps1 | iex
+```
+
+---
+
+## Desarrollo Local
+
 ```powershell
 npm install
 npm run build
 npm test
-```
-
-### 2. Iniciar el servidor PC (Windows)
-```powershell
 npm run start:server
 ```
-Escucha en el puerto `3030`:
-- Tablet WebSocket: `ws://<IP_LOCAL>:3030/ws/client`
-- Extensión navegador WebSocket: `ws://127.0.0.1:3030/ws/bridge`
 
-### 3. Cargar la extensión en Chrome / Edge
-1. Abre `chrome://extensions` o `edge://extensions`.
-2. Activa el **Modo de desarrollador**.
-3. Haz clic en **Cargar descomprimida** y selecciona la carpeta `extensions/browser-bridge`.
-
-### 4. Compilar e instalar el APK en la tablet Acer A10
-```powershell
-npm run android:sync
-$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
-Set-Location apps\tablet-app\android
-.\gradlew.bat assembleDebug
-```
-El APK queda en `apps/tablet-app/android/app/build/outputs/apk/debug/app-debug.apk`.
-
-## Cómo agregar un nuevo módulo
-1. Define el contrato del módulo en `packages/contracts/src/modules/<modulo>.ts`.
-2. Implementa `DeckModulePort` en `apps/pc-server/src/application/modules/<modulo>/`.
-3. Regístralo en `apps/pc-server/src/bootstrap.ts`.
-4. Crea su submenú táctil en `apps/tablet-app/src/ui/views/modules/`.
+### Seguridad opcional para acceso remoto por dominio (`wss://`)
+Define una variable de entorno `ARTAG_TOKEN=tu_token_secreto` en el PC antes de iniciar el servidor, y coloca ese mismo token en el perfil del PC en la tablet junto a tu dominio (`https://mi-pc.midominio.com`).
