@@ -1,0 +1,250 @@
+import {
+  INITIAL_STEAM_STATE,
+  type ActionResult,
+  type ModuleDescriptor,
+  type SteamActionType,
+  type SteamState,
+} from '@artag/contracts';
+import type { DeckModulePort, StateChangeCallback } from '../../../domain/ports/out/DeckModulePort.js';
+import type { WindowControlPort } from '../../../domain/ports/out/WindowControlPort.js';
+import type { SteamLibraryPort } from '../../../domain/ports/out/SteamLibraryPort.js';
+
+export class SteamModule implements DeckModulePort {
+  readonly descriptor: ModuleDescriptor = {
+    id: 'steam',
+    name: 'Steam',
+    subtitle: 'Biblioteca, lanzar y cerrar juegos',
+    icon: 'steam',
+    accentColor: '#1b9fff',
+    category: 'streaming',
+    capabilities: [
+      'focus',
+      'refresh_library',
+      'launch_game',
+      'install_game',
+      'close_game',
+      'open_library',
+      'open_big_picture',
+      'open_store',
+      'open_downloads',
+      'open_friends',
+      'open_screenshots',
+      'shutdown_steam',
+    ],
+    available: true,
+  };
+
+  private state: SteamState = { ...INITIAL_STEAM_STATE };
+  private readonly listeners = new Set<StateChangeCallback>();
+  private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private refreshing = false;
+
+  constructor(
+    private readonly windowControl: WindowControlPort,
+    private readonly steamLibrary: SteamLibraryPort,
+    enableAutoPoll = true
+  ) {
+    if (enableAutoPoll) {
+      // Carga inicial de biblioteca y estado en segundo plano
+      this.refreshState(true).catch(() => {});
+      this.pollTimer = setInterval(() => {
+        this.refreshState(false).catch(() => {});
+      }, 6000);
+    }
+  }
+
+  getState(): SteamState {
+    return this.state;
+  }
+
+  subscribe(listener: StateChangeCallback): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  dispose(): void {
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+  }
+
+  private patchState(partial: Partial<SteamState>): void {
+    this.state = { ...this.state, ...partial };
+    for (const listener of this.listeners) {
+      listener(this.state);
+    }
+  }
+
+  private async refreshState(reloadLibrary: boolean): Promise<void> {
+    if (this.refreshing) return;
+    this.refreshing = true;
+    try {
+      const [steamRunning, baseGames] = await Promise.all([
+        this.steamLibrary.isSteamRunning(),
+        reloadLibrary || this.state.games.length === 0
+          ? this.steamLibrary.getInstalledGames()
+          : Promise.resolve(this.state.games),
+      ]);
+
+      const runningGames = await this.steamLibrary.getRunningGames(baseGames);
+      const runningSet = new Set(runningGames.map((r) => r.appId));
+
+      const games = baseGames.map((g) => ({
+        ...g,
+        isRunning: runningSet.has(g.appId),
+      }));
+
+      this.patchState({
+        steamRunning,
+        games,
+        runningGames,
+        updatedAt: Date.now(),
+      });
+    } finally {
+      this.refreshing = false;
+    }
+  }
+
+  async onOpen(): Promise<ActionResult> {
+    const res = await this.ensureSteamFocused();
+    await this.refreshState(true);
+    return res;
+  }
+
+  private async ensureSteamFocused(): Promise<ActionResult> {
+    const running = await this.steamLibrary.isSteamRunning();
+    if (!running) {
+      await this.steamLibrary.launchSteam();
+      return { ok: true, message: 'Abriendo Steam...' };
+    }
+
+    // steam://open/main restaura Steam incluso si está oculto en la bandeja del sistema
+    const focused = await this.windowControl.focusWindowByTitle(['Steam']);
+    if (!focused) {
+      await this.steamLibrary.openSteamUri('steam://open/main');
+      await this.windowControl.focusWindowByProcess(['steamwebhelper', 'steam']);
+    }
+    return { ok: true, message: 'Steam enfocado' };
+  }
+
+  async executeAction(
+    action: string,
+    payload: Record<string, unknown> = {}
+  ): Promise<ActionResult> {
+    const steamAction = action as SteamActionType;
+
+    switch (steamAction) {
+      case 'focus':
+        return this.ensureSteamFocused();
+
+      case 'refresh_library':
+        await this.refreshState(true);
+        return {
+          ok: true,
+          message: `${this.state.games.length} juegos encontrados en tu biblioteca`,
+        };
+
+      case 'launch_game': {
+        const appId = typeof payload.appId === 'string' ? payload.appId.trim() : '';
+        if (!appId) {
+          return { ok: false, error: 'Falta appId del juego' };
+        }
+        const game = this.state.games.find((g) => g.appId === appId);
+        await this.steamLibrary.launchGame(appId);
+        setTimeout(() => {
+          this.refreshState(false).catch(() => {});
+        }, 3500);
+        return {
+          ok: true,
+          message: `Iniciando ${game ? game.name : `juego #${appId}`}...`,
+        };
+      }
+
+      case 'install_game': {
+        const appId = typeof payload.appId === 'string' ? payload.appId.trim() : '';
+        if (!appId) {
+          return { ok: false, error: 'Falta appId del juego para descargar' };
+        }
+        const game = this.state.games.find((g) => g.appId === appId);
+        await this.steamLibrary.installGame(appId);
+        await this.windowControl.focusWindowByTitle(['Steam']);
+        return {
+          ok: true,
+          message: `Iniciando descarga de ${game ? game.name : `juego #${appId}`} en Steam`,
+        };
+      }
+
+      case 'close_game': {
+        let appId = typeof payload.appId === 'string' ? payload.appId.trim() : '';
+        if (!appId) {
+          // Si no se envía appId, cerrar el primer juego activo
+          await this.refreshState(false);
+          appId = this.state.runningGames[0]?.appId ?? '';
+        }
+        if (!appId) {
+          return { ok: false, error: 'No hay ningún juego de Steam en ejecución' };
+        }
+
+        const game = this.state.games.find((g) => g.appId === appId);
+        const res = await this.steamLibrary.closeGame(appId, this.state.games);
+        await this.refreshState(false);
+
+        if (!res.closed) {
+          return {
+            ok: false,
+            error: `No se encontró el proceso activo de ${game ? game.name : `juego #${appId}`}`,
+          };
+        }
+
+        return {
+          ok: true,
+          message: `${game ? game.name : 'Juego'} cerrado`,
+        };
+      }
+
+      case 'open_library':
+        await this.refreshState(true);
+        await this.steamLibrary.openSteamUri('steam://open/games');
+        await this.windowControl.focusWindowByTitle(['Steam']);
+        return {
+          ok: true,
+          message: `Biblioteca actualizada (${this.state.games.length} juegos)`,
+        };
+
+      case 'open_big_picture':
+        await this.steamLibrary.openSteamUri('steam://open/bigpicture');
+        return { ok: true, message: 'Modo Big Picture activado' };
+
+      case 'open_store':
+        await this.steamLibrary.openSteamUri('steam://store');
+        await this.windowControl.focusWindowByTitle(['Steam']);
+        return { ok: true, message: 'Tienda de Steam' };
+
+      case 'open_downloads':
+        await this.steamLibrary.openSteamUri('steam://open/downloads');
+        await this.windowControl.focusWindowByTitle(['Steam']);
+        return { ok: true, message: 'Descargas de Steam' };
+
+      case 'open_friends':
+        await this.steamLibrary.openSteamUri('steam://open/friends');
+        return { ok: true, message: 'Amigos y Chat de Steam' };
+
+      case 'open_screenshots':
+        await this.steamLibrary.openSteamUri('steam://open/screenshots');
+        return { ok: true, message: 'Capturas de Steam' };
+
+      case 'shutdown_steam':
+        await this.steamLibrary.shutdownSteam();
+        setTimeout(() => {
+          this.refreshState(false).catch(() => {});
+        }, 2500);
+        return { ok: true, message: 'Cerrando Steam...' };
+
+      default:
+        return { ok: false, error: `Acción no soportada en Steam: ${action}` };
+    }
+  }
+}

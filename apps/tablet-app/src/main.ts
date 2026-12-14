@@ -4,6 +4,8 @@ import { AppStore } from './application/AppStore';
 import { ICONS } from './ui/icons';
 import { renderHomeView } from './ui/views/HomeView';
 import { YouTubeViewController } from './ui/views/modules/YouTubeView';
+import { SteamViewController } from './ui/views/modules/SteamView';
+import { RecompViewController } from './ui/views/modules/RecompView';
 
 const appRoot = document.getElementById('app')!;
 
@@ -79,6 +81,8 @@ setInterval(updateClock, 10000);
 const client = new WebSocketDeckClient();
 const store = new AppStore(client);
 const ytView = new YouTubeViewController();
+const steamView = new SteamViewController();
+const recompView = new RecompViewController();
 
 let mountedView: string | null = null;
 
@@ -116,6 +120,20 @@ function render(): void {
       ytView.mount(mainContent, store);
     } else {
       ytView.update(store);
+    }
+  } else if (s.activeView === 'steam') {
+    if (mountedView !== 'steam') {
+      mountedView = 'steam';
+      steamView.mount(mainContent, store);
+    } else {
+      steamView.update(store);
+    }
+  } else if (s.activeView === 'recomp') {
+    if (mountedView !== 'recomp') {
+      mountedView = 'recomp';
+      recompView.mount(mainContent, store);
+    } else {
+      recompView.update(store);
     }
   }
 }

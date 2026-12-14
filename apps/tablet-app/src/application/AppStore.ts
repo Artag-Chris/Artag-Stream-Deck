@@ -1,7 +1,11 @@
 import {
+  INITIAL_RECOMP_STATE,
+  INITIAL_STEAM_STATE,
   INITIAL_YOUTUBE_STATE,
   type ActionResult,
   type ModuleDescriptor,
+  type RecompState,
+  type SteamState,
   type SystemTelemetry,
   type YouTubeState,
 } from '@artag/contracts';
@@ -46,9 +50,31 @@ export class AppStore {
           capabilities: [],
           available: true,
         },
+        {
+          id: 'steam',
+          name: 'Steam',
+          subtitle: 'Biblioteca, lanzar y cerrar juegos',
+          icon: 'steam',
+          accentColor: '#1b9fff',
+          category: 'streaming',
+          capabilities: [],
+          available: true,
+        },
+        {
+          id: 'recomp',
+          name: 'RecompLauncher',
+          subtitle: 'Recompilaciones, mods y catálogo',
+          icon: 'recomp',
+          accentColor: '#a855f7',
+          category: 'streaming',
+          capabilities: [],
+          available: true,
+        },
       ],
       moduleStates: {
         youtube: { ...INITIAL_YOUTUBE_STATE },
+        steam: { ...INITIAL_STEAM_STATE },
+        recomp: { ...INITIAL_RECOMP_STATE },
       },
       telemetry: null,
       toast: null,
@@ -91,6 +117,14 @@ export class AppStore {
 
   getYouTubeState(): YouTubeState {
     return (this.state.moduleStates.youtube as YouTubeState) || INITIAL_YOUTUBE_STATE;
+  }
+
+  getSteamState(): SteamState {
+    return (this.state.moduleStates.steam as SteamState) || INITIAL_STEAM_STATE;
+  }
+
+  getRecompState(): RecompState {
+    return (this.state.moduleStates.recomp as RecompState) || INITIAL_RECOMP_STATE;
   }
 
   subscribe(listener: Listener): () => void {

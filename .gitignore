@@ -2,6 +2,7 @@ node_modules/
 dist/
 dist-test/
 *.log
+steam-app-cache.json
 .env
 .env.local
 .DS_Store

@@ -1,0 +1,478 @@
+import fs from 'fs';
+import path from 'path';
+import { execFile } from 'child_process';
+import type { RunningSteamGame, SteamGame } from '@artag/contracts';
+import type { SteamLibraryPort } from '../../../../domain/ports/out/SteamLibraryPort.js';
+
+const IGNORED_APP_IDS = new Set([
+  '7',
+  '228980', // Steamworks Common Redistributables
+  '1070560', // Steam Linux Runtime
+  '1391110', // Steam Linux Runtime - Soldier
+  '1628350', // Steam Linux Runtime - Sniper
+]);
+
+interface CachedAppInfo {
+  name: string;
+  type: string;
+}
+
+function runPs(script: string, timeout = 8000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      'powershell.exe',
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script],
+      { timeout, maxBuffer: 4 * 1024 * 1024 },
+      (err, stdout, stderr) => {
+        if (err) reject(new Error(stderr || err.message));
+        else resolve(stdout.trim());
+      }
+    );
+  });
+}
+
+function parseAcfField(content: string, key: string): string {
+  const regex = new RegExp(`"${key}"\\s+"([^"]*)"`, 'i');
+  const match = content.match(regex);
+  return match ? match[1] : '';
+}
+
+interface LocalConfigAppEntry {
+  appId: string;
+  lastPlayed: number;
+  playtimeMin: number;
+}
+
+function parseLocalConfigApps(content: string): LocalConfigAppEntry[] {
+  const appsMarker = '"apps"';
+  const startIdx = content.indexOf(appsMarker);
+  if (startIdx === -1) return [];
+
+  const braceStart = content.indexOf('{', startIdx + appsMarker.length);
+  if (braceStart === -1) return [];
+
+  // Extract balanced top-level blocks inside "apps" { ... }
+  const entries: LocalConfigAppEntry[] = [];
+  let i = braceStart + 1;
+  const len = content.length;
+
+  while (i < len) {
+    // Skip whitespace
+    while (i < len && /\s/.test(content[i])) i++;
+    if (i >= len || content[i] === '}') break;
+
+    if (content[i] !== '"') {
+      i++;
+      continue;
+    }
+
+    // Read key
+    const keyEnd = content.indexOf('"', i + 1);
+    if (keyEnd === -1) break;
+    const key = content.slice(i + 1, keyEnd);
+    i = keyEnd + 1;
+
+    // Skip whitespace
+    while (i < len && /\s/.test(content[i])) i++;
+
+    if (content[i] === '{') {
+      // Find matching closing brace
+      let depth = 1;
+      const blockStart = i + 1;
+      i++;
+      while (i < len && depth > 0) {
+        if (content[i] === '"') {
+          i++;
+          while (i < len && content[i] !== '"') {
+            if (content[i] === '\\') i++;
+            i++;
+          }
+        } else if (content[i] === '{') {
+          depth++;
+        } else if (content[i] === '}') {
+          depth--;
+        }
+        i++;
+      }
+
+      const block = content.slice(blockStart, i - 1);
+      if (/^\d+$/.test(key) && Number(key) >= 10 && !IGNORED_APP_IDS.has(key)) {
+        const lastPlayed = Number(parseAcfField(block, 'LastPlayed') || '0');
+        const playtimeMin = Number(parseAcfField(block, 'Playtime') || '0');
+        if (lastPlayed > 0 || playtimeMin > 0 || block.includes('"cloud"')) {
+          entries.push({ appId: key, lastPlayed, playtimeMin });
+        }
+      }
+    } else if (content[i] === '"') {
+      // Skip scalar value
+      const valEnd = content.indexOf('"', i + 1);
+      if (valEnd === -1) break;
+      i = valEnd + 1;
+    }
+  }
+
+  return entries;
+}
+
+export class LocalSteamAdapter implements SteamLibraryPort {
+  private readonly steamDir: string;
+  private readonly steamExe: string;
+  private readonly cachePath: string;
+  private appCache: Record<string, CachedAppInfo> = {};
+
+  constructor(customSteamDir?: string) {
+    const candidates = [
+      customSteamDir,
+      'C:\\Program Files (x86)\\Steam',
+      'C:\\Program Files\\Steam',
+    ].filter((p): p is string => Boolean(p));
+
+    this.steamDir = candidates.find((p) => fs.existsSync(path.join(p, 'steam.exe'))) || candidates[0];
+    this.steamExe = path.join(this.steamDir, 'steam.exe');
+    this.cachePath = path.join(process.cwd(), 'steam-app-cache.json');
+    this.loadCache();
+  }
+
+  private loadCache(): void {
+    try {
+      if (fs.existsSync(this.cachePath)) {
+        this.appCache = JSON.parse(fs.readFileSync(this.cachePath, 'utf8')) as Record<
+          string,
+          CachedAppInfo
+        >;
+      }
+    } catch {
+      this.appCache = {};
+    }
+  }
+
+  private saveCache(): void {
+    try {
+      fs.writeFileSync(this.cachePath, JSON.stringify(this.appCache, null, 2), 'utf8');
+    } catch {
+      // ignore cache write failure
+    }
+  }
+
+  async isSteamRunning(): Promise<boolean> {
+    try {
+      const out = await runPs(
+        `if (Get-Process -Name 'steam' -ErrorAction SilentlyContinue) { 'true' } else { 'false' }`
+      );
+      return out.trim().toLowerCase() === 'true';
+    } catch {
+      return false;
+    }
+  }
+
+  private getLibraryFolders(): string[] {
+    const folders = new Set<string>();
+    if (fs.existsSync(this.steamDir)) {
+      folders.add(this.steamDir);
+    }
+
+    const vdfPath = path.join(this.steamDir, 'steamapps', 'libraryfolders.vdf');
+    if (fs.existsSync(vdfPath)) {
+      const content = fs.readFileSync(vdfPath, 'utf8');
+      const regex = /"path"\s+"([^"]+)"/gi;
+      let m: RegExpExecArray | null;
+      while ((m = regex.exec(content)) !== null) {
+        const normalized = m[1].replace(/\\\\/g, '\\');
+        if (fs.existsSync(normalized)) {
+          folders.add(normalized);
+        }
+      }
+    }
+
+    return Array.from(folders);
+  }
+
+  private getOwnedAppsFromUserdata(): LocalConfigAppEntry[] {
+    const userdataDir = path.join(this.steamDir, 'userdata');
+    if (!fs.existsSync(userdataDir)) return [];
+
+    try {
+      const accountDirs = fs
+        .readdirSync(userdataDir, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && /^\d+$/.test(d.name))
+        .map((d) => path.join(userdataDir, d.name, 'config', 'localconfig.vdf'))
+        .filter((p) => fs.existsSync(p));
+
+      if (accountDirs.length === 0) return [];
+
+      // Pick the largest localconfig.vdf (primary active account)
+      accountDirs.sort((a, b) => fs.statSync(b).size - fs.statSync(a).size);
+      const content = fs.readFileSync(accountDirs[0], 'utf8');
+      return parseLocalConfigApps(content);
+    } catch {
+      return [];
+    }
+  }
+
+  private async resolveMissingNames(appIds: string[]): Promise<void> {
+    const missing = appIds.filter((id) => !this.appCache[id]).slice(0, 35);
+    if (missing.length === 0) return;
+
+    let changed = false;
+    // Query in small parallel batches of 5 to stay fast and polite to Steam Store API
+    for (let i = 0; i < missing.length; i += 5) {
+      const batch = missing.slice(i, i + 5);
+      await Promise.all(
+        batch.map(async (appId) => {
+          try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 3500);
+            const res = await fetch(
+              `https://store.steampowered.com/api/appdetails?appids=${appId}&filters=basic`,
+              { signal: controller.signal }
+            );
+            clearTimeout(timer);
+            if (!res.ok) return;
+            const json = (await res.json()) as Record<
+              string,
+              { success?: boolean; data?: { name?: string; type?: string } }
+            >;
+            const entry = json[appId];
+            if (entry?.success && entry.data?.name) {
+              this.appCache[appId] = {
+                name: entry.data.name,
+                type: entry.data.type || 'game',
+              };
+              changed = true;
+            } else {
+              this.appCache[appId] = { name: '', type: 'unknown' };
+              changed = true;
+            }
+          } catch {
+            // Skip transient errors without caching failure
+          }
+        })
+      );
+    }
+
+    if (changed) {
+      this.saveCache();
+    }
+  }
+
+  async getInstalledGames(): Promise<SteamGame[]> {
+    const libraries = this.getLibraryFolders();
+    const gamesMap = new Map<string, SteamGame>();
+
+    // 1. Installed games from all Steam library folders (C:, E:, etc.)
+    for (const lib of libraries) {
+      const steamappsDir = path.join(lib, 'steamapps');
+      if (!fs.existsSync(steamappsDir)) continue;
+
+      let entries: string[] = [];
+      try {
+        entries = fs.readdirSync(steamappsDir);
+      } catch {
+        continue;
+      }
+
+      for (const file of entries) {
+        if (!file.startsWith('appmanifest_') || !file.endsWith('.acf')) continue;
+        try {
+          const content = fs.readFileSync(path.join(steamappsDir, file), 'utf8');
+          const appId = parseAcfField(content, 'appid');
+          const name = parseAcfField(content, 'name');
+          const installDir = parseAcfField(content, 'installdir');
+          if (!appId || !name || IGNORED_APP_IDS.has(appId)) continue;
+
+          const sizeBytes = Number(parseAcfField(content, 'SizeOnDisk') || '0');
+          const lastPlayed = Number(parseAcfField(content, 'LastPlayed') || '0');
+          const sizeGb = sizeBytes > 0 ? (sizeBytes / 1073741824).toFixed(1) : '0.0';
+
+          // Update cache with known installed game name
+          this.appCache[appId] = { name, type: 'game' };
+
+          gamesMap.set(appId, {
+            appId,
+            name,
+            installDir,
+            libraryPath: lib,
+            sizeGb,
+            lastPlayed,
+            playtimeMin: 0,
+            headerImage: `https://cdn.cloudflare.steamstatic.com/steam/apps/${appId}/header.jpg`,
+            installed: true,
+            isRunning: false,
+          });
+        } catch {
+          // Ignore unreadable manifest
+        }
+      }
+    }
+
+    // 2. Owned / previously played games from userdata localconfig.vdf
+    const ownedEntries = this.getOwnedAppsFromUserdata().sort((a, b) => {
+      if (b.lastPlayed !== a.lastPlayed) return b.lastPlayed - a.lastPlayed;
+      return b.playtimeMin - a.playtimeMin;
+    });
+
+    const uninstalledIds: string[] = [];
+    for (const entry of ownedEntries) {
+      const existing = gamesMap.get(entry.appId);
+      if (existing) {
+        existing.playtimeMin = entry.playtimeMin;
+        if (entry.lastPlayed > existing.lastPlayed) {
+          existing.lastPlayed = entry.lastPlayed;
+        }
+      } else {
+        uninstalledIds.push(entry.appId);
+      }
+    }
+
+    await this.resolveMissingNames(uninstalledIds);
+
+    for (const entry of ownedEntries) {
+      if (gamesMap.has(entry.appId)) continue;
+      const cached = this.appCache[entry.appId];
+      if (!cached || !cached.name) continue;
+      if (cached.type !== 'game' && cached.type !== 'demo') continue;
+
+      gamesMap.set(entry.appId, {
+        appId: entry.appId,
+        name: cached.name,
+        installDir: '',
+        libraryPath: '',
+        sizeGb: '',
+        lastPlayed: entry.lastPlayed,
+        playtimeMin: entry.playtimeMin,
+        headerImage: `https://cdn.cloudflare.steamstatic.com/steam/apps/${entry.appId}/header.jpg`,
+        installed: false,
+        isRunning: false,
+      });
+    }
+
+    return Array.from(gamesMap.values()).sort((a, b) => {
+      if (a.installed !== b.installed) return a.installed ? -1 : 1;
+      if (b.lastPlayed !== a.lastPlayed) return b.lastPlayed - a.lastPlayed;
+      if (b.playtimeMin !== a.playtimeMin) return b.playtimeMin - a.playtimeMin;
+      return a.name.localeCompare(b.name);
+    });
+  }
+
+  async getRunningGames(games: SteamGame[]): Promise<RunningSteamGame[]> {
+    const installedGames = games.filter((g) => g.installed && g.installDir);
+    if (installedGames.length === 0) return [];
+
+    try {
+      const ps = `
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath -like '*\\steamapps\\common\\*' } | Select-Object ProcessId, Name, ExecutablePath | ConvertTo-Json -Compress
+`;
+      const raw = await runPs(ps);
+      if (!raw) return [];
+
+      const parsed = JSON.parse(raw) as
+        | { ProcessId: number; Name: string; ExecutablePath: string }
+        | Array<{ ProcessId: number; Name: string; ExecutablePath: string }>;
+      const procs = Array.isArray(parsed) ? parsed : [parsed];
+
+      const runningByAppId = new Map<string, RunningSteamGame>();
+
+      for (const proc of procs) {
+        const exeLower = (proc.ExecutablePath || '').toLowerCase();
+        for (const game of installedGames) {
+          const gameFolder = path
+            .join(game.libraryPath, 'steamapps', 'common', game.installDir)
+            .toLowerCase();
+          if (exeLower.startsWith(gameFolder + '\\') || exeLower.startsWith(gameFolder + '/')) {
+            if (!runningByAppId.has(game.appId)) {
+              runningByAppId.set(game.appId, {
+                appId: game.appId,
+                name: game.name,
+                pid: proc.ProcessId,
+                processName: proc.Name,
+              });
+            }
+            break;
+          }
+        }
+      }
+
+      return Array.from(runningByAppId.values());
+    } catch {
+      return [];
+    }
+  }
+
+  async launchSteam(): Promise<void> {
+    const safeExe = this.steamExe.replace(/'/g, "''");
+    if (fs.existsSync(this.steamExe)) {
+      await runPs(`Start-Process -FilePath '${safeExe}'`);
+    } else {
+      await runPs(`Start-Process 'steam://open/main'`);
+    }
+  }
+
+  async openSteamUri(uri: string): Promise<void> {
+    const safeUri = uri.replace(/'/g, "''");
+    await runPs(`Start-Process '${safeUri}'`);
+  }
+
+  async launchGame(appId: string): Promise<void> {
+    const cleanId = appId.replace(/[^0-9]/g, '');
+    await this.openSteamUri(`steam://rungameid/${cleanId}`);
+  }
+
+  async installGame(appId: string): Promise<void> {
+    const cleanId = appId.replace(/[^0-9]/g, '');
+    await this.openSteamUri(`steam://install/${cleanId}`);
+  }
+
+  async closeGame(appId: string, games: SteamGame[]): Promise<{ closed: boolean; count: number }> {
+    const game = games.find((g) => g.appId === appId);
+    if (!game || !game.installDir) {
+      return { closed: false, count: 0 };
+    }
+
+    const gameFolder = path
+      .join(game.libraryPath, 'steamapps', 'common', game.installDir)
+      .replace(/'/g, "''");
+
+    const ps = `
+$folder = '${gameFolder}'.ToLower()
+$procs = Get-CimInstance Win32_Process | Where-Object {
+  $_.ExecutablePath -and $_.ExecutablePath.ToLower().StartsWith($folder + '\\')
+}
+$count = 0
+foreach ($p in $procs) {
+  $count++
+  try {
+    $gp = Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue
+    if ($gp) {
+      $null = $gp.CloseMainWindow()
+    }
+  } catch {}
+}
+if ($count -gt 0) {
+  Start-Sleep -Milliseconds 1500
+  foreach ($p in $procs) {
+    try {
+      Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+    } catch {}
+  }
+}
+Write-Output $count
+`;
+    try {
+      const out = await runPs(ps, 10000);
+      const count = Number(out.trim()) || 0;
+      return { closed: count > 0, count };
+    } catch {
+      return { closed: false, count: 0 };
+    }
+  }
+
+  async shutdownSteam(): Promise<void> {
+    if (fs.existsSync(this.steamExe)) {
+      const safeExe = this.steamExe.replace(/'/g, "''");
+      await runPs(`Start-Process -FilePath '${safeExe}' -ArgumentList '-shutdown'`);
+    } else {
+      await runPs(`Stop-Process -Name 'steam' -ErrorAction SilentlyContinue`);
+    }
+  }
+}

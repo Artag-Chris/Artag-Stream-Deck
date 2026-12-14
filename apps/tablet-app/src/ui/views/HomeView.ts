@@ -1,4 +1,4 @@
-import type { YouTubeState } from '@artag/contracts';
+import type { RecompState, SteamState, YouTubeState } from '@artag/contracts';
 import type { AppStore } from '../../application/AppStore';
 import { getModuleIcon, ICONS } from '../icons';
 
@@ -37,6 +37,20 @@ export function renderHomeView(container: HTMLElement, store: AppStore): void {
         liveBadge = `<div class="live-chip playing">▶ ${escapeHtml(yt.title)}</div>`;
       } else if (yt?.tabOpen) {
         liveBadge = `<div class="live-chip">Pestaña abierta</div>`;
+      }
+    } else if (mod.id === 'steam') {
+      const st = state.moduleStates.steam as SteamState | undefined;
+      if (st?.runningGames?.length) {
+        liveBadge = `<div class="live-chip playing">🎮 ${escapeHtml(st.runningGames[0].name)}</div>`;
+      } else if (st?.steamRunning) {
+        liveBadge = `<div class="live-chip">Steam activo • ${st.games.length} juegos</div>`;
+      }
+    } else if (mod.id === 'recomp') {
+      const rc = state.moduleStates.recomp as RecompState | undefined;
+      if (rc?.runningGames?.length) {
+        liveBadge = `<div class="live-chip playing">🎮 ${escapeHtml(rc.runningGames[0].name)}</div>`;
+      } else if (rc?.installedGames?.length) {
+        liveBadge = `<div class="live-chip">${rc.installedGames.length} instalados • ${rc.profile?.username || 'Local'}</div>`;
       }
     }
 
