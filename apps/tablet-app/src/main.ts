@@ -161,6 +161,7 @@ function renderProfilesModal(): void {
             ? `<button type="button" class="modal-btn" data-mode="${escapeHtml(prof.id)}" title="Cambiar entre Casa y Remoto">${isRemote ? '🌐 Remoto' : '🏠 Casa'}</button>`
             : ''
         }
+        <button type="button" class="modal-btn" data-edit-remote="${escapeHtml(prof.id)}" title="Configurar IP Tailscale / Remota">${prof.remoteAddress ? '✏️ IP Remota' : '🌐 +Tailscale'}</button>
         <button type="button" class="modal-btn" data-pair="${escapeHtml(prof.id)}" title="Vincular con código de 6 dígitos">${prof.token ? 'Re-vincular' : '🔑 Vincular'}</button>
         ${
           isActive
@@ -176,6 +177,15 @@ function renderProfilesModal(): void {
     `;
     row.querySelector<HTMLButtonElement>('[data-mode]')?.addEventListener('click', () => {
       store.toggleProfileMode(prof.id);
+    });
+    row.querySelector<HTMLButtonElement>('[data-edit-remote]')?.addEventListener('click', () => {
+      const nextRemote = prompt(
+        `IP de Tailscale o dominio remoto para "${prof.name}" (ej: 100.71.105.6:3030):`,
+        prof.remoteAddress || '100.71.105.6:3030'
+      );
+      if (nextRemote !== null) {
+        store.setProfileRemoteAddress(prof.id, nextRemote);
+      }
     });
     row.querySelector<HTMLButtonElement>('[data-pair]')?.addEventListener('click', async () => {
       const code = prompt(`Ingresa el código de 6 dígitos mostrado en "${prof.name}":`);

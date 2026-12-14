@@ -72,6 +72,11 @@ export class WebSocketDeckClient implements DeckClientPort {
       protocol = isIpOrLocal ? 'ws://' : 'wss://';
     }
 
+    // Si es una IP pura o localhost sin puerto (ej: 100.71.105.6), agregar :3030 automáticamente
+    if (/^((\d{1,3}\.){3}\d{1,3}|localhost)$/i.test(hostPart)) {
+      hostPart = `${hostPart}:3030`;
+    }
+
     const base = hostPart.endsWith('/ws/client')
       ? `${protocol}${hostPart}`
       : `${protocol}${hostPart}/ws/client`;

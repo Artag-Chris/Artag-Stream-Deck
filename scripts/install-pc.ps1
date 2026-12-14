@@ -128,7 +128,23 @@ try {
   Write-Host "    New-NetFirewallRule -DisplayName 'Artag Stream Deck' -Direction Inbound -Protocol TCP -LocalPort $Port -Action Allow -Profile Private" -ForegroundColor DarkGray
 }
 
-# 6b. Instalar Sunshine + ViGEmBus (servidor y mando virtual Xbox/PS4 para Moonlight Game Streaming)
+# 6b. Instalar Tailscale (red privada remota) si no existe
+$tailscaleExe = 'C:\Program Files\Tailscale\tailscale.exe'
+if (-not (Test-Path $tailscaleExe) -and -not (Get-Command tailscale -ErrorAction SilentlyContinue)) {
+  if (Get-Command winget -ErrorAction SilentlyContinue) {
+    Write-Host '[*] Instalando Tailscale (conexion remota segura fuera de casa)...' -ForegroundColor Cyan
+    try {
+      winget install --id Tailscale.Tailscale --exact --accept-package-agreements --accept-source-agreements
+      Write-Host '[OK] Tailscale instalado (inicia sesion en Tailscale para obtener tu IP 100.x.y.z)' -ForegroundColor Green
+    } catch {
+      Write-Host '[i] No se pudo instalar Tailscale automaticamente. Instalalo con: winget install Tailscale.Tailscale' -ForegroundColor Yellow
+    }
+  }
+} else {
+  Write-Host '[OK] Tailscale ya esta instalado' -ForegroundColor Green
+}
+
+# 6c. Instalar Sunshine + ViGEmBus (servidor y mando virtual Xbox/PS4 para Moonlight Game Streaming)
 $vigemDev = Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -like '*ViGEm*' -or $_.InstanceId -like '*ViGEm*' }
 if (-not $vigemDev) {
   if (Get-Command winget -ErrorAction SilentlyContinue) {
@@ -192,12 +208,25 @@ $localIp = if ($health -and $health.telemetry.ip) {
 }
 if (-not $localIp) { $localIp = '127.0.0.1' }
 
+$tailscaleIp = $null
+try {
+  if (Test-Path 'C:\Program Files\Tailscale\tailscale.exe') {
+    $tsOut = (& 'C:\Program Files\Tailscale\tailscale.exe' ip -4 2>$null | Select-Object -First 1)
+    if ($tsOut) { $tailscaleIp = $tsOut.Trim() }
+  }
+} catch {}
+
 Write-Host ''
 Write-Host '=================================================' -ForegroundColor Green
 Write-Host '   INSTALACION COMPLETADA CON EXITO (v2.2.0)     ' -ForegroundColor Green
 Write-Host '=================================================' -ForegroundColor Green
 Write-Host "  Nombre del PC  : $env:COMPUTERNAME" -ForegroundColor White
-Write-Host "  IP para App    : ${localIp}:${Port}" -ForegroundColor Yellow
+Write-Host "  IP Casa (Wi-Fi): ${localIp}:${Port}" -ForegroundColor Yellow
+if ($tailscaleIp) {
+  Write-Host "  IP Tailscale   : ${tailscaleIp}:${Port}" -ForegroundColor Cyan
+} else {
+  Write-Host "  IP Tailscale   : (Abre Tailscale e inicia sesion para ver tu IP 100.x.y.z)" -ForegroundColor DarkYellow
+}
 if ($pairCode) {
   Write-Host "  Codigo Vincular: $pairCode  (valido 5 min)" -ForegroundColor Magenta
 }

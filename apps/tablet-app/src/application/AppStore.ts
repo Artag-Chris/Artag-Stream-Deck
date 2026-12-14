@@ -50,15 +50,23 @@ function getNativeBridge(): ArtagNativeBridge | null {
   return w.ArtagNative ?? null;
 }
 
+export function normalizeServerAddress(address: string): string {
+  const clean = address.trim().replace(/\/+$/, '');
+  if (/^((\d{1,3}\.){3}\d{1,3}|localhost)$/i.test(clean)) {
+    return `${clean}:3030`;
+  }
+  return clean;
+}
+
 export function resolveProfileAddress(profile: ServerProfile): string {
   if (profile.mode === 'remote' && profile.remoteAddress?.trim()) {
-    return profile.remoteAddress.trim();
+    return normalizeServerAddress(profile.remoteAddress);
   }
-  return profile.address.trim();
+  return normalizeServerAddress(profile.address);
 }
 
 export function buildHttpBaseUrl(address: string): string {
-  const raw = address.trim().replace(/\/+$/, '');
+  const raw = normalizeServerAddress(address);
   if (/^https?:\/\//i.test(raw)) return raw;
   if (/^wss:\/\//i.test(raw)) return raw.replace(/^wss:\/\//i, 'https://');
   if (/^ws:\/\//i.test(raw)) return raw.replace(/^ws:\/\//i, 'http://');
@@ -547,6 +555,37 @@ export class AppStore {
     this.showToast(`Conectando a ${target.name}...`);
   }
 
+  setProfileRemoteAddress(profileId: string, remoteAddress: string): void {
+    const target = this.state.profiles.find((p) => p.id === profileId);
+    if (!target) return;
+    const cleanRemote = normalizeServerAddress(remoteAddress);
+    const next = this.state.profiles.map((p) =>
+      p.id === profileId
+        ? {
+            ...p,
+            remoteAddress: cleanRemote || undefined,
+            mode: (cleanRemote ? 'remote' : 'local') as ConnectionMode,
+          }
+        : p
+    );
+    const updated = next.find((p) => p.id === profileId)!;
+    this.persistProfiles(next, this.state.activeProfileId);
+    if (profileId === this.state.activeProfileId) {
+      this.patch({
+        profiles: next,
+        serverHost: resolveProfileAddress(updated),
+      });
+      this.connectProfile(updated);
+      this.showToast(
+        cleanRemote
+          ? `🌐 Conectando por IP Remota (${cleanRemote}) usando tu vinculación actual`
+          : `🏠 Volviendo a IP Local (${updated.address})`
+      );
+    } else {
+      this.patch({ profiles: next });
+    }
+  }
+
   toggleProfileMode(profileId: string): void {
     const target = this.state.profiles.find((p) => p.id === profileId);
     if (!target) return;
@@ -629,8 +668,8 @@ export class AppStore {
   }
 
   addProfile(name: string, address: string, remoteAddress?: string, token?: string): void {
-    const cleanAddr = address.trim();
-    const cleanRemote = remoteAddress?.trim() || undefined;
+    const cleanAddr = normalizeServerAddress(address);
+    const cleanRemote = remoteAddress?.trim() ? normalizeServerAddress(remoteAddress) : undefined;
     const cleanName = name.trim() || cleanAddr;
     if (!cleanAddr) return;
 
