@@ -19,6 +19,7 @@ import type { ConnectionStatus, DeckClientPort } from '../domain/DeckClientPort'
 const STORAGE_PROFILES_KEY = 'artag_pc_profiles_v2';
 const STORAGE_ACTIVE_ID_KEY = 'artag_active_pc_id_v2';
 const STORAGE_SOUND_ALERTS_KEY = 'artag_sound_alerts';
+const STORAGE_MODULE_ORDER_KEY = 'artag_module_order_v1';
 const LEGACY_HOST_KEY = 'artag_server_host';
 const DEFAULT_HOST = '192.168.80.11:3030';
 
@@ -36,6 +37,8 @@ export interface AppState {
   connectionStatus: ConnectionStatus;
   activeView: 'home' | string;
   modules: ModuleDescriptor[];
+  moduleOrder: string[];
+  reorderMode: boolean;
   moduleStates: Record<string, unknown>;
   telemetry: SystemTelemetry | null;
   toast: { message: string; isError: boolean; id: number } | null;
@@ -87,6 +90,8 @@ export class AppStore {
       serverHost: activeProfile.address,
       connectionStatus: 'disconnected',
       activeView: 'home',
+      moduleOrder: this.loadModuleOrder(),
+      reorderMode: false,
       modules: [
         {
           id: 'youtube',
@@ -206,6 +211,54 @@ export class AppStore {
 
   getAntigravityState(): AntigravityState {
     return (this.state.moduleStates.antigravity as AntigravityState) || INITIAL_ANTIGRAVITY_STATE;
+  }
+
+  private loadModuleOrder(): string[] {
+    try {
+      const raw = localStorage.getItem(STORAGE_MODULE_ORDER_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.filter((x): x is string => typeof x === 'string');
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  }
+
+  getOrderedModules(): ModuleDescriptor[] {
+    const order = this.state.moduleOrder;
+    if (order.length === 0) return this.state.modules;
+    const rank = new Map<string, number>();
+    order.forEach((id, idx) => rank.set(id, idx));
+    return [...this.state.modules].sort((a, b) => {
+      const ra = rank.has(a.id) ? rank.get(a.id)! : 9999;
+      const rb = rank.has(b.id) ? rank.get(b.id)! : 9999;
+      return ra - rb;
+    });
+  }
+
+  setReorderMode(enabled: boolean): void {
+    this.patch({ reorderMode: enabled });
+  }
+
+  reorderModules(fromId: string, toId: string): void {
+    if (fromId === toId) return;
+    const currentIds = this.getOrderedModules().map((m) => m.id);
+    const fromIdx = currentIds.indexOf(fromId);
+    const toIdx = currentIds.indexOf(toId);
+    if (fromIdx === -1 || toIdx === -1) return;
+
+    currentIds.splice(fromIdx, 1);
+    currentIds.splice(toIdx, 0, fromId);
+
+    // Merge with any stored IDs from other PCs so other PCs keep their saved order too
+    const extraStored = this.state.moduleOrder.filter((id) => !currentIds.includes(id));
+    const mergedOrder = [...currentIds, ...extraStored];
+
+    localStorage.setItem(STORAGE_MODULE_ORDER_KEY, JSON.stringify(mergedOrder));
+    this.haptic();
+    this.patch({ moduleOrder: mergedOrder });
   }
 
   toggleSoundAlerts(): void {
