@@ -14,7 +14,8 @@ export type YouTubeActionType =
   | 'captions_toggle'
   | 'go_home'
   | 'search'
-  | 'play_video';
+  | 'play_video'
+  | 'switch_tab';
 
 export interface YouTubeActionPayloadMap {
   focus: Record<string, never>;
@@ -33,6 +34,15 @@ export interface YouTubeActionPayloadMap {
   go_home: Record<string, never>;
   search: { query: string };
   play_video: { videoId?: string; url?: string };
+  switch_tab: { tabId: number };
+}
+
+export interface YouTubeTabInfo {
+  tabId: number;
+  windowId: number;
+  title: string;
+  active: boolean;
+  audible: boolean;
 }
 
 export interface YouTubeVideoResult {
@@ -62,6 +72,8 @@ export interface YouTubeState {
   captionsEnabled: boolean;
   searchQuery: string;
   searchResults: YouTubeVideoResult[];
+  tabs?: YouTubeTabInfo[];
+  activeTabId?: number | null;
   updatedAt: number;
 }
 
@@ -83,5 +95,7 @@ export const INITIAL_YOUTUBE_STATE: YouTubeState = {
   captionsEnabled: false,
   searchQuery: '',
   searchResults: [],
+  tabs: [],
+  activeTabId: null,
   updatedAt: 0,
 };

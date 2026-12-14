@@ -102,6 +102,21 @@ export class YouTubeModule implements DeckModulePort {
       case 'focus':
         return this.ensureYouTubeFocused();
 
+      case 'switch_tab': {
+        const tabId = Number(payload.tabId);
+        if (!Number.isFinite(tabId)) {
+          return { ok: false, error: 'Falta tabId para cambiar de pestaña' };
+        }
+        if (!this.browserBridge.isConnected()) {
+          return { ok: false, error: 'Extensión del navegador offline' };
+        }
+        const res = await this.browserBridge.sendCommand('youtube', 'switch_tab', { tabId });
+        await this.focusBrowserWindow();
+        return res.ok
+          ? { ok: true, message: 'Pestaña de YouTube cambiada' }
+          : { ok: false, error: res.error || 'No se pudo cambiar de pestaña' };
+      }
+
       case 'search': {
         const query = typeof payload.query === 'string' ? payload.query.trim() : '';
         if (!query) {
@@ -299,6 +314,7 @@ export class YouTubeModule implements DeckModulePort {
       go_home: 'Inicio de YouTube',
       search: 'Búsqueda completada',
       play_video: 'Reproduciendo video',
+      switch_tab: 'Cambiando pestaña de YouTube',
     };
     return labels[action] ?? action;
   }

@@ -99,9 +99,29 @@ function send(obj) {
   }
 }
 
+let selectedTabId = null;
+
+async function listYouTubeTabs() {
+  const tabs = await chrome.tabs.query({ url: YOUTUBE_URL_PATTERN });
+  return tabs
+    .filter((t) => t.id !== undefined)
+    .map((t) => ({
+      tabId: t.id,
+      windowId: t.windowId ?? 0,
+      title: (t.title || 'YouTube').replace(/\s*-\s*YouTube$/i, '').trim() || 'YouTube',
+      active: Boolean(t.active),
+      audible: Boolean(t.audible),
+    }));
+}
+
 async function findYouTubeTab() {
   const tabs = await chrome.tabs.query({ url: YOUTUBE_URL_PATTERN });
   if (tabs.length === 0) return null;
+  if (selectedTabId !== null) {
+    const chosen = tabs.find((t) => t.id === selectedTabId);
+    if (chosen) return chosen;
+    selectedTabId = null;
+  }
   const audible = tabs.find((t) => t.audible);
   if (audible) return audible;
   const active = tabs.find((t) => t.active);
@@ -124,15 +144,23 @@ async function sendToTab(tabId, message) {
 }
 
 async function syncActiveYouTubeTab() {
-  const tab = await findYouTubeTab();
-  if (!tab) return;
+  const [tab, allTabs] = await Promise.all([findYouTubeTab(), listYouTubeTabs()]);
+  if (!tab) {
+    send({
+      type: 'bridge:event',
+      channel: 'youtube',
+      event: 'state',
+      payload: { tabOpen: false, tabs: [], activeTabId: null },
+    });
+    return;
+  }
   const res = await sendToTab(tab.id, { type: 'yt:get_state' });
   if (res?.state) {
     send({
       type: 'bridge:event',
       channel: 'youtube',
       event: 'state',
-      payload: { ...res.state, tabOpen: true },
+      payload: { ...res.state, tabOpen: true, tabs: allTabs, activeTabId: tab.id },
     });
   }
 }
@@ -244,6 +272,21 @@ async function handleCommand(msg) {
       return;
     }
 
+    if (command === 'switch_tab') {
+      const targetId = Number(payload?.tabId);
+      const tabs = await chrome.tabs.query({ url: YOUTUBE_URL_PATTERN });
+      const targetTab = tabs.find((t) => t.id === targetId);
+      if (!targetTab) {
+        send({ type: 'bridge:response', requestId, ok: false, error: 'Pestaña de YouTube no encontrada' });
+        return;
+      }
+      selectedTabId = targetTab.id;
+      await focusTab(targetTab);
+      await syncActiveYouTubeTab();
+      send({ type: 'bridge:response', requestId, ok: true, data: { message: 'Cambiado a pestaña de YouTube' } });
+      return;
+    }
+
     const tab = await findYouTubeTab();
     if (!tab) {
       send({
@@ -289,16 +332,22 @@ async function handleCommand(msg) {
 }
 
 // Listen to live state updates from content script (and wake WS if needed)
-chrome.runtime.onMessage.addListener((msg) => {
+chrome.runtime.onMessage.addListener((msg, sender) => {
   if (!ws || ws.readyState !== WebSocket.OPEN) {
     connect();
   }
   if (msg?.type === 'yt:state_update' && msg.state) {
-    send({
-      type: 'bridge:event',
-      channel: 'youtube',
-      event: 'state',
-      payload: { ...msg.state, tabOpen: true },
+    const senderTabId = sender?.tab?.id ?? null;
+    if (selectedTabId !== null && senderTabId !== null && senderTabId !== selectedTabId) {
+      return;
+    }
+    listYouTubeTabs().then((allTabs) => {
+      send({
+        type: 'bridge:event',
+        channel: 'youtube',
+        event: 'state',
+        payload: { ...msg.state, tabOpen: true, tabs: allTabs, activeTabId: senderTabId },
+      });
     });
   }
 });

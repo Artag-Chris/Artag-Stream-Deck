@@ -49,8 +49,9 @@ export class YouTubeViewController {
         </div>
 
         <div class="yt-body">
-          <!-- Columna izquierda: Now Playing + Buscador -->
+          <!-- Columna izquierda: Pestañas + Now Playing + Buscador -->
           <section class="yt-left">
+            <div class="yt-tabs-bar" id="ytTabsBar" style="display:none;"></div>
             <div class="now-playing-card" id="ytNowPlaying">
               <div class="np-thumb" id="ytThumb">
                 <div class="np-thumb-fallback">${ICONS.youtube}</div>
@@ -213,6 +214,36 @@ export class YouTubeViewController {
   update(store: AppStore): void {
     if (!this.root) return;
     const yt = store.getYouTubeState();
+
+    const tabsBar = this.root.querySelector<HTMLElement>('#ytTabsBar');
+    if (tabsBar) {
+      const tabs = yt.tabs || [];
+      if (tabs.length > 1) {
+        const sig = `${yt.activeTabId}|` + tabs.map((t) => `${t.tabId}:${t.title}:${t.audible}`).join('|');
+        if (tabsBar.dataset.sig !== sig) {
+          tabsBar.dataset.sig = sig;
+          tabsBar.innerHTML =
+            `<span class="yt-tabs-label">📺 ${tabs.length} ventanas:</span>` +
+            tabs
+              .map(
+                (t) =>
+                  `<button type="button" class="yt-tab-pill ${t.tabId === yt.activeTabId ? 'active' : ''}" data-yt-tab="${t.tabId}">${t.audible ? '🔊 ' : ''}${escapeHtml(t.title)}</button>`
+              )
+              .join('');
+          tabsBar.querySelectorAll<HTMLButtonElement>('[data-yt-tab]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const tabId = Number(btn.dataset.ytTab);
+              if (Number.isFinite(tabId)) {
+                store.triggerAction('youtube', 'switch_tab', { tabId });
+              }
+            });
+          });
+        }
+        tabsBar.style.display = 'flex';
+      } else {
+        tabsBar.style.display = 'none';
+      }
+    }
 
     const thumbEl = this.root.querySelector<HTMLElement>('#ytThumb');
     const statusEl = this.root.querySelector<HTMLElement>('#ytStatusBadge');
