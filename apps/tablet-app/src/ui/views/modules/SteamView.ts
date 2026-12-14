@@ -483,7 +483,7 @@ export class SteamViewController {
     }
 
     if (grid) {
-      const sig = `${this.activeTab}|${filtered.map((g) => `${g.appId}:${g.installed ? 1 : 0}:${g.isRunning ? 1 : 0}`).join('|')}`;
+      const sig = `${this.activeTab}|${filtered.map((g) => `${g.appId}:${g.installed ? 1 : 0}:${g.downloading ? `d${g.downloadPercent ?? 0}` : 0}:${g.isRunning ? 1 : 0}`).join('|')}`;
       if (sig !== this.lastGridSig) {
         this.lastGridSig = sig;
         if (filtered.length === 0) {
@@ -495,23 +495,29 @@ export class SteamViewController {
             card.className =
               'steam-game-card' +
               (game.isRunning ? ' running' : '') +
-              (!game.installed ? ' not-installed' : '');
+              (!game.installed && !game.downloading ? ' not-installed' : '');
 
             const badgeHtml = game.isRunning
               ? '<span class="sg-live-tag">EN EJECUCIÓN</span>'
-              : !game.installed
-                ? '<span class="sg-cloud-tag">EN BIBLIOTECA</span>'
-                : '';
+              : game.downloading
+                ? `<span class="sg-live-tag" style="background:#0284c7;">⏳ DESCARGANDO ${game.downloadPercent ?? 0}%</span>`
+                : !game.installed
+                  ? '<span class="sg-cloud-tag">EN BIBLIOTECA</span>'
+                  : '';
 
             const metaText = game.installed
               ? `${game.sizeGb} GB`
-              : formatPlaytime(game.playtimeMin) || 'No instalado';
+              : game.downloading
+                ? `${game.sizeGb} GB • ${game.downloadPercent ?? 0}%`
+                : formatPlaytime(game.playtimeMin) || 'No instalado';
 
             const actionBtnHtml = game.isRunning
               ? `<button class="sg-btn stop" data-close="${escapeHtml(game.appId)}">Cerrar</button>`
-              : game.installed
-                ? `<button class="sg-btn play" data-play="${escapeHtml(game.appId)}">Jugar</button>`
-                : `<button class="sg-btn download" data-install="${escapeHtml(game.appId)}">Descargar</button>`;
+              : game.downloading
+                ? `<button class="sg-btn download" data-open-dl="1" style="background:#0284c7;">⏳ ${game.downloadPercent ?? 0}%</button>`
+                : game.installed
+                  ? `<button class="sg-btn play" data-play="${escapeHtml(game.appId)}">Jugar</button>`
+                  : `<button class="sg-btn download" data-install="${escapeHtml(game.appId)}">Descargar</button>`;
 
             card.innerHTML = `
               <div class="sg-cover">
@@ -530,6 +536,9 @@ export class SteamViewController {
             });
             card.querySelector<HTMLButtonElement>('[data-close]')?.addEventListener('click', () => {
               store.triggerAction('steam', 'close_game', { appId: game.appId });
+            });
+            card.querySelector<HTMLButtonElement>('[data-open-dl]')?.addEventListener('click', () => {
+              store.triggerAction('steam', 'open_downloads');
             });
             card.querySelector<HTMLButtonElement>('[data-install]')?.addEventListener('click', () => {
               const folders = store.getSteamState().libraryFolders || [];

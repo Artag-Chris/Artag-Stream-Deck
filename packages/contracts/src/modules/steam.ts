@@ -14,7 +14,8 @@ export type SteamActionType =
   | 'open_downloads'
   | 'open_friends'
   | 'open_screenshots'
-  | 'shutdown_steam';
+  | 'shutdown_steam'
+  | 'dismiss_download_notification';
 
 export interface SteamAccount {
   steamId64: string;
@@ -44,7 +45,16 @@ export interface SteamGame {
   playtimeMin: number;
   headerImage: string;
   installed: boolean;
+  downloading?: boolean;
+  downloadPercent?: number;
   isRunning: boolean;
+}
+
+export interface SteamDownloadNotification {
+  id: string;
+  appId: string;
+  gameName: string;
+  finishedAt: number;
 }
 
 export interface RunningSteamGame {
@@ -71,6 +81,7 @@ export interface SteamState {
   friends: SteamFriend[];
   runningGames: RunningSteamGame[];
   libraryFolders?: SteamLibraryFolder[];
+  lastDownloadNotification?: SteamDownloadNotification | null;
   updatedAt: number;
 }
 
@@ -82,5 +93,6 @@ export const INITIAL_STEAM_STATE: SteamState = {
   friends: [],
   runningGames: [],
   libraryFolders: [],
+  lastDownloadNotification: null,
   updatedAt: 0,
 };

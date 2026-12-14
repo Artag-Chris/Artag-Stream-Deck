@@ -128,6 +128,7 @@ export class AppStore {
   private toastCounter = 0;
   private lastSeenNotifId: string | null = null;
   private lastSeenPromptId: string | null = null;
+  private lastSeenSteamDlId: string | null = null;
   private readonly handledPromptIds = new Set<string>();
   private flushingOutbox = false;
   private outboxRetryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -234,6 +235,21 @@ export class AppStore {
             );
           } else if (!ag?.pendingPrompt && nextPrompt) {
             nextPrompt = null;
+          }
+        } else if (msg.moduleId === 'steam') {
+          const st = msg.state as SteamState;
+          if (st?.lastDownloadNotification && st.lastDownloadNotification.id !== this.lastSeenSteamDlId) {
+            this.lastSeenSteamDlId = st.lastDownloadNotification.id;
+            nextAlert = {
+              id: st.lastDownloadNotification.id,
+              conversationId: 'steam',
+              title: `${st.lastDownloadNotification.gameName} listo para jugar`,
+              finishedAt: st.lastDownloadNotification.finishedAt,
+            };
+            this.triggerCompletionAlert(
+              `🎮 Juego descargado: ${st.lastDownloadNotification.gameName}`,
+              'Ya está instalado en Steam y listo para jugar.'
+            );
           }
         }
         this.patch({
@@ -437,8 +453,13 @@ export class AppStore {
   }
 
   dismissAlert(): void {
+    const isSteam = this.state.activeAlert?.conversationId === 'steam';
     this.patch({ activeAlert: null });
-    this.triggerAction('antigravity', 'dismiss_notification', undefined, true).catch(() => {});
+    if (isSteam) {
+      this.triggerAction('steam', 'dismiss_download_notification', undefined, true).catch(() => {});
+    } else {
+      this.triggerAction('antigravity', 'dismiss_notification', undefined, true).catch(() => {});
+    }
   }
 
   dismissPendingPrompt(): void {

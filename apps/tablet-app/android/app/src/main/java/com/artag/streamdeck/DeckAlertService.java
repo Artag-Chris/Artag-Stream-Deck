@@ -32,6 +32,7 @@ public class DeckAlertService extends Service {
     private volatile String token = "";
     private volatile String lastNotifId = "";
     private volatile String lastPromptId = "";
+    private volatile String lastSteamDlId = "";
 
     public static void ensureChannels(Context ctx) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
@@ -148,6 +149,28 @@ public class DeckAlertService extends Service {
             JSONObject root = new JSONObject(sb.toString());
             JSONObject states = root.optJSONObject("states");
             if (states == null) return;
+
+            JSONObject steam = states.optJSONObject("steam");
+            if (steam != null) {
+                JSONObject dlNotif = steam.optJSONObject("lastDownloadNotification");
+                if (dlNotif != null) {
+                    String dlId = dlNotif.optString("id", "");
+                    if (!dlId.isEmpty()) {
+                        if (lastSteamDlId.isEmpty()) {
+                            lastSteamDlId = dlId;
+                        } else if (!dlId.equals(lastSteamDlId)) {
+                            lastSteamDlId = dlId;
+                            String gameName = dlNotif.optString("gameName", "Juego de Steam");
+                            showTaskNotification(
+                                this,
+                                "🎮 Descarga completada: " + gameName,
+                                "Ya está instalado en Steam y listo para jugar."
+                            );
+                        }
+                    }
+                }
+            }
+
             JSONObject ag = states.optJSONObject("antigravity");
             if (ag == null) return;
 

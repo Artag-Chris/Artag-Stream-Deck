@@ -34,12 +34,15 @@ export class SteamModule implements DeckModulePort {
       'open_friends',
       'open_screenshots',
       'shutdown_steam',
+      'dismiss_download_notification',
     ],
     available: true,
   };
 
   private state: SteamState = { ...INITIAL_STEAM_STATE };
   private readonly listeners = new Set<StateChangeCallback>();
+  private readonly trackedDownloads = new Set<string>();
+  private initialScanDone = false;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private refreshing = false;
 
@@ -95,10 +98,7 @@ export class SteamModule implements DeckModulePort {
 
       const activeAccount = accounts.find((a) => a.isActive) || accounts[0] || null;
 
-      const baseGames =
-        reloadLibrary || this.state.games.length === 0
-          ? await this.steamLibrary.getInstalledGames(activeAccount?.steam3Id)
-          : this.state.games;
+      const baseGames = await this.steamLibrary.getInstalledGames(activeAccount?.steam3Id);
 
       const friends =
         (reloadLibrary || this.state.friends.length === 0) && activeAccount?.steamId64
@@ -107,14 +107,35 @@ export class SteamModule implements DeckModulePort {
 
       const runningGames = await this.steamLibrary.getRunningGames(baseGames);
       const runningSet = new Set(runningGames.map((r) => r.appId));
-      const libraryFolders = this.steamLibrary.getLibraryFoldersInfo
-        ? await this.steamLibrary.getLibraryFoldersInfo()
-        : this.state.libraryFolders || [];
+      const libraryFolders =
+        this.steamLibrary.getLibraryFoldersInfo &&
+        (reloadLibrary || !this.state.libraryFolders || this.state.libraryFolders.length === 0)
+          ? await this.steamLibrary.getLibraryFoldersInfo()
+          : this.state.libraryFolders || [];
 
-      const games = baseGames.map((g) => ({
-        ...g,
-        isRunning: runningSet.has(g.appId),
-      }));
+      let nextDownloadNotif = this.state.lastDownloadNotification ?? null;
+
+      const games = baseGames.map((g) => {
+        if (g.downloading) {
+          this.trackedDownloads.add(g.appId);
+        } else if (g.installed && this.trackedDownloads.has(g.appId)) {
+          this.trackedDownloads.delete(g.appId);
+          if (this.initialScanDone) {
+            nextDownloadNotif = {
+              id: `steam_dl_${Date.now()}_${g.appId}`,
+              appId: g.appId,
+              gameName: g.name,
+              finishedAt: Date.now(),
+            };
+          }
+        }
+        return {
+          ...g,
+          isRunning: runningSet.has(g.appId),
+        };
+      });
+
+      this.initialScanDone = true;
 
       this.patchState({
         steamRunning,
@@ -124,6 +145,7 @@ export class SteamModule implements DeckModulePort {
         friends,
         runningGames,
         libraryFolders,
+        lastDownloadNotification: nextDownloadNotif,
         updatedAt: Date.now(),
       });
     } finally {
@@ -196,8 +218,11 @@ export class SteamModule implements DeckModulePort {
           return { ok: false, error: 'Falta appId del juego para descargar' };
         }
         const game = this.state.games.find((g) => g.appId === appId);
+        this.trackedDownloads.add(appId);
         await this.steamLibrary.installGame(appId, libraryIndex);
-        await this.windowControl.focusWindowByTitle(['Steam']);
+        if (libraryIndex === undefined) {
+          await this.windowControl.focusWindowByTitle(['Steam']);
+        }
         const folder =
           libraryIndex !== undefined
             ? (this.state.libraryFolders || []).find((f) => f.index === libraryIndex)
@@ -326,6 +351,10 @@ export class SteamModule implements DeckModulePort {
           this.refreshState(false).catch(() => {});
         }, 2500);
         return { ok: true, message: 'Cerrando Steam...' };
+
+      case 'dismiss_download_notification':
+        this.patchState({ lastDownloadNotification: null, updatedAt: Date.now() });
+        return { ok: true, message: 'Notificación de descarga cerrada' };
 
       default:
         return { ok: false, error: `Acción no soportada en Steam: ${action}` };

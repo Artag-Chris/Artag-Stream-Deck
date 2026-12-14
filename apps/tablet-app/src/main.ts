@@ -232,6 +232,12 @@ function render(): void {
   }
 
   if (s.activeAlert) {
+    const isSteamAlert = s.activeAlert.conversationId === 'steam';
+    const badgeEl = agAlertBanner.querySelector('.ag-alert-badge');
+    if (badgeEl) {
+      badgeEl.textContent = isSteamAlert ? '🎮 Descarga lista en Steam' : '✅ Tarea terminada';
+    }
+    agAlertOpenBtn.textContent = isSteamAlert ? 'Abrir Steam' : 'Abrir Antigravity';
     agAlertTitle.textContent = s.activeAlert.title;
     agAlertBanner.classList.add('show');
   } else {
@@ -329,8 +335,9 @@ settingsForm.addEventListener('submit', (e) => {
 });
 
 agAlertOpenBtn.addEventListener('click', () => {
+  const targetModule = store.getState().activeAlert?.conversationId === 'steam' ? 'steam' : 'antigravity';
   store.dismissAlert();
-  store.openModule('antigravity');
+  void store.openModule(targetModule);
 });
 agAlertDismissBtn.addEventListener('click', () => {
   store.dismissAlert();
