@@ -22,6 +22,7 @@ const STORAGE_PROFILES_KEY = 'artag_pc_profiles_v2';
 const STORAGE_ACTIVE_ID_KEY = 'artag_active_pc_id_v2';
 const STORAGE_SOUND_ALERTS_KEY = 'artag_sound_alerts';
 const STORAGE_MODULE_ORDER_KEY = 'artag_module_order_v1';
+const STORAGE_PROMPT_OUTBOX_KEY = 'artag_prompt_outbox_v1';
 const LEGACY_HOST_KEY = 'artag_server_host';
 const DEFAULT_HOST = '192.168.80.11:3030';
 
@@ -67,6 +68,13 @@ export function buildHttpBaseUrl(address: string): string {
   return `${isIpOrLocal ? 'http://' : 'https://'}${raw}`;
 }
 
+export interface QueuedPrompt {
+  clientMsgId: string;
+  prompt: string;
+  createdAt: number;
+  attempts: number;
+}
+
 export interface AppState {
   profiles: ServerProfile[];
   activeProfileId: string;
@@ -83,6 +91,7 @@ export interface AppState {
   soundAlertsEnabled: boolean;
   activeAlert: AntigravityNotification | null;
   activePendingPrompt: AntigravityPendingPrompt | null;
+  promptOutbox: QueuedPrompt[];
 }
 
 type Listener = (state: AppState) => void;
@@ -118,6 +127,8 @@ export class AppStore {
   private toastCounter = 0;
   private lastSeenNotifId: string | null = null;
   private lastSeenPromptId: string | null = null;
+  private flushingOutbox = false;
+  private outboxRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly client: DeckClientPort) {
     const { profiles, activeId } = loadProfiles();
@@ -166,10 +177,14 @@ export class AppStore {
       soundAlertsEnabled: localStorage.getItem(STORAGE_SOUND_ALERTS_KEY) !== 'false',
       activeAlert: null,
       activePendingPrompt: null,
+      promptOutbox: this.loadPromptOutbox(),
     };
 
     this.client.onStatusChange((status) => {
       this.patch({ connectionStatus: status });
+      if (status === 'connected' && this.state.promptOutbox.length > 0) {
+        void this.flushPromptOutbox();
+      }
     });
 
     this.client.onMessage((msg) => {
@@ -272,6 +287,96 @@ export class AppStore {
 
   getAntigravityState(): AntigravityState {
     return (this.state.moduleStates.antigravity as AntigravityState) || INITIAL_ANTIGRAVITY_STATE;
+  }
+
+  private loadPromptOutbox(): QueuedPrompt[] {
+    try {
+      const raw = localStorage.getItem(STORAGE_PROMPT_OUTBOX_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as QueuedPrompt[];
+        if (Array.isArray(parsed)) {
+          return parsed.filter((x) => typeof x?.clientMsgId === 'string' && typeof x?.prompt === 'string');
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  }
+
+  private persistPromptOutbox(queue: QueuedPrompt[]): void {
+    try {
+      localStorage.setItem(STORAGE_PROMPT_OUTBOX_KEY, JSON.stringify(queue));
+    } catch {
+      // ignore
+    }
+  }
+
+  enqueueAntigravityPrompt(prompt: string): void {
+    const clean = prompt.trim();
+    if (!clean) return;
+    this.haptic();
+    const item: QueuedPrompt = {
+      clientMsgId: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      prompt: clean,
+      createdAt: Date.now(),
+      attempts: 0,
+    };
+    const next = [...this.state.promptOutbox, item];
+    this.persistPromptOutbox(next);
+    this.patch({ promptOutbox: next });
+
+    if (this.state.connectionStatus !== 'connected') {
+      this.showToast(`⏳ En cola (${next.length}) — se enviará en orden al reconectar`);
+      return;
+    }
+    void this.flushPromptOutbox();
+  }
+
+  async flushPromptOutbox(): Promise<void> {
+    if (this.flushingOutbox) return;
+    if (this.state.connectionStatus !== 'connected') return;
+    if (this.state.promptOutbox.length === 0) return;
+
+    this.flushingOutbox = true;
+    if (this.outboxRetryTimer) {
+      clearTimeout(this.outboxRetryTimer);
+      this.outboxRetryTimer = null;
+    }
+
+    try {
+      while (this.state.promptOutbox.length > 0 && this.state.connectionStatus === 'connected') {
+        const current = this.state.promptOutbox[0];
+        const res = await this.client.executeAction('antigravity', 'send_to_active_window', {
+          prompt: current.prompt,
+          clientMsgId: current.clientMsgId,
+        });
+
+        if (res.ok) {
+          const remaining = this.state.promptOutbox.slice(1);
+          this.persistPromptOutbox(remaining);
+          this.patch({ promptOutbox: remaining });
+          this.showToast(
+            remaining.length > 0
+              ? `✓ Entregado (${remaining.length} más en cola...)`
+              : '✓ Prompt recibido en tu PC'
+          );
+        } else {
+          const updated = this.state.promptOutbox.map((it, idx) =>
+            idx === 0 ? { ...it, attempts: it.attempts + 1 } : it
+          );
+          this.persistPromptOutbox(updated);
+          this.patch({ promptOutbox: updated });
+          this.showToast('⏳ Reintentando envío en orden...', true);
+          this.outboxRetryTimer = setTimeout(() => {
+            void this.flushPromptOutbox();
+          }, 3000);
+          break;
+        }
+      }
+    } finally {
+      this.flushingOutbox = false;
+    }
   }
 
   private loadModuleOrder(): string[] {

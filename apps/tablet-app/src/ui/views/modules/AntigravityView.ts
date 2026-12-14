@@ -176,15 +176,13 @@ export class AntigravityViewController {
     const modelSelect = container.querySelector<HTMLSelectElement>('#agModelSelect');
     const newThreadBtn = container.querySelector<HTMLButtonElement>('#agNewThreadBtn');
 
-    // Primary action: send directly to the active Antigravity conversation window on PC
-    replyForm?.addEventListener('submit', async (e) => {
+    // Primary action: enqueue FIFO with guaranteed ACK & auto-retry over Tailscale/mobile
+    replyForm?.addEventListener('submit', (e) => {
       e.preventDefault();
       const prompt = promptInput?.value.trim() || '';
-      if (!prompt || this.sending) return;
-      this.sending = true;
-      const res = await store.triggerAction('antigravity', 'send_to_active_window', { prompt });
-      this.sending = false;
-      if (res.ok && promptInput) {
+      if (!prompt) return;
+      store.enqueueAntigravityPrompt(prompt);
+      if (promptInput) {
         promptInput.value = '';
       }
     });
@@ -233,7 +231,10 @@ export class AntigravityViewController {
     }
 
     if (statusPill) {
-      if (!ag.apiAvailable) {
+      if (s.promptOutbox.length > 0) {
+        statusPill.textContent = `⏳ ${s.promptOutbox.length} en cola`;
+        statusPill.className = 'np-status warn';
+      } else if (!ag.apiAvailable) {
         statusPill.textContent = 'API local offline';
         statusPill.className = 'np-status warn';
       } else if (ag.runningCount > 0) {

@@ -37,6 +37,8 @@ export class AntigravityModule implements DeckModulePort {
   private readonly listeners = new Set<StateChangeCallback>();
   private readonly previousRunStates = new Map<string, AntigravityRunState>();
   private readonly dismissedPromptIds = new Set<string>();
+  private readonly processedClientMsgIds = new Set<string>();
+  private sendChain: Promise<void> = Promise.resolve();
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private polling = false;
 
@@ -195,15 +197,44 @@ export class AntigravityModule implements DeckModulePort {
 
       case 'send_to_active_window': {
         const prompt = typeof payload.prompt === 'string' ? payload.prompt.trim() : '';
+        const clientMsgId = typeof payload.clientMsgId === 'string' ? payload.clientMsgId.trim() : '';
         if (!prompt) {
           return { ok: false, error: 'Escribe un mensaje para enviar' };
         }
-        await this.focusAntigravity();
-        await this.antigravityPort.sendPromptToActiveWindow(prompt);
+        if (clientMsgId && this.processedClientMsgIds.has(clientMsgId)) {
+          return { ok: true, message: 'Prompt ya entregado (deduplicado)' };
+        }
+
+        // Cola secuencial FIFO: garantiza orden estricto sin pisar el portapapeles ni el foco
+        let deliveryError: Error | null = null;
+        const job = this.sendChain.then(async () => {
+          try {
+            if (clientMsgId && this.processedClientMsgIds.has(clientMsgId)) return;
+            await this.focusAntigravity();
+            await this.antigravityPort.sendPromptToActiveWindow(prompt);
+            if (clientMsgId) {
+              this.processedClientMsgIds.add(clientMsgId);
+              if (this.processedClientMsgIds.size > 200) {
+                const first = this.processedClientMsgIds.values().next().value;
+                if (first) this.processedClientMsgIds.delete(first);
+              }
+            }
+            await new Promise((r) => setTimeout(r, 350));
+          } catch (err) {
+            deliveryError = err instanceof Error ? err : new Error(String(err));
+          }
+        });
+        this.sendChain = job.catch(() => {});
+        await job;
+
+        if (deliveryError) {
+          return { ok: false, error: (deliveryError as Error).message };
+        }
+
         setTimeout(() => {
           this.pollConversations().catch(() => {});
-        }, 1500);
-        return { ok: true, message: 'Prompt enviado al chat abierto en tu PC' };
+        }, 1200);
+        return { ok: true, message: '✓ Prompt recibido y entregado en orden' };
       }
 
       case 'create_prompt': {
