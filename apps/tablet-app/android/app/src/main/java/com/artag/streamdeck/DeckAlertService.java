@@ -90,7 +90,7 @@ public class DeckAlertService extends Service {
         super.onCreate();
         ensureChannels(this);
         scheduler = Executors.newSingleThreadScheduledExecutor();
-        scheduler.scheduleWithFixedDelay(this::pollServerForAlerts, 10, 12, TimeUnit.SECONDS);
+        scheduler.scheduleWithFixedDelay(this::pollServerForAlerts, 4, 4, TimeUnit.SECONDS);
     }
 
     @Override

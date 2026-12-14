@@ -49,7 +49,7 @@ export class AntigravityModule implements DeckModulePort {
       this.pollConversations().catch(() => {});
       this.pollTimer = setInterval(() => {
         this.pollConversations().catch(() => {});
-      }, 3000);
+      }, 1500);
     }
   }
 
@@ -116,15 +116,18 @@ export class AntigravityModule implements DeckModulePort {
         ? await this.antigravityPort.getConversationMessages(selectedId, 25)
         : [];
 
-      const selectedConv = conversations.find((c) => c.id === selectedId);
       let pendingPrompt = null;
-      if (selectedId && this.antigravityPort.getPendingPrompt) {
-        const detected = await this.antigravityPort.getPendingPrompt(
-          selectedId,
-          selectedConv?.title || 'Antigravity'
-        );
-        if (detected && !this.dismissedPromptIds.has(detected.id)) {
-          pendingPrompt = detected;
+      if (this.antigravityPort.getPendingPrompt) {
+        const candidates = conversations.slice(0, 3);
+        for (const conv of candidates) {
+          const detected = await this.antigravityPort.getPendingPrompt(
+            conv.id,
+            conv.title || 'Antigravity'
+          );
+          if (detected && !this.dismissedPromptIds.has(detected.id)) {
+            pendingPrompt = detected;
+            break;
+          }
         }
       }
 

@@ -448,10 +448,11 @@ Set-Clipboard -Value $text
           continue;
         }
 
-        for (const tc of toolCalls) {
-          const call = tc as Record<string, unknown>;
+        for (let tcIdx = toolCalls.length - 1; tcIdx >= 0; tcIdx--) {
+          const call = toolCalls[tcIdx] as Record<string, unknown>;
           const name = String(call.name || call.tool_name || '');
           const args = (call.args || call.arguments || {}) as Record<string, unknown>;
+          const callId = String(call.id || call.call_id || tcIdx);
 
           if (name === 'ask_question' && Array.isArray(args.questions) && args.questions.length > 0) {
             const q = args.questions[0] as { question?: string; options?: string[] };
@@ -464,7 +465,7 @@ Set-Clipboard -Value $text
             }));
             if (opts.length > 0) {
               return {
-                id: `prompt_${conversationId.slice(0, 8)}_${parsed.step_index ?? i}`,
+                id: `prompt_${conversationId.slice(0, 8)}_${parsed.step_index ?? i}_${callId}`,
                 conversationId,
                 conversationTitle,
                 kind: 'question',
@@ -480,8 +481,9 @@ Set-Clipboard -Value $text
             const cmd = String(args.CommandLine || args.command || '').trim();
             const summary = String(args.toolSummary || 'Ejecutar comando en el PC');
             if (cmd) {
+              const cmdSig = Buffer.from(cmd).toString('base64').slice(0, 10);
               return {
-                id: `cmd_${conversationId.slice(0, 8)}_${parsed.step_index ?? i}`,
+                id: `cmd_${conversationId.slice(0, 8)}_${parsed.step_index ?? i}_${callId}_${cmdSig}`,
                 conversationId,
                 conversationTitle,
                 kind: 'command_approval',
