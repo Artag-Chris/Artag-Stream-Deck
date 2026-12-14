@@ -84,6 +84,16 @@ WshShell.Run """$RunnerPath""", 0, False
 "@
 Set-Content -Path $VbsPath -Value $vbsContent -Encoding ASCII
 
+# 5b. Crear utilidad de 1 clic para generar nuevos codigos de emparejamiento (6 digitos)
+$pairCmdPath = Join-Path $InstallDir 'Nuevo-Codigo-Emparejamiento.cmd'
+$pairCmdContent = @"
+@echo off
+title Artag Stream Deck - Codigo de Emparejamiento
+powershell -NoProfile -Command "try { `$r = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:$Port/api/pair/code' -TimeoutSec 5; Write-Host ''; Write-Host '=================================================' -ForegroundColor Cyan; Write-Host ('   CODIGO DE EMPAREJAMIENTO: ' + `$r.code) -ForegroundColor Yellow; Write-Host '   Valido por 5 minutos (un solo uso)' -ForegroundColor White; Write-Host '=================================================' -ForegroundColor Cyan; Write-Host '' } catch { Write-Host '[!] No se pudo conectar al servidor local en puerto $Port.' -ForegroundColor Red }"
+pause
+"@
+Set-Content -Path $pairCmdPath -Value $pairCmdContent -Encoding ASCII
+
 # Registrar en Startup de Windows (sin requerir permisos de administrador)
 $wshell = New-Object -ComObject WScript.Shell
 $lnk = $wshell.CreateShortcut($Shortcut)
@@ -114,16 +124,22 @@ Write-Host '[*] Iniciando Artag Stream Deck PC Server...' -ForegroundColor Cyan
 Start-Process -FilePath 'wscript.exe' -ArgumentList "`"$VbsPath`""
 Start-Sleep -Seconds 3
 
-# 8. Verificar salud, modulos detectados e IP local
+# 8. Verificar salud, modulos detectados, IP local y codigo de emparejamiento
 $health = $null
 try {
-  $health = Invoke-RestMethod -Uri "http://localhost:$Port/api/health" -TimeoutSec 5
+  $health = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 5
 } catch {}
 
 $modules = @()
 try {
-  $modRes = Invoke-RestMethod -Uri "http://localhost:$Port/api/modules" -TimeoutSec 5
+  $modRes = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/modules" -TimeoutSec 5
   $modules = $modRes.modules | ForEach-Object { $_.name }
+} catch {}
+
+$pairCode = $null
+try {
+  $pairRes = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$Port/api/pair/code" -TimeoutSec 5
+  $pairCode = $pairRes.code
 } catch {}
 
 $localIp = if ($health -and $health.telemetry.ip) {
@@ -135,19 +151,26 @@ if (-not $localIp) { $localIp = '127.0.0.1' }
 
 Write-Host ''
 Write-Host '=================================================' -ForegroundColor Green
-Write-Host '   INSTALACION COMPLETADA CON EXITO              ' -ForegroundColor Green
+Write-Host '   INSTALACION COMPLETADA CON EXITO (v2.2.0)     ' -ForegroundColor Green
 Write-Host '=================================================' -ForegroundColor Green
-Write-Host "  Nombre del PC : $env:COMPUTERNAME" -ForegroundColor White
-Write-Host "  IP para Tablet: ${localIp}:${Port}" -ForegroundColor Yellow
-Write-Host "  Estado Server : $(if ($health.ok) { 'ONLINE' } else { 'Iniciando...' })" -ForegroundColor Green
+Write-Host "  Nombre del PC  : $env:COMPUTERNAME" -ForegroundColor White
+Write-Host "  IP para App    : ${localIp}:${Port}" -ForegroundColor Yellow
+if ($pairCode) {
+  Write-Host "  Codigo Vincular: $pairCode  (valido 5 min)" -ForegroundColor Magenta
+}
+Write-Host "  Estado Server  : $(if ($health.ok) { 'ONLINE (Auth segura activa)' } else { 'Iniciando...' })" -ForegroundColor Green
 if ($modules.Count -gt 0) {
   Write-Host "  Modulos activos: $($modules -join ', ')" -ForegroundColor Cyan
 }
-Write-Host "  Logs          : $InstallDir\server.log" -ForegroundColor DarkGray
+Write-Host "  Generar codigo : $pairCmdPath" -ForegroundColor DarkGray
+Write-Host "  Logs           : $InstallDir\server.log" -ForegroundColor DarkGray
 Write-Host '=================================================' -ForegroundColor Green
 Write-Host ''
-Write-Host 'En tu tablet -> Ajustes (engranaje) -> Agregar nuevo PC -> escribe:' -ForegroundColor White
-Write-Host "   ${localIp}:${Port}" -ForegroundColor Yellow
+Write-Host 'En tu celular o tablet -> Ajustes (engranaje) -> Agregar nuevo PC:' -ForegroundColor White
+Write-Host "  1. IP Local: ${localIp}:${Port}" -ForegroundColor Yellow
+if ($pairCode) {
+  Write-Host "  2. Toca 'Vincular' e ingresa el codigo: $pairCode" -ForegroundColor Magenta
+}
 Write-Host ''
 
 $extDir = Join-Path $InstallDir 'extensions\browser-bridge'
