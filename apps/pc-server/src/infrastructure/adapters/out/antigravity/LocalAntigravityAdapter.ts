@@ -491,21 +491,9 @@ Set-Clipboard -Value $text
                 detail: cmd,
                 options: [
                   {
-                    id: 'approve',
-                    label: '✅ Aprobar y Ejecutar',
-                    style: 'primary',
-                    kind: 'approve',
-                  },
-                  {
-                    id: 'deny',
-                    label: '✕ Rechazar',
-                    style: 'danger',
-                    kind: 'deny',
-                  },
-                  {
                     id: 'focus',
-                    label: '🖥️ Enfocar PC',
-                    style: 'neutral',
+                    label: '🖥️ Enfocar Antigravity en PC',
+                    style: 'primary',
                     kind: 'focus_pc',
                   },
                 ],
@@ -530,7 +518,7 @@ Set-Clipboard -Value $text
       return;
     }
 
-    if (kind === 'focus_pc') {
+    if (kind === 'focus_pc' || kind === 'approve' || kind === 'deny') {
       await runPs(`
 $p = Get-Process -Name "Antigravity" -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
 if ($p) {
@@ -541,37 +529,5 @@ if ($p) {
 `);
       return;
     }
-
-    // approve -> Alt+Enter en la ventana enfocada de Antigravity; deny -> Escape
-    const keyCode = kind === 'approve' ? '0x0D' : '0x1B';
-    const useAlt = kind === 'approve' ? 'true' : 'false';
-    await runPs(`
-Add-Type -TypeDefinition @"
-using System;
-using System.Diagnostics;
-using System.Runtime.InteropServices;
-using System.Threading;
-public class AgKeyResponder {
-  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
-  public static void SendResponse(byte vk, bool withAlt) {
-    var procs = Process.GetProcessesByName("Antigravity");
-    IntPtr hWnd = IntPtr.Zero;
-    foreach (var p in procs) { if (p.MainWindowHandle != IntPtr.Zero) { hWnd = p.MainWindowHandle; break; } }
-    if (hWnd == IntPtr.Zero) throw new Exception("Ventana de Antigravity no encontrada");
-    if (IsIconic(hWnd)) ShowWindow(hWnd, 9);
-    SetForegroundWindow(hWnd);
-    Thread.Sleep(220);
-    if (withAlt) keybd_event(0x12, 0, 0, UIntPtr.Zero);
-    keybd_event(vk, 0, 0, UIntPtr.Zero);
-    keybd_event(vk, 0, 2, UIntPtr.Zero);
-    if (withAlt) keybd_event(0x12, 0, 2, UIntPtr.Zero);
-  }
-}
-"@
-[AgKeyResponder]::SendResponse(${keyCode}, $${useAlt})
-`);
   }
 }
