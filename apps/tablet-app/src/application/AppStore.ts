@@ -275,6 +275,14 @@ export class AppStore {
     this.showToast(`Conectando a ${target.name}...`);
   }
 
+  reconnectActiveProfile(): void {
+    const active = this.getActiveProfile();
+    if (!active) return;
+    this.patch({ settingsOpen: false });
+    this.client.connect(active.address, active.token);
+    this.showToast(`Reconectando a ${active.name}...`);
+  }
+
   addProfile(name: string, address: string, token?: string): void {
     const cleanAddr = address.trim();
     const cleanName = name.trim() || cleanAddr;

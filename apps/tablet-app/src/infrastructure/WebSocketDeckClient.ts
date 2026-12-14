@@ -10,17 +10,40 @@ interface PendingCall {
   timer: ReturnType<typeof setTimeout>;
 }
 
+const CONNECT_TIMEOUT_MS = 4000;
+const HEARTBEAT_INTERVAL_MS = 5000;
+const HEARTBEAT_STALE_MS = 11000;
+const RECONNECT_DELAY_MS = 2500;
+
 export class WebSocketDeckClient implements DeckClientPort {
   private ws: WebSocket | null = null;
   private wsUrl = '';
   private status: ConnectionStatus = 'disconnected';
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private connectTimer: ReturnType<typeof setTimeout> | null = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private lastActivityTs = 0;
   private reqCounter = 0;
   private shouldReconnect = true;
 
   private readonly pending = new Map<string, PendingCall>();
   private readonly msgListeners = new Set<(msg: ServerToClientMessage) => void>();
   private readonly statusListeners = new Set<(status: ConnectionStatus) => void>();
+
+  constructor() {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', () => {
+        if (this.shouldReconnect && this.status !== 'connected') {
+          this.reconnectNow();
+        }
+      });
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && this.shouldReconnect && this.status !== 'connected') {
+          this.reconnectNow();
+        }
+      });
+    }
+  }
 
   private buildWsUrl(address: string, token?: string): string {
     const raw = address.trim().replace(/\/+$/, '');
@@ -42,7 +65,6 @@ export class WebSocketDeckClient implements DeckClientPort {
       protocol = 'ws://';
       hostPart = raw.replace(/^http:\/\//i, '');
     } else {
-      // Auto-detect: domain without IP/localhost/port defaults to secure wss://
       const isIpOrLocal =
         /^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/.test(raw) ||
         /^localhost(:\d+)?$/i.test(raw) ||
@@ -67,11 +89,16 @@ export class WebSocketDeckClient implements DeckClientPort {
     this.openSocket();
   }
 
+  reconnectNow(): void {
+    if (!this.wsUrl) return;
+    this.shouldReconnect = true;
+    this.openSocket();
+  }
+
   disconnect(): void {
     this.shouldReconnect = false;
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    this.ws?.close();
-    this.ws = null;
+    this.clearTimers();
+    this.closeCurrentSocket();
     this.setStatus('disconnected');
   }
 
@@ -113,21 +140,70 @@ export class WebSocketDeckClient implements DeckClientPort {
     return () => this.statusListeners.delete(listener);
   }
 
-  private openSocket(): void {
+  private clearTimers(): void {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-
-    if (this.ws) {
-      try {
-        this.ws.onclose = null;
-        this.ws.close();
-      } catch {
-        // ignore
-      }
-      this.ws = null;
+    if (this.connectTimer) {
+      clearTimeout(this.connectTimer);
+      this.connectTimer = null;
     }
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+
+  private closeCurrentSocket(): void {
+    if (!this.ws) return;
+    try {
+      this.ws.onopen = null;
+      this.ws.onmessage = null;
+      this.ws.onclose = null;
+      this.ws.onerror = null;
+      this.ws.close();
+    } catch {
+      // ignore
+    }
+    this.ws = null;
+  }
+
+  private startHeartbeat(socket: WebSocket): void {
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    this.lastActivityTs = Date.now();
+
+    this.heartbeatTimer = setInterval(() => {
+      if (this.ws !== socket || socket.readyState !== WebSocket.OPEN) {
+        return;
+      }
+      if (Date.now() - this.lastActivityTs > HEARTBEAT_STALE_MS) {
+        // Stale / zombie connection (e.g. PC rebooted) — force reconnect
+        this.handleDrop(socket);
+        return;
+      }
+      try {
+        socket.send(JSON.stringify({ type: 'ping', ts: Date.now() } satisfies ClientToServerMessage));
+      } catch {
+        this.handleDrop(socket);
+      }
+    }, HEARTBEAT_INTERVAL_MS);
+  }
+
+  private handleDrop(socket: WebSocket): void {
+    if (this.ws !== socket) return;
+    this.clearTimers();
+    this.closeCurrentSocket();
+    this.setStatus('disconnected');
+    this.failAllPending('Conexión perdida con el PC');
+    if (this.shouldReconnect) {
+      this.scheduleReconnect();
+    }
+  }
+
+  private openSocket(): void {
+    this.clearTimers();
+    this.closeCurrentSocket();
 
     if (!this.wsUrl) {
       this.setStatus('disconnected');
@@ -135,26 +211,41 @@ export class WebSocketDeckClient implements DeckClientPort {
     }
 
     this.setStatus('connecting');
-    const url = this.wsUrl;
 
+    let socket: WebSocket;
     try {
-      this.ws = new WebSocket(url);
+      socket = new WebSocket(this.wsUrl);
+      this.ws = socket;
     } catch {
       this.setStatus('disconnected');
       this.scheduleReconnect();
       return;
     }
 
-    const socket = this.ws;
+    // Abort hung CONNECTING attempts quickly (e.g. while remote PC is rebooting)
+    this.connectTimer = setTimeout(() => {
+      if (this.ws === socket && socket.readyState !== WebSocket.OPEN) {
+        this.handleDrop(socket);
+      }
+    }, CONNECT_TIMEOUT_MS);
 
     socket.onopen = () => {
       if (this.ws !== socket) return;
+      if (this.connectTimer) {
+        clearTimeout(this.connectTimer);
+        this.connectTimer = null;
+      }
+      this.lastActivityTs = Date.now();
       this.setStatus('connected');
+      this.startHeartbeat(socket);
     };
 
     socket.onmessage = (event) => {
+      if (this.ws !== socket) return;
+      this.lastActivityTs = Date.now();
       try {
         const msg = JSON.parse(String(event.data)) as ServerToClientMessage;
+        if (msg.type === 'pong') return;
         this.resolvePending(msg);
         for (const listener of this.msgListeners) {
           listener(msg);
@@ -164,30 +255,15 @@ export class WebSocketDeckClient implements DeckClientPort {
       }
     };
 
-    socket.onclose = () => {
-      if (this.ws !== socket) return;
-      this.ws = null;
-      this.setStatus('disconnected');
-      this.failAllPending('Conexión perdida con el PC');
-      if (this.shouldReconnect) {
-        this.scheduleReconnect();
-      }
-    };
-
-    socket.onerror = () => {
-      try {
-        socket.close();
-      } catch {
-        // ignore
-      }
-    };
+    socket.onclose = () => this.handleDrop(socket);
+    socket.onerror = () => this.handleDrop(socket);
   }
 
   private scheduleReconnect(): void {
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = setTimeout(() => {
       if (this.shouldReconnect) this.openSocket();
-    }, 2500);
+    }, RECONNECT_DELAY_MS);
   }
 
   private setStatus(status: ConnectionStatus): void {

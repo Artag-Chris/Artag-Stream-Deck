@@ -4,6 +4,7 @@ export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected';
 
 export interface DeckClientPort {
   connect(address: string, token?: string): void;
+  reconnectNow(): void;
   disconnect(): void;
   getStatus(): ConnectionStatus;
   openModule(moduleId: string): Promise<{ result: ActionResult; state?: unknown }>;

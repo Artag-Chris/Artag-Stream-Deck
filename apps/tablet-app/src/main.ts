@@ -135,7 +135,7 @@ function renderProfilesModal(): void {
       <div class="pc-prof-actions">
         ${
           isActive
-            ? '<span class="pc-active-pill">Activo</span>'
+            ? `<span class="pc-active-pill">${s.connectionStatus === 'connected' ? 'Conectado' : 'Activo'}</span><button type="button" class="modal-btn" data-reconnect="${escapeHtml(prof.id)}">↻</button>`
             : `<button type="button" class="modal-btn primary" data-select="${escapeHtml(prof.id)}">Conectar</button>`
         }
         ${
@@ -147,6 +147,9 @@ function renderProfilesModal(): void {
     `;
     row.querySelector<HTMLButtonElement>('[data-select]')?.addEventListener('click', () => {
       store.selectProfile(prof.id);
+    });
+    row.querySelector<HTMLButtonElement>('[data-reconnect]')?.addEventListener('click', () => {
+      store.reconnectActiveProfile();
     });
     row.querySelector<HTMLButtonElement>('[data-del]')?.addEventListener('click', () => {
       if (confirm(`¿Eliminar "${prof.name}" de tus PCs guardados?`)) {
