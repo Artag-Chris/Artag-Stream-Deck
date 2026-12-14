@@ -113,6 +113,10 @@ export class SystemViewController {
                 <span class="key-icon">${ICONS.stop}</span>
                 <span class="key-label">Cerrar Ventana</span>
               </button>
+              <button class="deck-key" data-sys-action="focus_browser" style="--key-accent:#38bdf8">
+                <span class="key-icon">${ICONS.globe}</span>
+                <span class="key-label">Traer Comet</span>
+              </button>
               <button class="deck-key" data-confirm="¿Cerrar TODAS las pestañas abiertas en Comet?" data-sys-action="close_browser_tabs" style="--key-accent:#ef4444">
                 <span class="key-icon">${ICONS.tabsClose}</span>
                 <span class="key-label">Cerrar Pestañas</span>
@@ -140,10 +144,6 @@ export class SystemViewController {
               <button class="deck-key" data-confirm="¿Vaciar la Papelera de Reciclaje?" data-sys-action="empty_recycle_bin" style="--key-accent:#f59e0b">
                 <span class="key-icon">${ICONS.trash}</span>
                 <span class="key-label">Papelera</span>
-              </button>
-              <button class="deck-key" data-sys-action="open_sound_settings" style="--key-accent:#0284c7">
-                <span class="key-icon">${ICONS.volumeUp}</span>
-                <span class="key-label">Sonido Win</span>
               </button>
             </div>
 

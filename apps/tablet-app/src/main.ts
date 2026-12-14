@@ -7,6 +7,7 @@ import { YouTubeViewController } from './ui/views/modules/YouTubeView';
 import { SteamViewController } from './ui/views/modules/SteamView';
 import { RecompViewController } from './ui/views/modules/RecompView';
 import { SystemViewController } from './ui/views/modules/SystemView';
+import { AntigravityViewController } from './ui/views/modules/AntigravityView';
 
 const appRoot = document.getElementById('app')!;
 
@@ -42,6 +43,17 @@ appRoot.innerHTML = `
 
   <div class="toast" id="toast"></div>
 
+  <div class="ag-alert-banner" id="agAlertBanner">
+    <div class="ag-alert-info">
+      <span class="ag-alert-badge">✅ Tarea terminada</span>
+      <strong id="agAlertTitle">-</strong>
+    </div>
+    <div class="ag-alert-actions">
+      <button type="button" class="modal-btn primary" id="agAlertOpenBtn">Abrir Antigravity</button>
+      <button type="button" class="modal-btn" id="agAlertDismissBtn">OK</button>
+    </div>
+  </div>
+
   <div class="modal-backdrop" id="settingsModal">
     <div class="modal modal-wide">
       <div class="modal-head-row">
@@ -76,6 +88,10 @@ const ramVal = document.getElementById('ramVal')!;
 const clockEl = document.getElementById('clock')!;
 const mainContent = document.getElementById('mainContent')!;
 const toastEl = document.getElementById('toast')!;
+const agAlertBanner = document.getElementById('agAlertBanner')!;
+const agAlertTitle = document.getElementById('agAlertTitle')!;
+const agAlertOpenBtn = document.getElementById('agAlertOpenBtn')!;
+const agAlertDismissBtn = document.getElementById('agAlertDismissBtn')!;
 const settingsBtn = document.getElementById('settingsBtn')!;
 const settingsModal = document.getElementById('settingsModal')!;
 const settingsForm = document.getElementById('settingsForm') as HTMLFormElement;
@@ -100,6 +116,7 @@ const ytView = new YouTubeViewController();
 const steamView = new SteamViewController();
 const recompView = new RecompViewController();
 const systemView = new SystemViewController();
+const antigravityView = new AntigravityViewController();
 
 let mountedView: string | null = null;
 
@@ -172,6 +189,13 @@ function render(): void {
     toastEl.classList.remove('show');
   }
 
+  if (s.activeAlert) {
+    agAlertTitle.textContent = s.activeAlert.title;
+    agAlertBanner.classList.add('show');
+  } else {
+    agAlertBanner.classList.remove('show');
+  }
+
   settingsModal.classList.toggle('open', s.settingsOpen);
   if (s.settingsOpen) {
     renderProfilesModal();
@@ -208,6 +232,13 @@ function render(): void {
     } else {
       systemView.update(store);
     }
+  } else if (s.activeView === 'antigravity') {
+    if (mountedView !== 'antigravity') {
+      mountedView = 'antigravity';
+      antigravityView.mount(mainContent, store);
+    } else {
+      antigravityView.update(store);
+    }
   }
 }
 
@@ -224,6 +255,14 @@ settingsForm.addEventListener('submit', (e) => {
   e.preventDefault();
   store.addProfile(pcNameInput.value, hostInput.value, tokenInput.value);
   settingsForm.reset();
+});
+
+agAlertOpenBtn.addEventListener('click', () => {
+  store.dismissAlert();
+  store.openModule('antigravity');
+});
+agAlertDismissBtn.addEventListener('click', () => {
+  store.dismissAlert();
 });
 
 store.subscribe(render);

@@ -1,4 +1,4 @@
-import type { RecompState, SteamState, SystemState, YouTubeState } from '@artag/contracts';
+import type { AntigravityState, RecompState, SteamState, SystemState, YouTubeState } from '@artag/contracts';
 import type { AppStore } from '../../application/AppStore';
 import { getModuleIcon, ICONS } from '../icons';
 
@@ -58,6 +58,13 @@ export function renderHomeView(container: HTMLElement, store: AppStore): void {
         liveBadge = `<div class="live-chip">GPU ${sys.metrics.gpuTempC}°C • CPU ${sys.metrics.cpuPercent}%</div>`;
       } else if (sys?.specs?.hostname) {
         liveBadge = `<div class="live-chip">${escapeHtml(sys.specs.hostname)}</div>`;
+      }
+    } else if (mod.id === 'antigravity') {
+      const ag = state.moduleStates.antigravity as AntigravityState | undefined;
+      if (ag?.runningCount) {
+        liveBadge = `<div class="live-chip playing">⚡ ${ag.runningCount} tarea${ag.runningCount > 1 ? 's' : ''} ejecutando</div>`;
+      } else if (ag?.conversations?.length) {
+        liveBadge = `<div class="live-chip">${ag.conversations.length} conversaciones</div>`;
       }
     }
 

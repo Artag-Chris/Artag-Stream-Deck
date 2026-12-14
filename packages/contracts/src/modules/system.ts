@@ -13,6 +13,7 @@ export type SystemActionType =
   | 'minimize_all'
   | 'close_active_window'
   | 'privacy_mode'
+  | 'focus_browser'
   | 'close_browser_tabs'
   | 'close_other_browser_tabs'
   | 'empty_recycle_bin'

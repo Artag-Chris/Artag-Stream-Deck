@@ -9,6 +9,7 @@ import type { DeckModulePort, StateChangeCallback } from '../../../domain/ports/
 import type { SystemControlPort } from '../../../domain/ports/out/SystemControlPort.js';
 import type { HardwareMonitorPort } from '../../../domain/ports/out/HardwareMonitorPort.js';
 import type { BrowserBridgePort } from '../../../domain/ports/out/BrowserBridgePort.js';
+import type { WindowControlPort } from '../../../domain/ports/out/WindowControlPort.js';
 
 export type ActiveGameResolver = () => { name: string; source: 'steam' | 'recomp' } | null;
 
@@ -35,6 +36,7 @@ export class SystemModule implements DeckModulePort {
       'minimize_all',
       'close_active_window',
       'privacy_mode',
+      'focus_browser',
       'close_browser_tabs',
       'close_other_browser_tabs',
       'empty_recycle_bin',
@@ -63,7 +65,8 @@ export class SystemModule implements DeckModulePort {
     private readonly hardwareMonitor: HardwareMonitorPort,
     private readonly browserBridge: BrowserBridgePort,
     private readonly getActiveGame: ActiveGameResolver = () => null,
-    enableAutoPoll = true
+    enableAutoPoll = true,
+    private readonly windowControl?: WindowControlPort
   ) {
     if (enableAutoPoll) {
       this.refreshAll().catch(() => {});
@@ -245,6 +248,29 @@ export class SystemModule implements DeckModulePort {
         }
         await this.systemControl.minimizeAll();
         return { ok: true, message: 'Modo privacidad activado (silenciado + escritorio)' };
+      }
+
+      case 'focus_browser': {
+        if (this.windowControl) {
+          const byTitle = await this.windowControl.focusWindowByTitle([
+            'Comet',
+            'Google Chrome',
+            'Microsoft Edge',
+            'Brave',
+          ]);
+          if (byTitle) return { ok: true, message: 'Navegador al frente' };
+          const byProc = await this.windowControl.focusWindowByProcess([
+            'comet',
+            'chrome',
+            'msedge',
+            'brave',
+          ]);
+          if (byProc) return { ok: true, message: 'Navegador al frente' };
+          await this.windowControl.openUrl('https://www.google.com');
+          return { ok: true, message: 'Abriendo Comet...' };
+        }
+        await this.systemControl.openTarget('https://www.google.com');
+        return { ok: true, message: 'Abriendo navegador...' };
       }
 
       case 'close_browser_tabs': {

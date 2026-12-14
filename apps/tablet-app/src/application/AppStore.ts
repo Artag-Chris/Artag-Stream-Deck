@@ -1,9 +1,12 @@
 import {
+  INITIAL_ANTIGRAVITY_STATE,
   INITIAL_RECOMP_STATE,
   INITIAL_STEAM_STATE,
   INITIAL_SYSTEM_STATE,
   INITIAL_YOUTUBE_STATE,
   type ActionResult,
+  type AntigravityNotification,
+  type AntigravityState,
   type ModuleDescriptor,
   type RecompState,
   type SteamState,
@@ -15,6 +18,7 @@ import type { ConnectionStatus, DeckClientPort } from '../domain/DeckClientPort'
 
 const STORAGE_PROFILES_KEY = 'artag_pc_profiles_v2';
 const STORAGE_ACTIVE_ID_KEY = 'artag_active_pc_id_v2';
+const STORAGE_SOUND_ALERTS_KEY = 'artag_sound_alerts';
 const LEGACY_HOST_KEY = 'artag_server_host';
 const DEFAULT_HOST = '192.168.80.11:3030';
 
@@ -36,6 +40,8 @@ export interface AppState {
   telemetry: SystemTelemetry | null;
   toast: { message: string; isError: boolean; id: number } | null;
   settingsOpen: boolean;
+  soundAlertsEnabled: boolean;
+  activeAlert: AntigravityNotification | null;
 }
 
 type Listener = (state: AppState) => void;
@@ -69,6 +75,7 @@ export class AppStore {
   private readonly listeners = new Set<Listener>();
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private toastCounter = 0;
+  private lastSeenNotifId: string | null = null;
 
   constructor(private readonly client: DeckClientPort) {
     const { profiles, activeId } = loadProfiles();
@@ -107,10 +114,13 @@ export class AppStore {
         steam: { ...INITIAL_STEAM_STATE },
         recomp: { ...INITIAL_RECOMP_STATE },
         system: { ...INITIAL_SYSTEM_STATE },
+        antigravity: { ...INITIAL_ANTIGRAVITY_STATE },
       },
       telemetry: null,
       toast: null,
       settingsOpen: false,
+      soundAlertsEnabled: localStorage.getItem(STORAGE_SOUND_ALERTS_KEY) !== 'false',
+      activeAlert: null,
     };
 
     this.client.onStatusChange((status) => {
@@ -132,6 +142,7 @@ export class AppStore {
             steam: { ...INITIAL_STEAM_STATE },
             recomp: { ...INITIAL_RECOMP_STATE },
             system: { ...INITIAL_SYSTEM_STATE },
+            antigravity: { ...INITIAL_ANTIGRAVITY_STATE },
             ...msg.states,
           },
           telemetry: msg.telemetry,
@@ -139,11 +150,22 @@ export class AppStore {
       } else if (msg.type === 'telemetry') {
         this.patch({ telemetry: msg.telemetry });
       } else if (msg.type === 'module:state') {
+        const nextStates = {
+          ...this.state.moduleStates,
+          [msg.moduleId]: msg.state,
+        };
+        let nextAlert = this.state.activeAlert;
+        if (msg.moduleId === 'antigravity') {
+          const ag = msg.state as AntigravityState;
+          if (ag?.lastNotification && ag.lastNotification.id !== this.lastSeenNotifId) {
+            this.lastSeenNotifId = ag.lastNotification.id;
+            nextAlert = ag.lastNotification;
+            this.triggerCompletionAlert();
+          }
+        }
         this.patch({
-          moduleStates: {
-            ...this.state.moduleStates,
-            [msg.moduleId]: msg.state,
-          },
+          moduleStates: nextStates,
+          activeAlert: nextAlert,
         });
       } else if (msg.type === 'modules:list:result') {
         this.patch({ modules: msg.modules });
@@ -180,6 +202,52 @@ export class AppStore {
 
   getSystemState(): SystemState {
     return (this.state.moduleStates.system as SystemState) || INITIAL_SYSTEM_STATE;
+  }
+
+  getAntigravityState(): AntigravityState {
+    return (this.state.moduleStates.antigravity as AntigravityState) || INITIAL_ANTIGRAVITY_STATE;
+  }
+
+  toggleSoundAlerts(): void {
+    const next = !this.state.soundAlertsEnabled;
+    localStorage.setItem(STORAGE_SOUND_ALERTS_KEY, String(next));
+    this.patch({ soundAlertsEnabled: next });
+    this.showToast(next ? 'Alertas con sonido activadas' : 'Alertas silenciadas');
+  }
+
+  dismissAlert(): void {
+    this.patch({ activeAlert: null });
+    this.triggerAction('antigravity', 'dismiss_notification', undefined, true).catch(() => {});
+  }
+
+  private triggerCompletionAlert(): void {
+    if (typeof navigator !== 'undefined' && navigator.vibrate) {
+      navigator.vibrate([120, 80, 120, 80, 220]);
+    }
+    if (!this.state.soundAlertsEnabled) return;
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+      const playTone = (freq: number, start: number, dur: number) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.exponentialRampToValueAtTime(0.18, start + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + dur);
+      };
+      playTone(587.33, now, 0.22); // D5
+      playTone(880.0, now + 0.18, 0.35); // A5
+    } catch {
+      // Audio playback blocked before user gesture
+    }
   }
 
   subscribe(listener: Listener): () => void {

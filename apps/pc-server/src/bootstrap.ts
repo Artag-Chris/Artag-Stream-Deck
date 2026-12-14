@@ -5,6 +5,7 @@ import { YouTubeModule } from './application/modules/youtube/YouTubeModule.js';
 import { SteamModule } from './application/modules/steam/SteamModule.js';
 import { RecompModule } from './application/modules/recomp/RecompModule.js';
 import { SystemModule } from './application/modules/system/SystemModule.js';
+import { AntigravityModule } from './application/modules/antigravity/AntigravityModule.js';
 import { WindowsNativeAdapter } from './infrastructure/adapters/out/windows/WindowsNativeAdapter.js';
 import { BrowserBridgeAdapter } from './infrastructure/adapters/out/browser/BrowserBridgeAdapter.js';
 import { YouTubeSearchAdapter } from './infrastructure/adapters/out/youtube/YouTubeSearchAdapter.js';
@@ -12,6 +13,7 @@ import { LocalSteamAdapter } from './infrastructure/adapters/out/steam/LocalStea
 import { LocalRecompAdapter } from './infrastructure/adapters/out/recomp/LocalRecompAdapter.js';
 import { WindowsSystemAdapter } from './infrastructure/adapters/out/system/WindowsSystemAdapter.js';
 import { WindowsHardwareAdapter } from './infrastructure/adapters/out/system/WindowsHardwareAdapter.js';
+import { LocalAntigravityAdapter } from './infrastructure/adapters/out/antigravity/LocalAntigravityAdapter.js';
 import { NodeTelemetryAdapter } from './infrastructure/adapters/out/telemetry/NodeTelemetryAdapter.js';
 import { WebSocketGateway } from './infrastructure/adapters/in/ws/WebSocketGateway.js';
 
@@ -38,6 +40,7 @@ export function createServerApp(): ServerApp {
   );
   const systemControl = new WindowsSystemAdapter();
   const hardwareMonitor = new WindowsHardwareAdapter();
+  const antigravityAdapter = new LocalAntigravityAdapter();
   const telemetry = new NodeTelemetryAdapter();
 
   // Pluggable Modules — auto-detected per PC
@@ -67,9 +70,14 @@ export function createServerApp(): ServerApp {
       const recompRunning = recompModule?.getState().runningGames[0];
       if (recompRunning) return { name: recompRunning.name, source: 'recomp' };
       return null;
-    }
+    },
+    true,
+    windowControl
   );
   modules.push(systemModule);
+
+  const antigravityModule = new AntigravityModule(windowControl, antigravityAdapter);
+  modules.push(antigravityModule);
 
   // Application Orchestrator
   const orchestrator = new DeckOrchestratorService(modules, telemetry, browserBridge);
@@ -86,6 +94,7 @@ export function createServerApp(): ServerApp {
       steamModule?.dispose();
       recompModule?.dispose();
       systemModule.dispose();
+      antigravityModule.dispose();
       windowControl.dispose();
       telemetry.dispose();
     },
