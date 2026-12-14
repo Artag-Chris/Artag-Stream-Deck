@@ -590,18 +590,111 @@ Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.Executa
     await this.openSteamUri(`steam://install/${cleanId}`);
 
     if (typeof libraryIndex === 'number' && Number.isFinite(libraryIndex) && libraryIndex >= 0) {
-      const steps = Math.min(10, Math.max(0, Math.floor(libraryIndex)));
+      const idx = Math.min(10, Math.max(0, Math.floor(libraryIndex)));
       const ps = `
-Start-Sleep -Milliseconds 1800
-Add-Type -AssemblyName System.Windows.Forms
-$ws = New-Object -ComObject WScript.Shell
-$ws.AppActivate("Steam") | Out-Null
-Start-Sleep -Milliseconds 250
-for ($i = 0; $i -lt ${steps}; $i++) {
-  [System.Windows.Forms.SendKeys]::SendWait("{DOWN}")
-  Start-Sleep -Milliseconds 140
+Add-Type -TypeDefinition @"
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+public class SteamInstallClicker {
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT pt);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);
+
+  private static IntPtr FindInstallDialog() {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((hWnd, lParam) => {
+      if (!IsWindowVisible(hWnd)) return true;
+      uint pid;
+      GetWindowThreadProcessId(hWnd, out pid);
+      try {
+        var proc = Process.GetProcessById((int)pid);
+        var pname = proc.ProcessName.ToLowerInvariant();
+        if (pname != "steam" && pname != "steamwebhelper") return true;
+      } catch { return true; }
+
+      RECT r;
+      if (!GetWindowRect(hWnd, out r)) return true;
+      int w = r.Right - r.Left;
+      int h = r.Bottom - r.Top;
+
+      var sb = new StringBuilder(256);
+      GetWindowText(hWnd, sb, sb.Capacity);
+      string title = sb.ToString().Trim().ToLowerInvariant();
+
+      bool looksLikeInstall =
+        title == "install" || title == "instalar" || title.Contains("install") ||
+        (w >= 460 && w <= 760 && h >= 320 && h <= 640);
+
+      if (looksLikeInstall) {
+        found = hWnd;
+        return false;
+      }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+
+  private static void ClickAt(int x, int y) {
+    SetCursorPos(x, y);
+    Thread.Sleep(60);
+    mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
+    mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+  }
+
+  public static void SelectDriveAndInstall(int driveIndex) {
+    IntPtr dlg = IntPtr.Zero;
+    for (int attempt = 0; attempt < 25; attempt++) {
+      dlg = FindInstallDialog();
+      if (dlg != IntPtr.Zero) break;
+      Thread.Sleep(200);
+    }
+    if (dlg == IntPtr.Zero) return;
+
+    ShowWindow(dlg, 9);
+    SetForegroundWindow(dlg);
+    Thread.Sleep(350);
+
+    RECT r;
+    if (!GetWindowRect(dlg, out r)) return;
+    int w = r.Right - r.Left;
+    int h = r.Bottom - r.Top;
+
+    POINT orig;
+    GetCursorPos(out orig);
+
+    // 1. Clic en la fila del disco elegido (0 = primero, 1 = segundo, etc.)
+    int driveX = r.Left + (int)(w * 0.45);
+    int driveY = r.Top + (int)(h * 0.55) + (driveIndex * 54);
+    if (driveY > r.Bottom - 95) driveY = r.Bottom - 95;
+    ClickAt(driveX, driveY);
+    Thread.Sleep(280);
+
+    // 2. Clic en el botón azul "Install" (abajo izquierda-centro)
+    int installX = r.Left + (int)(w * 0.36);
+    int installY = r.Bottom - 44;
+    ClickAt(installX, installY);
+    Thread.Sleep(100);
+
+    SetCursorPos(orig.X, orig.Y);
+  }
 }
-[System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+"@
+[SteamInstallClicker]::SelectDriveAndInstall(${idx})
 `;
       runPs(ps).catch(() => {});
     }
