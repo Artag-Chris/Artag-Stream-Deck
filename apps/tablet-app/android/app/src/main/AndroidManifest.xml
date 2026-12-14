@@ -43,6 +43,18 @@
         </provider>
     </application>
 
+    <!-- Package visibility for Android 11+ (API 30+) -->
+    <queries>
+        <package android:name="com.limelight" />
+        <package android:name="com.limelight.root" />
+        <package android:name="com.limelight.debug" />
+        <package android:name="com.valvesoftware.steamlink" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <!-- Permissions -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

@@ -49,10 +49,36 @@ public class MainActivity extends BridgeActivity {
         public boolean openAndroidApp(String packageName) {
             if (packageName == null || packageName.isEmpty()) return false;
             try {
-                Intent launch = getPackageManager().getLaunchIntentForPackage(packageName);
+                PackageManager pm = getPackageManager();
+                Intent launch = pm.getLaunchIntentForPackage(packageName);
+
+                if (launch == null) {
+                    Intent query = new Intent(Intent.ACTION_MAIN);
+                    query.addCategory(Intent.CATEGORY_LAUNCHER);
+                    query.setPackage(packageName);
+                    java.util.List<android.content.pm.ResolveInfo> acts = pm.queryIntentActivities(query, 0);
+                    if (acts != null && !acts.isEmpty()) {
+                        android.content.pm.ActivityInfo ai = acts.get(0).activityInfo;
+                        launch = new Intent(Intent.ACTION_MAIN);
+                        launch.addCategory(Intent.CATEGORY_LAUNCHER);
+                        launch.setClassName(ai.packageName, ai.name);
+                    }
+                }
+
+                if (launch == null && "com.limelight".equals(packageName)) {
+                    launch = new Intent(Intent.ACTION_MAIN);
+                    launch.addCategory(Intent.CATEGORY_LAUNCHER);
+                    launch.setClassName("com.limelight", "com.limelight.PcView");
+                }
+
                 if (launch == null) return false;
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(launch);
+                final Intent finalIntent = launch;
+                finalIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                runOnUiThread(() -> {
+                    try {
+                        startActivity(finalIntent);
+                    } catch (Exception ignored) {}
+                });
                 return true;
             } catch (Exception e) {
                 return false;
