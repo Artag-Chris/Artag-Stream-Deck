@@ -2683,7 +2683,7 @@ body,
     grid-auto-rows: minmax(74px, auto) !important;
   }
 
-  /* ---- SYSTEM UTILITIES MODULE ---- */
+  /* ---- SYSTEM UTILITIES MODULE (PORTRAIT) ---- */
   .sys-tab-switcher {
     width: 100%;
     display: grid;
@@ -2691,35 +2691,125 @@ body,
     gap: 6px;
   }
 
+  .sys-tab-switcher .st-tab {
+    padding: 7px 6px;
+    font-size: 0.78rem;
+    text-align: center;
+  }
+
   .sys-pane.active {
     height: auto !important;
     overflow: visible !important;
+    padding-bottom: 16px;
   }
 
   .sys-controls-layout {
     height: auto !important;
-    gap: 12px !important;
+    gap: 10px !important;
   }
 
   .sys-audio-row {
     flex-direction: column !important;
-    gap: 10px !important;
+    gap: 8px !important;
+  }
+
+  .sys-vol-card {
+    width: 100% !important;
   }
 
   .sys-mic-card {
     width: 100% !important;
-    min-height: 68px !important;
+    min-height: 58px !important;
+    flex-direction: row !important;
+    justify-content: center !important;
+    gap: 10px !important;
   }
 
   .sys-actions-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-    grid-auto-rows: minmax(78px, auto) !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    grid-auto-rows: minmax(74px, auto) !important;
+    gap: 8px !important;
   }
 
-  .sys-status-grid,
-  .sys-hud-grid,
-  .sys-specs-grid {
+  .sys-actions-grid .deck-key {
+    padding: 8px 6px !important;
+  }
+
+  .sys-actions-grid .key-label {
+    font-size: 0.74rem !important;
+    line-height: 1.15 !important;
+  }
+
+  .sys-power-bar {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 10px !important;
+    padding: 10px !important;
+  }
+
+  .power-group {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+
+  .pwr-btn {
+    justify-content: center !important;
+    padding: 10px 8px !important;
+    font-size: 0.8rem !important;
+  }
+
+  .timer-group {
+    flex-wrap: wrap !important;
+    gap: 6px !important;
+  }
+
+  .timer-label {
+    width: 100% !important;
+    font-size: 0.78rem !important;
+  }
+
+  .tmr-btn {
+    flex: 1 1 auto !important;
+    text-align: center !important;
+    padding: 8px 10px !important;
+  }
+
+  .sys-status-layout {
+    display: flex !important;
+    flex-direction: column !important;
+    height: auto !important;
+    gap: 10px !important;
+  }
+
+  .hw-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+
+  .hud-layout {
+    display: flex !important;
+    flex-direction: column !important;
+    height: auto !important;
+    gap: 10px !important;
+  }
+
+  .hud-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+
+  .hud-kpi {
+    padding: 10px !important;
+  }
+
+  .hud-kpi .kpi-big {
+    font-size: 1.45rem !important;
+  }
+
+  .hud-charts-row {
     grid-template-columns: 1fr !important;
+    gap: 8px !important;
   }
 
   /* ---- ANTIGRAVITY MODULE ---- */
@@ -2913,6 +3003,51 @@ body,
   .deck-key {
     min-height: 56px;
     padding: 6px;
+  }
+
+  /* ---- SYSTEM UTILITIES MODULE (MOBILE LANDSCAPE) ---- */
+  .sys-view,
+  .sys-pane.active,
+  .sys-controls-layout,
+  .sys-status-layout,
+  .hud-layout {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .sys-audio-row {
+    gap: 8px !important;
+  }
+
+  .sys-actions-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    grid-auto-rows: minmax(60px, auto) !important;
+    gap: 6px !important;
+  }
+
+  .sys-power-bar {
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+    padding: 8px 10px !important;
+  }
+
+  .hw-grid,
+  .hud-kpi-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+
+  .hud-kpi {
+    padding: 8px !important;
+  }
+
+  .hud-kpi .kpi-big {
+    font-size: 1.3rem !important;
+  }
+
+  .hud-charts-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
   }
 
   .ag-alert-banner {
