@@ -46,6 +46,20 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public boolean openAndroidApp(String packageName) {
+            if (packageName == null || packageName.isEmpty()) return false;
+            try {
+                Intent launch = getPackageManager().getLaunchIntentForPackage(packageName);
+                if (launch == null) return false;
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(launch);
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
         public void syncBackgroundService(String wsUrl, String token, boolean enabled) {
             if (!enabled || wsUrl == null || wsUrl.isEmpty() || token == null || token.isEmpty()) {
                 return;

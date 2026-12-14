@@ -63,6 +63,9 @@ export class SteamViewController {
             <span class="np-status" id="stStatusPill">Verificando...</span>
           </div>
           <div class="yt-subbar-actions">
+            <button class="chip-btn" id="stStreamHereBtn" title="Abrir Moonlight para jugar en este dispositivo">
+              <span>📱 Jugar aquí</span>
+            </button>
             <button class="chip-btn" id="stRefreshBtn">
               <span class="btn-svg">${ICONS.refresh}</span>
               <span>Refrescar</span>
@@ -85,10 +88,15 @@ export class SteamViewController {
                   <div class="srb-name" id="stRunningName">-</div>
                 </div>
               </div>
-              <button class="srb-close-btn" id="stCloseActiveBtn">
-                <span class="btn-svg">${ICONS.stop}</span>
-                <span>Cerrar Juego</span>
-              </button>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <button class="chip-btn" id="stBannerStreamBtn" style="background:rgba(16,185,129,0.22);border-color:#10b981;">
+                  <span>📱 Stream aquí</span>
+                </button>
+                <button class="srb-close-btn" id="stCloseActiveBtn">
+                  <span class="btn-svg">${ICONS.stop}</span>
+                  <span>Cerrar Juego</span>
+                </button>
+              </div>
             </div>
 
             <div class="steam-profiles-bar" id="stProfilesBar" style="display:none;">
@@ -217,6 +225,12 @@ export class SteamViewController {
 
     container.querySelector('#stRefreshBtn')?.addEventListener('click', () => {
       store.triggerAction('steam', this.subView === 'friends' ? 'refresh_friends' : 'refresh_library');
+    });
+    container.querySelector('#stStreamHereBtn')?.addEventListener('click', () => {
+      store.openMoonlightStream();
+    });
+    container.querySelector('#stBannerStreamBtn')?.addEventListener('click', () => {
+      store.openMoonlightStream();
     });
 
     container.querySelector('#stFriendsSubmenuBtn')?.addEventListener('click', () => {

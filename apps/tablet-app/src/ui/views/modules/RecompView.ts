@@ -40,6 +40,9 @@ export class RecompViewController {
             </span>
           </div>
           <div class="yt-subbar-actions">
+            <button class="chip-btn" id="rcStreamHereBtn" title="Abrir Moonlight para jugar en este dispositivo">
+              <span>📱 Jugar aquí</span>
+            </button>
             <button class="chip-btn" id="rcRefreshBtn">
               <span class="btn-svg">${ICONS.refresh}</span>
               <span>Refrescar</span>
@@ -61,10 +64,15 @@ export class RecompViewController {
                   <div class="srb-name" id="rcRunningName">-</div>
                 </div>
               </div>
-              <button class="srb-close-btn" id="rcCloseActiveBtn">
-                <span class="btn-svg">${ICONS.stop}</span>
-                <span>Cerrar Juego</span>
-              </button>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <button class="chip-btn" id="rcBannerStreamBtn" style="background:rgba(16,185,129,0.22);border-color:#10b981;">
+                  <span>📱 Stream aquí</span>
+                </button>
+                <button class="srb-close-btn" id="rcCloseActiveBtn">
+                  <span class="btn-svg">${ICONS.stop}</span>
+                  <span>Cerrar Juego</span>
+                </button>
+              </div>
             </div>
 
             <div class="steam-library-panel">
@@ -125,6 +133,12 @@ export class RecompViewController {
     });
     container.querySelector('#rcRefreshBtn')?.addEventListener('click', () => {
       store.triggerAction('recomp', 'refresh_library');
+    });
+    container.querySelector('#rcStreamHereBtn')?.addEventListener('click', () => {
+      store.openMoonlightStream();
+    });
+    container.querySelector('#rcBannerStreamBtn')?.addEventListener('click', () => {
+      store.openMoonlightStream();
     });
     container.querySelector('#rcCloseActiveBtn')?.addEventListener('click', () => {
       const running = store.getRecompState().runningGames[0];

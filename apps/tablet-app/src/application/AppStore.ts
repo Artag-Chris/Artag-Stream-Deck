@@ -41,6 +41,7 @@ interface ArtagNativeBridge {
   notifyTaskDone?: (title: string, body: string) => void;
   syncBackgroundService?: (wsUrl: string, token: string, enabled: boolean) => void;
   requestNotificationPermission?: () => void;
+  openAndroidApp?: (packageName: string) => boolean;
 }
 
 function getNativeBridge(): ArtagNativeBridge | null {
@@ -662,6 +663,21 @@ export class AppStore {
 
   goHome(): void {
     this.patch({ activeView: 'home' });
+  }
+
+  openMoonlightStream(): void {
+    this.haptic();
+    const bridge = getNativeBridge();
+    if (bridge?.openAndroidApp) {
+      const opened = bridge.openAndroidApp('com.limelight');
+      if (opened) {
+        this.showToast('📱 Abriendo Moonlight para jugar en este dispositivo...');
+      } else {
+        this.showToast('Instala "Moonlight Game Streaming" desde Google Play primero', true);
+      }
+      return;
+    }
+    this.showToast('Disponible en la app Android (instala Moonlight Game Streaming)', true);
   }
 
   async openModule(moduleId: string): Promise<void> {
