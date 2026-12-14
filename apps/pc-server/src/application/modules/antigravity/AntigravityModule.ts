@@ -131,10 +131,10 @@ export class AntigravityModule implements DeckModulePort {
   }
 
   private async focusAntigravity(): Promise<ActionResult> {
+    const byProc = await this.windowControl.focusWindowByProcess(['Antigravity', 'antigravity']);
+    if (byProc) return { ok: true, message: 'Antigravity al frente' };
     const byTitle = await this.windowControl.focusWindowByTitle(['Antigravity']);
     if (byTitle) return { ok: true, message: 'Antigravity al frente' };
-    const byProc = await this.windowControl.focusWindowByProcess(['antigravity', 'Antigravity']);
-    if (byProc) return { ok: true, message: 'Antigravity al frente' };
     return { ok: true, message: 'Antigravity enfocado' };
   }
 

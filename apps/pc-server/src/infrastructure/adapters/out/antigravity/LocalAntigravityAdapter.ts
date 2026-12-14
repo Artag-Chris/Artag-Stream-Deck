@@ -187,14 +187,77 @@ export class LocalAntigravityAdapter implements AntigravityPort {
   async sendPromptToActiveWindow(prompt: string): Promise<void> {
     const b64 = Buffer.from(prompt, 'utf8').toString('base64');
     const ps = `
-Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @"
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+public class AgPromptSender {
+  [StructLayout(LayoutKind.Sequential)]
+  public struct RECT { public int Left, Top, Right, Bottom; }
+
+  [StructLayout(LayoutKind.Sequential)]
+  public struct POINT { public int X, Y; }
+
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+  [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT pt);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+
+  public static void ClickAndPasteSend() {
+    var procs = Process.GetProcessesByName("Antigravity");
+    IntPtr hWnd = IntPtr.Zero;
+    foreach (var p in procs) {
+      if (p.MainWindowHandle != IntPtr.Zero) { hWnd = p.MainWindowHandle; break; }
+    }
+    if (hWnd == IntPtr.Zero) throw new Exception("Ventana de Antigravity no encontrada");
+
+    if (IsIconic(hWnd)) ShowWindow(hWnd, 9);
+    keybd_event(0x12, 0, 0, UIntPtr.Zero);
+    keybd_event(0x12, 0, 2, UIntPtr.Zero);
+    SetForegroundWindow(hWnd);
+    Thread.Sleep(220);
+
+    RECT r;
+    POINT orig;
+    GetCursorPos(out orig);
+    if (GetWindowRect(hWnd, out r)) {
+      int w = r.Right - r.Left;
+      int targetX = r.Left + (int)(w * 0.56);
+      int targetY = r.Bottom - 85;
+      SetCursorPos(targetX, targetY);
+      Thread.Sleep(40);
+      mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); // LEFTDOWN
+      mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); // LEFTUP
+      Thread.Sleep(120);
+    }
+
+    // Ctrl + V
+    keybd_event(0x11, 0, 0, UIntPtr.Zero);
+    keybd_event(0x56, 0, 0, UIntPtr.Zero);
+    keybd_event(0x56, 0, 2, UIntPtr.Zero);
+    keybd_event(0x11, 0, 2, UIntPtr.Zero);
+    Thread.Sleep(180);
+
+    // Enter
+    keybd_event(0x0D, 0, 0, UIntPtr.Zero);
+    keybd_event(0x0D, 0, 2, UIntPtr.Zero);
+    Thread.Sleep(80);
+
+    // Restore original cursor position
+    SetCursorPos(orig.X, orig.Y);
+  }
+}
+"@
 $bytes = [System.Convert]::FromBase64String('${b64}')
 $text = [System.Text.Encoding]::UTF8.GetString($bytes)
 Set-Clipboard -Value $text
-Start-Sleep -Milliseconds 220
-[System.Windows.Forms.SendKeys]::SendWait('^v')
-Start-Sleep -Milliseconds 120
-[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+[AgPromptSender]::ClickAndPasteSend()
 `;
     await runPs(ps);
   }
