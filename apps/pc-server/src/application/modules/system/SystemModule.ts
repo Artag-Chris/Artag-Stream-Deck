@@ -10,6 +10,7 @@ import type { SystemControlPort } from '../../../domain/ports/out/SystemControlP
 import type { HardwareMonitorPort } from '../../../domain/ports/out/HardwareMonitorPort.js';
 import type { BrowserBridgePort } from '../../../domain/ports/out/BrowserBridgePort.js';
 import type { WindowControlPort } from '../../../domain/ports/out/WindowControlPort.js';
+import type { FileSystemPort } from '../../../domain/ports/out/FileSystemPort.js';
 
 export type ActiveGameResolver = () => { name: string; source: 'steam' | 'recomp' } | null;
 
@@ -47,6 +48,14 @@ export class SystemModule implements DeckModulePort {
       'schedule_shutdown',
       'cancel_shutdown',
       'refresh_hardware',
+      'fs_roots',
+      'fs_list',
+      'fs_mkdir',
+      'fs_rename',
+      'fs_move',
+      'fs_copy',
+      'fs_delete',
+      'fs_open_on_pc',
     ],
     available: true,
   };
@@ -66,7 +75,8 @@ export class SystemModule implements DeckModulePort {
     private readonly browserBridge: BrowserBridgePort,
     private readonly getActiveGame: ActiveGameResolver = () => null,
     enableAutoPoll = true,
-    private readonly windowControl?: WindowControlPort
+    private readonly windowControl?: WindowControlPort,
+    private readonly fileSystem?: FileSystemPort
   ) {
     if (enableAutoPoll) {
       this.refreshAll().catch(() => {});
@@ -333,6 +343,94 @@ export class SystemModule implements DeckModulePort {
         await this.systemControl.cancelShutdown();
         this.patchState({ shutdownScheduledAt: null, updatedAt: Date.now() });
         return { ok: true, message: 'Apagado programado cancelado' };
+
+      case 'fs_roots': {
+        if (!this.fileSystem) return { ok: false, error: 'Explorador de archivos no disponible' };
+        const roots = await this.fileSystem.listRoots();
+        return { ok: true, data: { roots } };
+      }
+
+      case 'fs_list': {
+        if (!this.fileSystem) return { ok: false, error: 'Explorador de archivos no disponible' };
+        const dirPath = typeof payload.path === 'string' ? payload.path : '';
+        if (!dirPath) return { ok: false, error: 'Falta ruta de carpeta' };
+        try {
+          const res = await this.fileSystem.listDir(dirPath);
+          return { ok: true, data: res };
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : 'No se pudo leer la carpeta' };
+        }
+      }
+
+      case 'fs_mkdir': {
+        if (!this.fileSystem) return { ok: false, error: 'Explorador de archivos no disponible' };
+        const parentPath = typeof payload.parentPath === 'string' ? payload.parentPath : '';
+        const name = typeof payload.name === 'string' ? payload.name : '';
+        try {
+          const created = await this.fileSystem.mkdir(parentPath, name);
+          return { ok: true, message: `Carpeta "${name}" creada`, data: { path: created } };
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : 'Error creando carpeta' };
+        }
+      }
+
+      case 'fs_rename': {
+        if (!this.fileSystem) return { ok: false, error: 'Explorador de archivos no disponible' };
+        const targetPath = typeof payload.path === 'string' ? payload.path : '';
+        const newName = typeof payload.newName === 'string' ? payload.newName : '';
+        try {
+          const dest = await this.fileSystem.rename(targetPath, newName);
+          return { ok: true, message: `Renombrado a "${newName}"`, data: { path: dest } };
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : 'Error renombrando' };
+        }
+      }
+
+      case 'fs_move': {
+        if (!this.fileSystem) return { ok: false, error: 'Explorador de archivos no disponible' };
+        const sourcePath = typeof payload.sourcePath === 'string' ? payload.sourcePath : '';
+        const destDir = typeof payload.destDir === 'string' ? payload.destDir : '';
+        try {
+          const dest = await this.fileSystem.move(sourcePath, destDir);
+          return { ok: true, message: 'Movido correctamente', data: { path: dest } };
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : 'Error moviendo' };
+        }
+      }
+
+      case 'fs_copy': {
+        if (!this.fileSystem) return { ok: false, error: 'Explorador de archivos no disponible' };
+        const sourcePath = typeof payload.sourcePath === 'string' ? payload.sourcePath : '';
+        const destDir = typeof payload.destDir === 'string' ? payload.destDir : '';
+        try {
+          const dest = await this.fileSystem.copy(sourcePath, destDir);
+          return { ok: true, message: 'Copiado correctamente', data: { path: dest } };
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : 'Error copiando' };
+        }
+      }
+
+      case 'fs_delete': {
+        if (!this.fileSystem) return { ok: false, error: 'Explorador de archivos no disponible' };
+        const targetPath = typeof payload.path === 'string' ? payload.path : '';
+        try {
+          await this.fileSystem.deleteToRecycleBin(targetPath);
+          return { ok: true, message: 'Enviado a la Papelera de Reciclaje' };
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : 'Error eliminando' };
+        }
+      }
+
+      case 'fs_open_on_pc': {
+        if (!this.fileSystem) return { ok: false, error: 'Explorador de archivos no disponible' };
+        const targetPath = typeof payload.path === 'string' ? payload.path : '';
+        try {
+          await this.fileSystem.openOnPc(targetPath);
+          return { ok: true, message: 'Abierto en tu PC' };
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : 'Error abriendo en PC' };
+        }
+      }
 
       default:
         return { ok: false, error: `Acción no soportada en Utilidades PC: ${action}` };

@@ -23,7 +23,29 @@ export type SystemActionType =
   | 'shutdown_pc'
   | 'schedule_shutdown'
   | 'cancel_shutdown'
-  | 'refresh_hardware';
+  | 'refresh_hardware'
+  | 'fs_roots'
+  | 'fs_list'
+  | 'fs_mkdir'
+  | 'fs_rename'
+  | 'fs_move'
+  | 'fs_copy'
+  | 'fs_delete'
+  | 'fs_open_on_pc';
+
+export interface FileRootEntry {
+  label: string;
+  path: string;
+  kind: 'drive' | 'folder';
+}
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  size: number;
+  modifiedAt: number;
+}
 
 export interface DiskInfo {
   drive: string;

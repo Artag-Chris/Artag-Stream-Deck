@@ -13,6 +13,7 @@ import { LocalSteamAdapter } from './infrastructure/adapters/out/steam/LocalStea
 import { LocalRecompAdapter } from './infrastructure/adapters/out/recomp/LocalRecompAdapter.js';
 import { WindowsSystemAdapter } from './infrastructure/adapters/out/system/WindowsSystemAdapter.js';
 import { WindowsHardwareAdapter } from './infrastructure/adapters/out/system/WindowsHardwareAdapter.js';
+import { WindowsFileSystemAdapter } from './infrastructure/adapters/out/system/WindowsFileSystemAdapter.js';
 import { LocalAntigravityAdapter } from './infrastructure/adapters/out/antigravity/LocalAntigravityAdapter.js';
 import { NodeTelemetryAdapter } from './infrastructure/adapters/out/telemetry/NodeTelemetryAdapter.js';
 import { LocalAuthAdapter } from './infrastructure/adapters/out/auth/LocalAuthAdapter.js';
@@ -43,6 +44,7 @@ export function createServerApp(): ServerApp {
   );
   const systemControl = new WindowsSystemAdapter();
   const hardwareMonitor = new WindowsHardwareAdapter();
+  const fileSystem = new WindowsFileSystemAdapter();
   const antigravityAdapter = new LocalAntigravityAdapter();
   const telemetry = new NodeTelemetryAdapter();
 
@@ -75,7 +77,8 @@ export function createServerApp(): ServerApp {
       return null;
     },
     true,
-    windowControl
+    windowControl,
+    fileSystem
   );
   modules.push(systemModule);
 
