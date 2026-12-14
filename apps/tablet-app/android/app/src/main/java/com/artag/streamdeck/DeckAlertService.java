@@ -31,6 +31,7 @@ public class DeckAlertService extends Service {
     private volatile String httpBase = "";
     private volatile String token = "";
     private volatile String lastNotifId = "";
+    private volatile String lastPromptId = "";
 
     public static void ensureChannels(Context ctx) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
@@ -149,6 +150,18 @@ public class DeckAlertService extends Service {
             if (states == null) return;
             JSONObject ag = states.optJSONObject("antigravity");
             if (ag == null) return;
+
+            JSONObject pending = ag.optJSONObject("pendingPrompt");
+            if (pending != null) {
+                String pId = pending.optString("id", "");
+                if (!pId.isEmpty() && !pId.equals(lastPromptId)) {
+                    lastPromptId = pId;
+                    String pTitle = pending.optString("title", "Acción requerida en Antigravity");
+                    String pDetail = pending.optString("detail", "Toca para elegir una opción");
+                    showTaskNotification(this, "⚡ " + pTitle, pDetail);
+                }
+            }
+
             JSONObject notif = ag.optJSONObject("lastNotification");
             if (notif == null) return;
 

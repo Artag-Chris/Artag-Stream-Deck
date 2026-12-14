@@ -1,4 +1,9 @@
-import type { AntigravityConversation, AntigravityMessage } from '@artag/contracts';
+import type {
+  AntigravityConversation,
+  AntigravityMessage,
+  AntigravityPendingPrompt,
+  AntigravityPromptOption,
+} from '@artag/contracts';
 
 export interface CreatePromptInput {
   prompt: string;
@@ -23,4 +28,12 @@ export interface AntigravityPort {
     conversationId: string,
     annotations: UpdateConversationInput
   ): Promise<AntigravityConversation>;
+  getPendingPrompt?(
+    conversationId: string,
+    conversationTitle: string
+  ): Promise<AntigravityPendingPrompt | null>;
+  respondPendingPrompt?(
+    kind: AntigravityPromptOption['kind'],
+    value?: string
+  ): Promise<void>;
 }

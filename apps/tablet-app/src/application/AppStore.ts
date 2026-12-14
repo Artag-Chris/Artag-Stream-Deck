@@ -6,6 +6,8 @@ import {
   INITIAL_YOUTUBE_STATE,
   type ActionResult,
   type AntigravityNotification,
+  type AntigravityPendingPrompt,
+  type AntigravityPromptOption,
   type AntigravityState,
   type ModuleDescriptor,
   type RecompState,
@@ -80,6 +82,7 @@ export interface AppState {
   settingsOpen: boolean;
   soundAlertsEnabled: boolean;
   activeAlert: AntigravityNotification | null;
+  activePendingPrompt: AntigravityPendingPrompt | null;
 }
 
 type Listener = (state: AppState) => void;
@@ -114,6 +117,7 @@ export class AppStore {
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private toastCounter = 0;
   private lastSeenNotifId: string | null = null;
+  private lastSeenPromptId: string | null = null;
 
   constructor(private readonly client: DeckClientPort) {
     const { profiles, activeId } = loadProfiles();
@@ -161,6 +165,7 @@ export class AppStore {
       settingsOpen: false,
       soundAlertsEnabled: localStorage.getItem(STORAGE_SOUND_ALERTS_KEY) !== 'false',
       activeAlert: null,
+      activePendingPrompt: null,
     };
 
     this.client.onStatusChange((status) => {
@@ -195,6 +200,7 @@ export class AppStore {
           [msg.moduleId]: msg.state,
         };
         let nextAlert = this.state.activeAlert;
+        let nextPrompt = this.state.activePendingPrompt;
         if (msg.moduleId === 'antigravity') {
           const ag = msg.state as AntigravityState;
           if (ag?.lastNotification && ag.lastNotification.id !== this.lastSeenNotifId) {
@@ -202,10 +208,21 @@ export class AppStore {
             nextAlert = ag.lastNotification;
             this.triggerCompletionAlert(ag.lastNotification.title);
           }
+          if (ag?.pendingPrompt && ag.pendingPrompt.id !== this.lastSeenPromptId) {
+            this.lastSeenPromptId = ag.pendingPrompt.id;
+            nextPrompt = ag.pendingPrompt;
+            this.triggerCompletionAlert(
+              `⚡ ${ag.pendingPrompt.title}`,
+              ag.pendingPrompt.detail || 'Toca para elegir una opción en Artag Stream Deck'
+            );
+          } else if (!ag?.pendingPrompt && nextPrompt) {
+            nextPrompt = null;
+          }
         }
         this.patch({
           moduleStates: nextStates,
           activeAlert: nextAlert,
+          activePendingPrompt: nextPrompt,
         });
       } else if (msg.type === 'modules:list:result') {
         this.patch({ modules: msg.modules });
@@ -315,6 +332,21 @@ export class AppStore {
   dismissAlert(): void {
     this.patch({ activeAlert: null });
     this.triggerAction('antigravity', 'dismiss_notification', undefined, true).catch(() => {});
+  }
+
+  dismissPendingPrompt(): void {
+    this.patch({ activePendingPrompt: null });
+  }
+
+  async respondPendingPrompt(option: AntigravityPromptOption): Promise<void> {
+    const prompt = this.state.activePendingPrompt;
+    if (!prompt) return;
+    this.patch({ activePendingPrompt: null });
+    await this.triggerAction('antigravity', 'respond_pending_prompt', {
+      promptId: prompt.id,
+      kind: option.kind,
+      value: option.value,
+    });
   }
 
   private triggerCompletionAlert(title?: string, summary?: string): void {

@@ -54,6 +54,18 @@ appRoot.innerHTML = `
     </div>
   </div>
 
+  <div class="modal-backdrop" id="agPromptModal">
+    <div class="modal ag-prompt-modal">
+      <div class="modal-head-row">
+        <span class="ag-alert-badge">⚡ Antigravity espera tu decisión</span>
+        <button type="button" class="modal-btn" id="agPromptCloseBtn">✕</button>
+      </div>
+      <h3 id="agPromptTitle">Acción requerida</h3>
+      <pre class="ag-prompt-detail" id="agPromptDetail"></pre>
+      <div class="ag-prompt-options" id="agPromptOptions"></div>
+    </div>
+  </div>
+
   <div class="modal-backdrop" id="settingsModal">
     <div class="modal modal-wide">
       <div class="modal-head-row">
@@ -95,6 +107,11 @@ const agAlertBanner = document.getElementById('agAlertBanner')!;
 const agAlertTitle = document.getElementById('agAlertTitle')!;
 const agAlertOpenBtn = document.getElementById('agAlertOpenBtn')!;
 const agAlertDismissBtn = document.getElementById('agAlertDismissBtn')!;
+const agPromptModal = document.getElementById('agPromptModal')!;
+const agPromptTitle = document.getElementById('agPromptTitle')!;
+const agPromptDetail = document.getElementById('agPromptDetail')!;
+const agPromptOptions = document.getElementById('agPromptOptions')!;
+const agPromptCloseBtn = document.getElementById('agPromptCloseBtn')!;
 const settingsBtn = document.getElementById('settingsBtn')!;
 const settingsModal = document.getElementById('settingsModal')!;
 const settingsForm = document.getElementById('settingsForm') as HTMLFormElement;
@@ -221,6 +238,33 @@ function render(): void {
     agAlertBanner.classList.remove('show');
   }
 
+  if (s.activePendingPrompt) {
+    const p = s.activePendingPrompt;
+    agPromptTitle.textContent = p.title;
+    agPromptDetail.textContent = p.detail || '';
+    agPromptDetail.style.display = p.detail ? 'block' : 'none';
+    if (agPromptModal.dataset.promptId !== p.id) {
+      agPromptModal.dataset.promptId = p.id;
+      agPromptOptions.innerHTML = '';
+      for (const opt of p.options) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className =
+          'modal-btn ag-prompt-opt-btn ' +
+          (opt.style === 'primary' ? 'primary' : opt.style === 'danger' ? 'danger-btn' : '');
+        btn.textContent = opt.label;
+        btn.addEventListener('click', () => {
+          void store.respondPendingPrompt(opt);
+        });
+        agPromptOptions.appendChild(btn);
+      }
+    }
+    agPromptModal.classList.add('open');
+  } else {
+    agPromptModal.classList.remove('open');
+    delete agPromptModal.dataset.promptId;
+  }
+
   settingsModal.classList.toggle('open', s.settingsOpen);
   if (s.settingsOpen) {
     renderProfilesModal();
@@ -290,6 +334,9 @@ agAlertOpenBtn.addEventListener('click', () => {
 });
 agAlertDismissBtn.addEventListener('click', () => {
   store.dismissAlert();
+});
+agPromptCloseBtn.addEventListener('click', () => {
+  store.dismissPendingPrompt();
 });
 
 store.subscribe(render);

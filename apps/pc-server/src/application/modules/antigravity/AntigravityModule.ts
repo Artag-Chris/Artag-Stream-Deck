@@ -28,6 +28,7 @@ export class AntigravityModule implements DeckModulePort {
       'toggle_star',
       'archive',
       'dismiss_notification',
+      'respond_pending_prompt',
     ],
     available: true,
   };
@@ -35,6 +36,7 @@ export class AntigravityModule implements DeckModulePort {
   private state: AntigravityState = { ...INITIAL_ANTIGRAVITY_STATE };
   private readonly listeners = new Set<StateChangeCallback>();
   private readonly previousRunStates = new Map<string, AntigravityRunState>();
+  private readonly dismissedPromptIds = new Set<string>();
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private polling = false;
 
@@ -114,6 +116,18 @@ export class AntigravityModule implements DeckModulePort {
         ? await this.antigravityPort.getConversationMessages(selectedId, 25)
         : [];
 
+      const selectedConv = conversations.find((c) => c.id === selectedId);
+      let pendingPrompt = null;
+      if (selectedId && this.antigravityPort.getPendingPrompt) {
+        const detected = await this.antigravityPort.getPendingPrompt(
+          selectedId,
+          selectedConv?.title || 'Antigravity'
+        );
+        if (detected && !this.dismissedPromptIds.has(detected.id)) {
+          pendingPrompt = detected;
+        }
+      }
+
       this.patchState({
         apiAvailable: true,
         runningCount,
@@ -121,6 +135,7 @@ export class AntigravityModule implements DeckModulePort {
         selectedConversationId: selectedId,
         selectedMessages,
         lastNotification: newNotification,
+        pendingPrompt,
         updatedAt: Date.now(),
       });
     } catch {
@@ -248,6 +263,40 @@ export class AntigravityModule implements DeckModulePort {
       case 'dismiss_notification':
         this.patchState({ lastNotification: null, updatedAt: Date.now() });
         return { ok: true, message: 'Alerta cerrada' };
+
+      case 'respond_pending_prompt': {
+        const promptId = typeof payload.promptId === 'string' ? payload.promptId : '';
+        const kindRaw = typeof payload.kind === 'string' ? payload.kind : 'focus_pc';
+        const value = typeof payload.value === 'string' ? payload.value : undefined;
+        const kind =
+          kindRaw === 'approve' || kindRaw === 'deny' || kindRaw === 'choice' || kindRaw === 'focus_pc'
+            ? kindRaw
+            : 'focus_pc';
+
+        if (promptId) {
+          this.dismissedPromptIds.add(promptId);
+        }
+        this.patchState({ pendingPrompt: null, updatedAt: Date.now() });
+
+        if (this.antigravityPort.respondPendingPrompt) {
+          await this.antigravityPort.respondPendingPrompt(kind, value);
+        }
+        setTimeout(() => {
+          this.pollConversations().catch(() => {});
+        }, 1200);
+
+        return {
+          ok: true,
+          message:
+            kind === 'approve'
+              ? 'Comando aprobado en el PC'
+              : kind === 'deny'
+                ? 'Comando rechazado'
+                : kind === 'choice'
+                  ? 'Opción enviada a Antigravity'
+                  : 'Ventana de Antigravity enfocada',
+        };
+      }
 
       default:
         return { ok: false, error: `Acción no soportada en Antigravity: ${action}` };

@@ -5,6 +5,8 @@ import { execFile } from 'child_process';
 import type {
   AntigravityConversation,
   AntigravityMessage,
+  AntigravityPendingPrompt,
+  AntigravityPromptOption,
   AntigravityRunState,
 } from '@artag/contracts';
 import type {
@@ -400,5 +402,174 @@ Set-Clipboard -Value $text
       annotations,
     });
     return mapConversation(data);
+  }
+
+  async getPendingPrompt(
+    conversationId: string,
+    conversationTitle: string
+  ): Promise<AntigravityPendingPrompt | null> {
+    if (!conversationId) return null;
+    const transcriptPath = path.join(
+      this.brainDir,
+      conversationId,
+      '.system_generated',
+      'logs',
+      'transcript.jsonl'
+    );
+    if (!fs.existsSync(transcriptPath)) return null;
+
+    try {
+      const raw = fs.readFileSync(transcriptPath, 'utf8');
+      const lines = raw.trim().split('\n').slice(-12);
+      if (lines.length === 0) return null;
+
+      // Buscar la última línea con tool_calls que aún no tenga respuesta posterior
+      for (let i = lines.length - 1; i >= 0; i--) {
+        let parsed: RawTranscriptLine;
+        try {
+          parsed = JSON.parse(lines[i]) as RawTranscriptLine;
+        } catch {
+          continue;
+        }
+
+        const statusUpper = (parsed.status || '').toUpperCase();
+        const isPendingStatus =
+          statusUpper.includes('WAIT') ||
+          statusUpper.includes('PENDING') ||
+          statusUpper.includes('CONFIRM') ||
+          statusUpper.includes('APPROVAL');
+
+        const toolCalls = Array.isArray(parsed.tool_calls) ? parsed.tool_calls : [];
+        if (toolCalls.length === 0 && !isPendingStatus) {
+          // Si ya hay un paso posterior de usuario o asistente finalizado, no hay prompt pendiente
+          if (parsed.source === 'user' || (parsed.source === 'assistant' && parsed.content)) {
+            return null;
+          }
+          continue;
+        }
+
+        for (const tc of toolCalls) {
+          const call = tc as Record<string, unknown>;
+          const name = String(call.name || call.tool_name || '');
+          const args = (call.args || call.arguments || {}) as Record<string, unknown>;
+
+          if (name === 'ask_question' && Array.isArray(args.questions) && args.questions.length > 0) {
+            const q = args.questions[0] as { question?: string; options?: string[] };
+            const opts: AntigravityPromptOption[] = (q.options || []).map((opt, idx) => ({
+              id: `opt_${idx}`,
+              label: opt,
+              style: idx === 0 ? 'primary' : 'neutral',
+              kind: 'choice',
+              value: opt,
+            }));
+            if (opts.length > 0) {
+              return {
+                id: `prompt_${conversationId.slice(0, 8)}_${parsed.step_index ?? i}`,
+                conversationId,
+                conversationTitle,
+                kind: 'question',
+                title: 'Antigravity necesita tu respuesta',
+                detail: q.question || 'Elige una opción para continuar:',
+                options: opts,
+                createdAt: Date.now(),
+              };
+            }
+          }
+
+          if (name === 'run_command' && (isPendingStatus || i === lines.length - 1)) {
+            const cmd = String(args.CommandLine || args.command || '').trim();
+            const summary = String(args.toolSummary || 'Ejecutar comando en el PC');
+            if (cmd) {
+              return {
+                id: `cmd_${conversationId.slice(0, 8)}_${parsed.step_index ?? i}`,
+                conversationId,
+                conversationTitle,
+                kind: 'command_approval',
+                title: summary,
+                detail: cmd,
+                options: [
+                  {
+                    id: 'approve',
+                    label: '✅ Aprobar y Ejecutar',
+                    style: 'primary',
+                    kind: 'approve',
+                  },
+                  {
+                    id: 'deny',
+                    label: '✕ Rechazar',
+                    style: 'danger',
+                    kind: 'deny',
+                  },
+                  {
+                    id: 'focus',
+                    label: '🖥️ Enfocar PC',
+                    style: 'neutral',
+                    kind: 'focus_pc',
+                  },
+                ],
+                createdAt: Date.now(),
+              };
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore read/parse race while transcript is being written
+    }
+    return null;
+  }
+
+  async respondPendingPrompt(
+    kind: AntigravityPromptOption['kind'],
+    value?: string
+  ): Promise<void> {
+    if (kind === 'choice' && value) {
+      await this.sendPromptToActiveWindow(value);
+      return;
+    }
+
+    if (kind === 'focus_pc') {
+      await runPs(`
+$p = Get-Process -Name "Antigravity" -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+if ($p) {
+  Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class AgFoc { [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n); }'
+  [AgFoc]::ShowWindow($p.MainWindowHandle, 9) | Out-Null
+  [AgFoc]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
+}
+`);
+      return;
+    }
+
+    // approve -> Alt+Enter en la ventana enfocada de Antigravity; deny -> Escape
+    const keyCode = kind === 'approve' ? '0x0D' : '0x1B';
+    const useAlt = kind === 'approve' ? 'true' : 'false';
+    await runPs(`
+Add-Type -TypeDefinition @"
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
+public class AgKeyResponder {
+  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  public static void SendResponse(byte vk, bool withAlt) {
+    var procs = Process.GetProcessesByName("Antigravity");
+    IntPtr hWnd = IntPtr.Zero;
+    foreach (var p in procs) { if (p.MainWindowHandle != IntPtr.Zero) { hWnd = p.MainWindowHandle; break; } }
+    if (hWnd == IntPtr.Zero) throw new Exception("Ventana de Antigravity no encontrada");
+    if (IsIconic(hWnd)) ShowWindow(hWnd, 9);
+    SetForegroundWindow(hWnd);
+    Thread.Sleep(220);
+    if (withAlt) keybd_event(0x12, 0, 0, UIntPtr.Zero);
+    keybd_event(vk, 0, 0, UIntPtr.Zero);
+    keybd_event(vk, 0, 2, UIntPtr.Zero);
+    if (withAlt) keybd_event(0x12, 0, 2, UIntPtr.Zero);
+  }
+}
+"@
+[AgKeyResponder]::SendResponse(${keyCode}, $${useAlt})
+`);
   }
 }

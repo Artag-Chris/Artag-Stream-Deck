@@ -7,7 +7,8 @@ export type AntigravityActionType =
   | 'toggle_pin'
   | 'toggle_star'
   | 'archive'
-  | 'dismiss_notification';
+  | 'dismiss_notification'
+  | 'respond_pending_prompt';
 
 export type AntigravityRunState =
   | 'RUN_STATE_IDLE'
@@ -41,6 +42,26 @@ export interface AntigravityNotification {
   finishedAt: number;
 }
 
+export interface AntigravityPromptOption {
+  id: string;
+  label: string;
+  description?: string;
+  style?: 'primary' | 'danger' | 'neutral';
+  kind: 'approve' | 'deny' | 'choice' | 'focus_pc';
+  value?: string;
+}
+
+export interface AntigravityPendingPrompt {
+  id: string;
+  conversationId: string;
+  conversationTitle: string;
+  kind: 'command_approval' | 'question' | 'queued_message' | 'custom';
+  title: string;
+  detail?: string;
+  options: AntigravityPromptOption[];
+  createdAt: number;
+}
+
 export interface AntigravityState {
   apiAvailable: boolean;
   runningCount: number;
@@ -48,6 +69,7 @@ export interface AntigravityState {
   selectedConversationId: string | null;
   selectedMessages: AntigravityMessage[];
   lastNotification: AntigravityNotification | null;
+  pendingPrompt: AntigravityPendingPrompt | null;
   updatedAt: number;
 }
 
@@ -58,5 +80,6 @@ export const INITIAL_ANTIGRAVITY_STATE: AntigravityState = {
   selectedConversationId: null,
   selectedMessages: [],
   lastNotification: null,
+  pendingPrompt: null,
   updatedAt: 0,
 };
