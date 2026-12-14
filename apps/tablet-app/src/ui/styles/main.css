@@ -2788,15 +2788,24 @@ body,
   }
 
   .ag-alert-banner {
-    left: 10px;
-    right: 10px;
-    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    top: auto !important;
+    left: 10px !important;
+    right: 10px !important;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px)) !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    width: auto !important;
     padding: 8px 10px !important;
     flex-direction: row !important;
     align-items: center !important;
     justify-content: space-between !important;
     gap: 8px !important;
     border-radius: 12px !important;
+    transform: translateY(150%) !important;
+  }
+
+  .ag-alert-banner.show {
+    transform: translateY(0) !important;
   }
 
   .ag-alert-info {
@@ -2866,5 +2875,21 @@ body,
   .deck-key {
     min-height: 56px;
     padding: 6px;
+  }
+
+  .ag-alert-banner {
+    top: 8px !important;
+    bottom: auto !important;
+    left: 50% !important;
+    right: auto !important;
+    min-width: 280px !important;
+    max-width: 76vw !important;
+    padding: 6px 12px !important;
+    border-radius: 12px !important;
+    transform: translateX(-50%) translateY(-150%) !important;
+  }
+
+  .ag-alert-banner.show {
+    transform: translateX(-50%) translateY(0) !important;
   }
 }
