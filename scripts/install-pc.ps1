@@ -94,7 +94,7 @@ pause
 "@
 Set-Content -Path $pairCmdPath -Value $pairCmdContent -Encoding ASCII
 
-# Registrar en Startup de Windows (sin requerir permisos de administrador)
+# Registrar en Startup de Windows y acceso directo en Escritorio para generar codigos (sin requerir admin)
 $wshell = New-Object -ComObject WScript.Shell
 $lnk = $wshell.CreateShortcut($Shortcut)
 $lnk.TargetPath = 'wscript.exe'
@@ -102,6 +102,15 @@ $lnk.Arguments = "`"$VbsPath`""
 $lnk.WorkingDirectory = $InstallDir
 $lnk.Description = 'Artag Stream Deck PC Server'
 $lnk.Save()
+
+try {
+  $desktopDir = [Environment]::GetFolderPath('Desktop')
+  $pairShortcut = $wshell.CreateShortcut((Join-Path $desktopDir 'Generar Codigo StreamDeck.lnk'))
+  $pairShortcut.TargetPath = $pairCmdPath
+  $pairShortcut.WorkingDirectory = $InstallDir
+  $pairShortcut.Description = 'Generar codigo de 6 digitos para vincular Artag Stream Deck'
+  $pairShortcut.Save()
+} catch {}
 Write-Host "[OK] Inicio automatico configurado (sobrevive a reinicios): $Shortcut" -ForegroundColor Green
 
 # 6. Intentar abrir puerto en Firewall de Windows (si tiene permisos de administrador)
