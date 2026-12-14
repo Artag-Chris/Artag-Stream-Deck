@@ -23,6 +23,7 @@ const STORAGE_ACTIVE_ID_KEY = 'artag_active_pc_id_v2';
 const STORAGE_SOUND_ALERTS_KEY = 'artag_sound_alerts';
 const STORAGE_MODULE_ORDER_KEY = 'artag_module_order_v1';
 const STORAGE_PROMPT_OUTBOX_KEY = 'artag_prompt_outbox_v1';
+const STORAGE_WOL_RELAY_KEY = 'artag_wol_relay_v1';
 const LEGACY_HOST_KEY = 'artag_server_host';
 const DEFAULT_HOST = '192.168.80.11:3030';
 
@@ -33,8 +34,20 @@ export interface ServerProfile {
   name: string;
   address: string;
   remoteAddress?: string;
+  macAddress?: string;
   mode?: ConnectionMode;
   token?: string;
+}
+
+export interface WolRelayConfig {
+  url: string;
+  token: string;
+}
+
+export interface WolNeighbor {
+  ip: string;
+  mac: string;
+  state: string;
 }
 
 interface ArtagNativeBridge {
@@ -42,6 +55,7 @@ interface ArtagNativeBridge {
   syncBackgroundService?: (wsUrl: string, token: string, enabled: boolean) => void;
   requestNotificationPermission?: () => void;
   openAndroidApp?: (packageName: string) => boolean;
+  sendLocalWol?: (mac: string) => boolean;
 }
 
 function getNativeBridge(): ArtagNativeBridge | null {
@@ -77,6 +91,26 @@ export function buildHttpBaseUrl(address: string): string {
   return `${isIpOrLocal ? 'http://' : 'https://'}${raw}`;
 }
 
+export function normalizeMacAddress(mac: string): string {
+  const hex = mac.trim().replace(/[^0-9a-fA-F]/g, '');
+  if (hex.length !== 12) return '';
+  return (hex.match(/.{2}/g) || []).join(':').toUpperCase();
+}
+
+export function buildWolRelayBaseUrl(rawUrl: string): string {
+  let clean = rawUrl.trim().replace(/\/+$/, '');
+  if (!clean) return '';
+  if (/^((\d{1,3}\.){3}\d{1,3}|localhost)$/i.test(clean)) {
+    clean = `${clean}:3031`;
+  }
+  if (/^https?:\/\//i.test(clean)) return clean;
+  const isIpOrPort =
+    /^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/.test(clean) ||
+    /^localhost(:\d+)?$/i.test(clean) ||
+    clean.includes(':');
+  return `${isIpOrPort ? 'http://' : 'https://'}${clean}`;
+}
+
 export interface QueuedPrompt {
   clientMsgId: string;
   prompt: string;
@@ -101,6 +135,7 @@ export interface AppState {
   activeAlert: AntigravityNotification | null;
   activePendingPrompt: AntigravityPendingPrompt | null;
   promptOutbox: QueuedPrompt[];
+  wolRelay: WolRelayConfig;
 }
 
 type Listener = (state: AppState) => void;
@@ -189,6 +224,7 @@ export class AppStore {
       activeAlert: null,
       activePendingPrompt: null,
       promptOutbox: this.loadPromptOutbox(),
+      wolRelay: this.loadWolRelayConfig(),
     };
 
     this.client.onStatusChange((status) => {
@@ -667,9 +703,185 @@ export class AppStore {
     this.showToast(`Reconectando a ${active.name}...`);
   }
 
-  addProfile(name: string, address: string, remoteAddress?: string, token?: string): void {
+  private loadWolRelayConfig(): WolRelayConfig {
+    try {
+      const raw = localStorage.getItem(STORAGE_WOL_RELAY_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<WolRelayConfig>;
+        return {
+          url: typeof parsed?.url === 'string' ? parsed.url : '',
+          token: typeof parsed?.token === 'string' ? parsed.token : '',
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return { url: '', token: '' };
+  }
+
+  setWolRelayConfig(url: string, token: string): void {
+    const cleanUrl = url.trim().replace(/\/+$/, '');
+    const cleanToken = token.trim();
+    const next: WolRelayConfig = { url: cleanUrl, token: cleanToken };
+    localStorage.setItem(STORAGE_WOL_RELAY_KEY, JSON.stringify(next));
+    this.patch({ wolRelay: next });
+    this.showToast(
+      cleanUrl ? '⚡ Puente Wake-on-LAN (Proxmox) guardado' : 'Puente Wake-on-LAN desactivado'
+    );
+  }
+
+  async testWolRelayConnection(): Promise<void> {
+    const base = buildWolRelayBaseUrl(this.state.wolRelay.url);
+    const token = this.state.wolRelay.token.trim();
+    if (!base) {
+      this.showToast('Ingresa primero la IP/URL del puente Proxmox (ej: 100.x.y.z:3031)', true);
+      return;
+    }
+    try {
+      const pingRes = await fetch(`${base}/api/ping`);
+      const pingData = (await pingRes.json()) as { ok?: boolean; service?: string };
+      if (!pingRes.ok || !pingData.ok) {
+        this.showToast('El servidor respondió, pero no parece ser artag-wol-relay', true);
+        return;
+      }
+      if (!token) {
+        this.showToast('✓ Puente alcanzable, pero falta configurar el Token WoL', true);
+        return;
+      }
+      const arpRes = await fetch(`${base}/api/arp`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (arpRes.status === 401) {
+        this.showToast('Token WoL inválido (401 Unauthorized)', true);
+        return;
+      }
+      const arpData = (await arpRes.json()) as { ok?: boolean; neighbors?: WolNeighbor[] };
+      const count = arpData.neighbors?.length ?? 0;
+      this.showToast(`✓ Puente Proxmox listo (${count} equipos vistos en red local)`);
+    } catch {
+      this.showToast('No se pudo conectar al puente Proxmox. Verifica Tailscale/IP.', true);
+    }
+  }
+
+  async discoverRelayNeighbors(): Promise<WolNeighbor[]> {
+    const base = buildWolRelayBaseUrl(this.state.wolRelay.url);
+    const token = this.state.wolRelay.token.trim();
+    if (!base || !token) return [];
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3500);
+    try {
+      const res = await fetch(`${base}/api/arp`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return [];
+      const data = (await res.json()) as { ok?: boolean; neighbors?: WolNeighbor[] };
+      return Array.isArray(data.neighbors) ? data.neighbors : [];
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  setProfileMacAddress(profileId: string, macRaw: string): void {
+    const target = this.state.profiles.find((p) => p.id === profileId);
+    if (!target) return;
+    const trimmed = macRaw.trim();
+    let cleanMac: string | undefined;
+    if (trimmed) {
+      const normalized = normalizeMacAddress(trimmed);
+      if (!normalized) {
+        this.showToast('MAC inválida. Usa formato AA:BB:CC:DD:EE:FF o AA-BB-CC-DD-EE-FF', true);
+        return;
+      }
+      cleanMac = normalized;
+    }
+    const next = this.state.profiles.map((p) =>
+      p.id === profileId ? { ...p, macAddress: cleanMac } : p
+    );
+    this.persistProfiles(next, this.state.activeProfileId);
+    this.patch({ profiles: next });
+    this.showToast(
+      cleanMac
+        ? `⚡ MAC Ethernet guardada para ${target.name} (${cleanMac})`
+        : `MAC eliminada de ${target.name}`
+    );
+  }
+
+  async wakeProfilePc(profileId: string): Promise<void> {
+    const target = this.state.profiles.find((p) => p.id === profileId);
+    if (!target) return;
+    if (!target.macAddress) {
+      this.showToast(`Configura primero la MAC Ethernet de "${target.name}" en Ajustes`, true);
+      return;
+    }
+    this.haptic();
+    const localSent = Boolean(getNativeBridge()?.sendLocalWol?.(target.macAddress));
+    const relayBase = buildWolRelayBaseUrl(this.state.wolRelay.url);
+    const relayToken = this.state.wolRelay.token.trim();
+
+    let relaySent = false;
+    let relayError = '';
+    if (relayBase && relayToken) {
+      try {
+        const res = await fetch(`${relayBase}/api/wol`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${relayToken}`,
+          },
+          body: JSON.stringify({ mac: target.macAddress }),
+        });
+        const data = (await res.json()) as { ok?: boolean; error?: string };
+        if (res.ok && data.ok) {
+          relaySent = true;
+        } else {
+          relayError = data.error || `HTTP ${res.status}`;
+        }
+      } catch {
+        relayError = 'sin conexión al puente Proxmox';
+      }
+    }
+
+    if (relaySent) {
+      this.showToast(`⚡ Encendiendo ${target.name} vía Proxmox — esperando Windows (~30s)...`);
+    } else if (localSent && !relayBase) {
+      this.showToast(`⚡ Señal Wake-on-LAN Wi-Fi enviada a ${target.name}...`);
+    } else if (localSent && relayError) {
+      this.showToast(`⚡ Señal Wi-Fi enviada (Proxmox: ${relayError})`, true);
+    } else {
+      this.showToast(
+        relayError
+          ? `No se pudo enviar señal WoL (${relayError})`
+          : 'Configura el Puente Wake-on-LAN Proxmox en Ajustes para encender desde fuera de casa',
+        true
+      );
+      return;
+    }
+
+    for (const delayMs of [10000, 20000, 32000, 45000]) {
+      setTimeout(() => {
+        if (
+          this.state.activeProfileId === profileId &&
+          this.state.connectionStatus !== 'connected'
+        ) {
+          this.client.reconnectNow();
+        }
+      }, delayMs);
+    }
+  }
+
+  addProfile(
+    name: string,
+    address: string,
+    remoteAddress?: string,
+    token?: string,
+    macAddress?: string
+  ): void {
     const cleanAddr = normalizeServerAddress(address);
     const cleanRemote = remoteAddress?.trim() ? normalizeServerAddress(remoteAddress) : undefined;
+    const cleanMac = macAddress?.trim() ? normalizeMacAddress(macAddress) || undefined : undefined;
     const cleanName = name.trim() || cleanAddr;
     if (!cleanAddr) return;
 
@@ -678,6 +890,7 @@ export class AppStore {
       name: cleanName,
       address: cleanAddr,
       remoteAddress: cleanRemote,
+      macAddress: cleanMac,
       mode: 'local',
       token: token?.trim() || undefined,
     };

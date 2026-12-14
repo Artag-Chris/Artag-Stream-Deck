@@ -79,15 +79,29 @@ appRoot.innerHTML = `
       <form class="add-pc-form" id="settingsForm">
         <h3>Agregar nuevo PC</h3>
         <div class="add-pc-row">
-          <input type="text" id="pcNameInput" placeholder="Nombre (ej: PC Principal, Portátil)" required />
-          <input type="text" id="hostInput" placeholder="IP Local Wi-Fi (ej: 192.168.80.11:3030)" required />
+          <input type="text" id="pcNameInput" placeholder="Nombre (ej: PC Hogar, Portátil)" required />
+          <input type="text" id="hostInput" placeholder="IP Local Wi-Fi (ej: 192.168.80.19:3030)" required />
         </div>
         <div class="add-pc-row">
           <input type="text" id="remoteHostInput" placeholder="IP Tailscale o dominio remoto (opcional)" />
-          <input type="password" id="tokenInput" placeholder="Token manual (opcional, o usa Vincular)" />
+          <input type="text" id="macInput" placeholder="MAC Cable Ethernet WoL (ej: 08:9E:01:1A:80:7F)" />
         </div>
         <div class="add-pc-row">
+          <input type="password" id="tokenInput" placeholder="Token manual (opcional, o usa Vincular)" />
           <button type="submit" class="modal-btn primary">Guardar y Conectar</button>
+        </div>
+      </form>
+
+      <form class="add-pc-form" id="wolRelayForm">
+        <h3>⚡ Puente Wake-on-LAN Remoto (Proxmox 24/7)</h3>
+        <p style="margin:0;font-size:0.78rem;">Enciende tu PC con cable desde cualquier red móvil a través de tu servidor 24/7 en casa.</p>
+        <div class="add-pc-row">
+          <input type="text" id="wolRelayUrlInput" placeholder="IP Tailscale o LAN del puente (ej: 100.x.y.z:3031)" />
+          <input type="password" id="wolRelayTokenInput" placeholder="Token Bearer del puente WoL" />
+        </div>
+        <div class="add-pc-row">
+          <button type="submit" class="modal-btn primary">Guardar Puente WoL</button>
+          <button type="button" class="modal-btn" id="testWolRelayBtn">Probar Puente</button>
         </div>
       </form>
     </div>
@@ -118,7 +132,12 @@ const settingsForm = document.getElementById('settingsForm') as HTMLFormElement;
 const pcNameInput = document.getElementById('pcNameInput') as HTMLInputElement;
 const hostInput = document.getElementById('hostInput') as HTMLInputElement;
 const remoteHostInput = document.getElementById('remoteHostInput') as HTMLInputElement;
+const macInput = document.getElementById('macInput') as HTMLInputElement;
 const tokenInput = document.getElementById('tokenInput') as HTMLInputElement;
+const wolRelayForm = document.getElementById('wolRelayForm') as HTMLFormElement;
+const wolRelayUrlInput = document.getElementById('wolRelayUrlInput') as HTMLInputElement;
+const wolRelayTokenInput = document.getElementById('wolRelayTokenInput') as HTMLInputElement;
+const testWolRelayBtn = document.getElementById('testWolRelayBtn') as HTMLButtonElement;
 const pcProfilesList = document.getElementById('pcProfilesList')!;
 const closeSettings = document.getElementById('closeSettings')!;
 
@@ -153,15 +172,21 @@ function renderProfilesModal(): void {
     row.innerHTML = `
       <div class="pc-prof-meta">
         <strong>${escapeHtml(prof.name)} ${prof.token ? '🔒' : '🔓'}</strong>
-        <span>${isRemote ? '🌐 ' : '🏠 '}${escapeHtml(activeAddr)}</span>
+        <span>${isRemote ? '🌐 ' : '🏠 '}${escapeHtml(activeAddr)}${prof.macAddress ? ` • ⚡ ${escapeHtml(prof.macAddress)}` : ''}</span>
       </div>
       <div class="pc-prof-actions">
+        ${
+          prof.macAddress
+            ? `<button type="button" class="modal-btn primary" data-wake="${escapeHtml(prof.id)}" title="Encender PC por Wake-on-LAN">⚡ Encender</button>`
+            : ''
+        }
         ${
           prof.remoteAddress
             ? `<button type="button" class="modal-btn" data-mode="${escapeHtml(prof.id)}" title="Cambiar entre Casa y Remoto">${isRemote ? '🌐 Remoto' : '🏠 Casa'}</button>`
             : ''
         }
         <button type="button" class="modal-btn" data-edit-remote="${escapeHtml(prof.id)}" title="Configurar IP Tailscale / Remota">${prof.remoteAddress ? '✏️ IP Remota' : '🌐 +Tailscale'}</button>
+        <button type="button" class="modal-btn" data-edit-mac="${escapeHtml(prof.id)}" title="Configurar MAC Ethernet para Wake-on-LAN">${prof.macAddress ? '✏️ MAC' : '⚡ +MAC'}</button>
         <button type="button" class="modal-btn" data-pair="${escapeHtml(prof.id)}" title="Vincular con código de 6 dígitos">${prof.token ? 'Re-vincular' : '🔑 Vincular'}</button>
         ${
           isActive
@@ -175,16 +200,37 @@ function renderProfilesModal(): void {
         }
       </div>
     `;
+    row.querySelector<HTMLButtonElement>('[data-wake]')?.addEventListener('click', () => {
+      void store.wakeProfilePc(prof.id);
+    });
     row.querySelector<HTMLButtonElement>('[data-mode]')?.addEventListener('click', () => {
       store.toggleProfileMode(prof.id);
     });
     row.querySelector<HTMLButtonElement>('[data-edit-remote]')?.addEventListener('click', () => {
       const nextRemote = prompt(
-        `IP de Tailscale o dominio remoto para "${prof.name}" (ej: 100.71.105.6:3030):`,
+        `IP de Tailscale o dominio remoto para "${prof.name}" (ej: 100.84.205.88:3030):`,
         prof.remoteAddress || '100.71.105.6:3030'
       );
       if (nextRemote !== null) {
         store.setProfileRemoteAddress(prof.id, nextRemote);
+      }
+    });
+    row.querySelector<HTMLButtonElement>('[data-edit-mac]')?.addEventListener('click', async () => {
+      let arpHint = '';
+      const neighbors = await store.discoverRelayNeighbors();
+      if (neighbors.length > 0) {
+        const sample = neighbors
+          .slice(0, 6)
+          .map((n) => `• ${n.ip} → ${n.mac.toUpperCase()}`)
+          .join('\n');
+        arpHint = `\n\nEquipos detectados en red local por Proxmox:\n${sample}`;
+      }
+      const nextMac = prompt(
+        `MAC del cable Ethernet de "${prof.name}" (ej: 08:9E:01:1A:80:7F).\nDéjalo vacío para quitarla.${arpHint}`,
+        prof.macAddress || ''
+      );
+      if (nextMac !== null) {
+        store.setProfileMacAddress(prof.id, nextMac);
       }
     });
     row.querySelector<HTMLButtonElement>('[data-pair]')?.addEventListener('click', async () => {
@@ -281,9 +327,14 @@ function render(): void {
     delete agPromptModal.dataset.promptId;
   }
 
+  const wasSettingsOpen = settingsModal.classList.contains('open');
   settingsModal.classList.toggle('open', s.settingsOpen);
   if (s.settingsOpen) {
     renderProfilesModal();
+    if (!wasSettingsOpen) {
+      wolRelayUrlInput.value = s.wolRelay.url;
+      wolRelayTokenInput.value = s.wolRelay.token;
+    }
   }
 
   if (s.activeView === 'home') {
@@ -340,8 +391,24 @@ settingsModal.addEventListener('click', (e) => {
 
 settingsForm.addEventListener('submit', (e) => {
   e.preventDefault();
-  store.addProfile(pcNameInput.value, hostInput.value, remoteHostInput.value, tokenInput.value);
+  store.addProfile(
+    pcNameInput.value,
+    hostInput.value,
+    remoteHostInput.value,
+    tokenInput.value,
+    macInput.value
+  );
   settingsForm.reset();
+});
+
+wolRelayForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  store.setWolRelayConfig(wolRelayUrlInput.value, wolRelayTokenInput.value);
+});
+
+testWolRelayBtn.addEventListener('click', () => {
+  store.setWolRelayConfig(wolRelayUrlInput.value, wolRelayTokenInput.value);
+  void store.testWolRelayConnection();
 });
 
 agAlertOpenBtn.addEventListener('click', () => {

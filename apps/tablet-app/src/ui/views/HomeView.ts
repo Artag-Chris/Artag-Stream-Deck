@@ -68,6 +68,28 @@ export function renderHomeView(container: HTMLElement, store: AppStore): void {
     store.setReorderMode(!store.getState().reorderMode);
   });
 
+  const activeProf = store.getActiveProfile();
+  if (state.connectionStatus !== 'connected' && activeProf?.macAddress) {
+    const wolBanner = document.createElement('div');
+    wolBanner.className = 'steam-running-banner';
+    wolBanner.style.borderColor = 'rgba(56, 189, 248, 0.55)';
+    wolBanner.style.background = 'linear-gradient(90deg, rgba(14, 165, 233, 0.18), rgba(99, 102, 241, 0.14))';
+    wolBanner.innerHTML = `
+      <div class="srb-info">
+        <span class="srb-dot" style="background:#38bdf8;box-shadow:0 0 10px #38bdf8;"></span>
+        <div>
+          <div class="srb-label" style="color:#7dd3fc;">PC Apagado o Suspendido</div>
+          <div class="srb-name">${escapeHtml(activeProf.name)} (${escapeHtml(activeProf.macAddress)})</div>
+        </div>
+      </div>
+      <button type="button" class="modal-btn primary" id="homeWakePcBtn">⚡ Encender PC</button>
+    `;
+    wolBanner.querySelector('#homeWakePcBtn')?.addEventListener('click', () => {
+      void store.wakeProfilePc(activeProf.id);
+    });
+    wrapper.appendChild(wolBanner);
+  }
+
   const grid = document.createElement('div');
   grid.className = 'modules-grid';
 
