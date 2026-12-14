@@ -127,6 +127,7 @@ export class AppStore {
   private toastCounter = 0;
   private lastSeenNotifId: string | null = null;
   private lastSeenPromptId: string | null = null;
+  private readonly handledPromptIds = new Set<string>();
   private flushingOutbox = false;
   private outboxRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -443,12 +444,23 @@ export class AppStore {
     this.patch({ activePendingPrompt: null });
   }
 
-  async respondPendingPrompt(option: AntigravityPromptOption): Promise<void> {
-    const prompt = this.state.activePendingPrompt;
-    if (!prompt) return;
+  isPromptHandled(promptId: string): boolean {
+    return this.handledPromptIds.has(promptId);
+  }
+
+  async respondPendingPrompt(option: AntigravityPromptOption, explicitPromptId?: string): Promise<void> {
+    const ag = this.getAntigravityState();
+    const prompt = this.state.activePendingPrompt || ag.pendingPrompt;
+    const promptId = explicitPromptId || prompt?.id;
+    if (!promptId) return;
+    if (this.handledPromptIds.has(promptId)) {
+      this.showToast('Este comando ya fue ejecutado');
+      return;
+    }
+    this.handledPromptIds.add(promptId);
     this.patch({ activePendingPrompt: null });
     await this.triggerAction('antigravity', 'respond_pending_prompt', {
-      promptId: prompt.id,
+      promptId,
       kind: option.kind,
       value: option.value,
     });

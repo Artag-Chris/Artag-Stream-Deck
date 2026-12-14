@@ -112,6 +112,8 @@ export class AntigravityViewController {
 
             <div class="ag-messages-scroll" id="agMessagesScroll"></div>
 
+            <div class="ag-inline-pending" id="agInlinePending" style="display:none;"></div>
+
             <form class="ag-reply-bar" id="agReplyForm">
               <textarea
                 id="agPromptInput"
@@ -228,6 +230,48 @@ export class AntigravityViewController {
 
     if (soundLabel) {
       soundLabel.textContent = s.soundAlertsEnabled ? 'Alertas ON' : 'Alertas OFF';
+    }
+
+    const inlinePendingEl = this.root.querySelector<HTMLElement>('#agInlinePending');
+    if (inlinePendingEl) {
+      const pending = ag.pendingPrompt;
+      if (pending && !store.isPromptHandled(pending.id)) {
+        if (inlinePendingEl.dataset.promptId !== pending.id) {
+          inlinePendingEl.dataset.promptId = pending.id;
+          inlinePendingEl.innerHTML = `
+            <div class="ag-inline-head">
+              <span class="ag-alert-badge">⚡ Comando pendiente</span>
+              <strong>${escapeHtml(pending.title)}</strong>
+            </div>
+            ${pending.detail ? `<pre class="ag-inline-cmd">${escapeHtml(pending.detail)}</pre>` : ''}
+            <div class="ag-inline-actions" id="agInlineActions"></div>
+          `;
+          const actionsBox = inlinePendingEl.querySelector('#agInlineActions');
+          if (actionsBox) {
+            for (const opt of pending.options) {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className =
+                'modal-btn ag-inline-btn ' +
+                (opt.style === 'primary' ? 'primary' : opt.style === 'danger' ? 'danger-btn' : '');
+              btn.textContent = opt.label;
+              btn.addEventListener('click', () => {
+                // Deshabilitar todos los botones inmediatamente (1 solo uso por comando)
+                actionsBox.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
+                  b.disabled = true;
+                });
+                btn.textContent = '✓ Enviado';
+                void store.respondPendingPrompt(opt, pending.id);
+              });
+              actionsBox.appendChild(btn);
+            }
+          }
+        }
+        inlinePendingEl.style.display = 'flex';
+      } else {
+        inlinePendingEl.style.display = 'none';
+        delete inlinePendingEl.dataset.promptId;
+      }
     }
 
     if (statusPill) {

@@ -307,6 +307,10 @@ export class AntigravityModule implements DeckModulePort {
             ? kindRaw
             : 'focus_pc';
 
+        // Garantía de un solo uso por comando (bloquea doble clic o reenvíos)
+        if (promptId && this.dismissedPromptIds.has(promptId)) {
+          return { ok: true, message: 'Este comando ya fue respondido anteriormente' };
+        }
         if (promptId) {
           this.dismissedPromptIds.add(promptId);
         }
