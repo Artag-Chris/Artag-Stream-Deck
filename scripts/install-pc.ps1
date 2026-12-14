@@ -119,6 +119,25 @@ try {
   Write-Host "    New-NetFirewallRule -DisplayName 'Artag Stream Deck' -Direction Inbound -Protocol TCP -LocalPort $Port -Action Allow -Profile Private" -ForegroundColor DarkGray
 }
 
+# 6b. Instalar Sunshine (servidor para Moonlight Game Streaming) si no existe
+$sunshineExe = 'C:\Program Files\Sunshine\sunshine.exe'
+$sunshineSvc = Get-Service -Name '*sunshine*' -ErrorAction SilentlyContinue
+if (-not (Test-Path $sunshineExe) -and -not $sunshineSvc) {
+  if (Get-Command winget -ErrorAction SilentlyContinue) {
+    Write-Host '[*] Instalando Sunshine (servidor para Moonlight Game Streaming)...' -ForegroundColor Cyan
+    try {
+      winget install --id LizardByte.Sunshine --exact --accept-package-agreements --accept-source-agreements
+      Write-Host '[OK] Sunshine instalado (empareja Moonlight en https://localhost:47990/pin)' -ForegroundColor Green
+    } catch {
+      Write-Host '[i] No se pudo instalar Sunshine automaticamente. Puedes instalarlo luego con: winget install LizardByte.Sunshine' -ForegroundColor Yellow
+    }
+  } else {
+    Write-Host '[i] winget no disponible: instala Sunshine manualmente desde https://github.com/LizardByte/Sunshine/releases' -ForegroundColor Yellow
+  }
+} else {
+  Write-Host '[OK] Sunshine (Moonlight Server) ya esta instalado' -ForegroundColor Green
+}
+
 # 7. Iniciar servidor ahora mismo en segundo plano
 Write-Host '[*] Iniciando Artag Stream Deck PC Server...' -ForegroundColor Cyan
 Start-Process -FilePath 'wscript.exe' -ArgumentList "`"$VbsPath`""
@@ -163,6 +182,7 @@ if ($modules.Count -gt 0) {
   Write-Host "  Modulos activos: $($modules -join ', ')" -ForegroundColor Cyan
 }
 Write-Host "  Generar codigo : $pairCmdPath" -ForegroundColor DarkGray
+Write-Host "  Moonlight PIN  : https://localhost:47990/pin (Sunshine)" -ForegroundColor Cyan
 Write-Host "  Logs           : $InstallDir\server.log" -ForegroundColor DarkGray
 Write-Host '=================================================' -ForegroundColor Green
 Write-Host ''
