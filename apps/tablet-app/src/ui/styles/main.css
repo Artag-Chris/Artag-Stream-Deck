@@ -2852,9 +2852,47 @@ body,
   }
 
   .main-content {
-    padding: 8px 10px;
+    padding: 6px 10px;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
+  }
+
+  .section-head {
+    margin-bottom: 6px !important;
+  }
+
+  .section-title {
+    font-size: 1.05rem !important;
+  }
+
+  .section-subtitle {
+    display: none !important;
+  }
+
+  .modules-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    grid-auto-rows: minmax(96px, auto) !important;
+    gap: 8px !important;
+  }
+
+  .module-card {
+    padding: 10px 12px !important;
+    gap: 6px !important;
+    min-height: 92px !important;
+  }
+
+  .module-icon {
+    width: 34px !important;
+    height: 34px !important;
+  }
+
+  .module-name {
+    font-size: 0.9rem !important;
+  }
+
+  .module-subtitle {
+    font-size: 0.72rem !important;
+    line-height: 1.2 !important;
   }
 
   .yt-subbar {

@@ -227,8 +227,10 @@ function render(): void {
   }
 
   if (s.activeView === 'home') {
+    const prevScroll = mainContent.scrollTop;
     mountedView = 'home';
     renderHomeView(mainContent, store);
+    mainContent.scrollTop = prevScroll;
   } else if (s.activeView === 'youtube') {
     if (mountedView !== 'youtube') {
       mountedView = 'youtube';
