@@ -149,3 +149,13 @@ Write-Host ''
 Write-Host 'En tu tablet -> Ajustes (engranaje) -> Agregar nuevo PC -> escribe:' -ForegroundColor White
 Write-Host "   ${localIp}:${Port}" -ForegroundColor Yellow
 Write-Host ''
+
+$extDir = Join-Path $InstallDir 'extensions\browser-bridge'
+if (Test-Path $extDir) {
+  try { Set-Clipboard -Value $extDir } catch {}
+  Write-Host 'Para activar control completo de YouTube y cerrar pestanas en el navegador:' -ForegroundColor Cyan
+  Write-Host '  1. Abre chrome://extensions (o comet://extensions / edge://extensions)' -ForegroundColor White
+  Write-Host '  2. Activa "Modo de desarrollador" -> clic en "Cargar descomprimida"' -ForegroundColor White
+  Write-Host "  3. Pega la ruta (ya copiada al portapapeles con Ctrl+V): $extDir" -ForegroundColor Yellow
+  Write-Host ''
+}
