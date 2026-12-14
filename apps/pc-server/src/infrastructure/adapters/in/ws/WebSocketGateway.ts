@@ -21,9 +21,18 @@ export class WebSocketGateway {
     this.clientWss = new WebSocketServer({ noServer: true });
     this.bridgeWss = new WebSocketServer({ noServer: true });
 
+    const requiredToken = process.env.ARTAG_TOKEN?.trim() || '';
+
     this.httpServer.on('upgrade', (req, socket, head) => {
-      const urlPath = (req.url || '/').split('?')[0];
+      const parsedUrl = new URL(req.url || '/', 'http://localhost');
+      const urlPath = parsedUrl.pathname;
+
       if (urlPath === '/ws/client') {
+        if (requiredToken && parsedUrl.searchParams.get('token') !== requiredToken) {
+          socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+          socket.destroy();
+          return;
+        }
         this.clientWss.handleUpgrade(req, socket, head, (ws) => {
           this.clientWss.emit('connection', ws, req);
         });

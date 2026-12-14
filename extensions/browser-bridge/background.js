@@ -140,6 +140,41 @@ async function syncActiveYouTubeTab() {
 async function handleCommand(msg) {
   const { requestId, target, command, payload } = msg;
 
+  if (target === 'browser') {
+    try {
+      if (command === 'close_all_tabs') {
+        const tabs = await chrome.tabs.query({});
+        const ids = tabs.map((t) => t.id).filter((id) => id !== undefined);
+        // Leave a clean new tab open so the browser stays responsive if desired, or close all
+        await chrome.tabs.create({ url: 'chrome://newtab', active: true });
+        if (ids.length > 0) {
+          await chrome.tabs.remove(ids);
+        }
+        send({ type: 'bridge:response', requestId, ok: true, data: { closed: ids.length } });
+        return;
+      }
+
+      if (command === 'close_other_tabs') {
+        const tabs = await chrome.tabs.query({ currentWindow: true });
+        const ids = tabs
+          .filter((t) => !t.active && !t.pinned)
+          .map((t) => t.id)
+          .filter((id) => id !== undefined);
+        if (ids.length > 0) {
+          await chrome.tabs.remove(ids);
+        }
+        send({ type: 'bridge:response', requestId, ok: true, data: { closed: ids.length } });
+        return;
+      }
+
+      send({ type: 'bridge:response', requestId, ok: false, error: `Comando browser no soportado: ${command}` });
+      return;
+    } catch (err) {
+      send({ type: 'bridge:response', requestId, ok: false, error: err?.message || 'Error cerrando pestañas' });
+      return;
+    }
+  }
+
   if (target !== 'youtube') {
     send({
       type: 'bridge:response',

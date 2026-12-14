@@ -1,13 +1,17 @@
 import path from 'path';
+import type { DeckModulePort } from './domain/ports/out/DeckModulePort.js';
 import { DeckOrchestratorService } from './application/services/DeckOrchestratorService.js';
 import { YouTubeModule } from './application/modules/youtube/YouTubeModule.js';
 import { SteamModule } from './application/modules/steam/SteamModule.js';
 import { RecompModule } from './application/modules/recomp/RecompModule.js';
+import { SystemModule } from './application/modules/system/SystemModule.js';
 import { WindowsNativeAdapter } from './infrastructure/adapters/out/windows/WindowsNativeAdapter.js';
 import { BrowserBridgeAdapter } from './infrastructure/adapters/out/browser/BrowserBridgeAdapter.js';
 import { YouTubeSearchAdapter } from './infrastructure/adapters/out/youtube/YouTubeSearchAdapter.js';
 import { LocalSteamAdapter } from './infrastructure/adapters/out/steam/LocalSteamAdapter.js';
 import { LocalRecompAdapter } from './infrastructure/adapters/out/recomp/LocalRecompAdapter.js';
+import { WindowsSystemAdapter } from './infrastructure/adapters/out/system/WindowsSystemAdapter.js';
+import { WindowsHardwareAdapter } from './infrastructure/adapters/out/system/WindowsHardwareAdapter.js';
 import { NodeTelemetryAdapter } from './infrastructure/adapters/out/telemetry/NodeTelemetryAdapter.js';
 import { WebSocketGateway } from './infrastructure/adapters/in/ws/WebSocketGateway.js';
 
@@ -32,24 +36,46 @@ export function createServerApp(): ServerApp {
     process.env.ARTAG_RECOMP_EXE,
     process.env.ARTAG_RECOMP_DATA
   );
+  const systemControl = new WindowsSystemAdapter();
+  const hardwareMonitor = new WindowsHardwareAdapter();
   const telemetry = new NodeTelemetryAdapter();
 
-  const steamModule = new SteamModule(windowControl, steamLibrary);
-  const recompModule = new RecompModule(windowControl, recompAdapter);
-
-  // Pluggable Modules (Application)
-  const modules = [
+  // Pluggable Modules — auto-detected per PC
+  const modules: DeckModulePort[] = [
     new YouTubeModule(windowControl, browserBridge, youtubeSearch),
-    steamModule,
-    recompModule,
-    // Próximos módulos (Spotify, OBS, Discord, Sistema, IA...) se registran aquí
   ];
+
+  let steamModule: SteamModule | null = null;
+  if (steamLibrary.isInstalled()) {
+    steamModule = new SteamModule(windowControl, steamLibrary);
+    modules.push(steamModule);
+  }
+
+  let recompModule: RecompModule | null = null;
+  if (recompAdapter.isInstalled()) {
+    recompModule = new RecompModule(windowControl, recompAdapter);
+    modules.push(recompModule);
+  }
+
+  const systemModule = new SystemModule(
+    systemControl,
+    hardwareMonitor,
+    browserBridge,
+    () => {
+      const steamRunning = steamModule?.getState().runningGames[0];
+      if (steamRunning) return { name: steamRunning.name, source: 'steam' };
+      const recompRunning = recompModule?.getState().runningGames[0];
+      if (recompRunning) return { name: recompRunning.name, source: 'recomp' };
+      return null;
+    }
+  );
+  modules.push(systemModule);
 
   // Application Orchestrator
   const orchestrator = new DeckOrchestratorService(modules, telemetry, browserBridge);
 
   // Inbound Adapter (WebSocket + HTTP)
-  const gateway = new WebSocketGateway(orchestrator, browserBridge, '2.0.0');
+  const gateway = new WebSocketGateway(orchestrator, browserBridge, '2.1.0');
 
   return {
     async start(port: number) {
@@ -57,8 +83,9 @@ export function createServerApp(): ServerApp {
     },
     stop() {
       gateway.stop();
-      steamModule.dispose();
-      recompModule.dispose();
+      steamModule?.dispose();
+      recompModule?.dispose();
+      systemModule.dispose();
       windowControl.dispose();
       telemetry.dispose();
     },

@@ -1,4 +1,4 @@
-import type { RecompState, SteamState, YouTubeState } from '@artag/contracts';
+import type { RecompState, SteamState, SystemState, YouTubeState } from '@artag/contracts';
 import type { AppStore } from '../../application/AppStore';
 import { getModuleIcon, ICONS } from '../icons';
 
@@ -51,6 +51,13 @@ export function renderHomeView(container: HTMLElement, store: AppStore): void {
         liveBadge = `<div class="live-chip playing">🎮 ${escapeHtml(rc.runningGames[0].name)}</div>`;
       } else if (rc?.installedGames?.length) {
         liveBadge = `<div class="live-chip">${rc.installedGames.length} instalados • ${rc.profile?.username || 'Local'}</div>`;
+      }
+    } else if (mod.id === 'system') {
+      const sys = state.moduleStates.system as SystemState | undefined;
+      if (sys?.metrics?.gpuTempC != null) {
+        liveBadge = `<div class="live-chip">GPU ${sys.metrics.gpuTempC}°C • CPU ${sys.metrics.cpuPercent}%</div>`;
+      } else if (sys?.specs?.hostname) {
+        liveBadge = `<div class="live-chip">${escapeHtml(sys.specs.hostname)}</div>`;
       }
     }
 

@@ -12,7 +12,7 @@ interface PendingCall {
 
 export class WebSocketDeckClient implements DeckClientPort {
   private ws: WebSocket | null = null;
-  private host = '';
+  private wsUrl = '';
   private status: ConnectionStatus = 'disconnected';
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reqCounter = 0;
@@ -22,8 +22,47 @@ export class WebSocketDeckClient implements DeckClientPort {
   private readonly msgListeners = new Set<(msg: ServerToClientMessage) => void>();
   private readonly statusListeners = new Set<(status: ConnectionStatus) => void>();
 
-  connect(host: string): void {
-    this.host = host.trim().replace(/^https?:\/\//, '').replace(/^wss?:\/\//, '').replace(/\/+$/, '');
+  private buildWsUrl(address: string, token?: string): string {
+    const raw = address.trim().replace(/\/+$/, '');
+    if (!raw) return '';
+
+    let protocol = 'ws://';
+    let hostPart = raw;
+
+    if (/^wss:\/\//i.test(raw)) {
+      protocol = 'wss://';
+      hostPart = raw.replace(/^wss:\/\//i, '');
+    } else if (/^https:\/\//i.test(raw)) {
+      protocol = 'wss://';
+      hostPart = raw.replace(/^https:\/\//i, '');
+    } else if (/^ws:\/\//i.test(raw)) {
+      protocol = 'ws://';
+      hostPart = raw.replace(/^ws:\/\//i, '');
+    } else if (/^http:\/\//i.test(raw)) {
+      protocol = 'ws://';
+      hostPart = raw.replace(/^http:\/\//i, '');
+    } else {
+      // Auto-detect: domain without IP/localhost/port defaults to secure wss://
+      const isIpOrLocal =
+        /^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/.test(raw) ||
+        /^localhost(:\d+)?$/i.test(raw) ||
+        raw.includes(':');
+      protocol = isIpOrLocal ? 'ws://' : 'wss://';
+    }
+
+    const base = hostPart.endsWith('/ws/client')
+      ? `${protocol}${hostPart}`
+      : `${protocol}${hostPart}/ws/client`;
+
+    if (token && token.trim()) {
+      const sep = base.includes('?') ? '&' : '?';
+      return `${base}${sep}token=${encodeURIComponent(token.trim())}`;
+    }
+    return base;
+  }
+
+  connect(address: string, token?: string): void {
+    this.wsUrl = this.buildWsUrl(address, token);
     this.shouldReconnect = true;
     this.openSocket();
   }
@@ -90,13 +129,13 @@ export class WebSocketDeckClient implements DeckClientPort {
       this.ws = null;
     }
 
-    if (!this.host) {
+    if (!this.wsUrl) {
       this.setStatus('disconnected');
       return;
     }
 
     this.setStatus('connecting');
-    const url = `ws://${this.host}/ws/client`;
+    const url = this.wsUrl;
 
     try {
       this.ws = new WebSocket(url);

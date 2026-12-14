@@ -1,0 +1,315 @@
+import {
+  INITIAL_SYSTEM_STATE,
+  type ActionResult,
+  type ModuleDescriptor,
+  type SystemActionType,
+  type SystemState,
+} from '@artag/contracts';
+import type { DeckModulePort, StateChangeCallback } from '../../../domain/ports/out/DeckModulePort.js';
+import type { SystemControlPort } from '../../../domain/ports/out/SystemControlPort.js';
+import type { HardwareMonitorPort } from '../../../domain/ports/out/HardwareMonitorPort.js';
+import type { BrowserBridgePort } from '../../../domain/ports/out/BrowserBridgePort.js';
+
+export type ActiveGameResolver = () => { name: string; source: 'steam' | 'recomp' } | null;
+
+export class SystemModule implements DeckModulePort {
+  readonly descriptor: ModuleDescriptor = {
+    id: 'system',
+    name: 'Utilidades PC',
+    subtitle: 'Control Windows, Specs y Gaming HUD',
+    icon: 'system',
+    accentColor: '#10b981',
+    category: 'system',
+    capabilities: [
+      'volume_set',
+      'volume_up',
+      'volume_down',
+      'mute_toggle',
+      'mic_mute_toggle',
+      'open_sound_settings',
+      'open_display_settings',
+      'open_taskmgr',
+      'open_explorer',
+      'open_terminal',
+      'screenshot',
+      'minimize_all',
+      'close_active_window',
+      'privacy_mode',
+      'close_browser_tabs',
+      'close_other_browser_tabs',
+      'empty_recycle_bin',
+      'lock_pc',
+      'sleep_pc',
+      'restart_pc',
+      'shutdown_pc',
+      'schedule_shutdown',
+      'cancel_shutdown',
+      'refresh_hardware',
+    ],
+    available: true,
+  };
+
+  private state: SystemState = {
+    ...INITIAL_SYSTEM_STATE,
+    gamingHud: { ...INITIAL_SYSTEM_STATE.gamingHud, history: [] },
+  };
+  private readonly listeners = new Set<StateChangeCallback>();
+  private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private sampling = false;
+  private specsLoaded = false;
+
+  constructor(
+    private readonly systemControl: SystemControlPort,
+    private readonly hardwareMonitor: HardwareMonitorPort,
+    private readonly browserBridge: BrowserBridgePort,
+    private readonly getActiveGame: ActiveGameResolver = () => null,
+    enableAutoPoll = true
+  ) {
+    if (enableAutoPoll) {
+      this.refreshAll().catch(() => {});
+      this.pollTimer = setInterval(() => {
+        this.sampleLive().catch(() => {});
+      }, 3000);
+    }
+  }
+
+  getState(): SystemState {
+    return this.state;
+  }
+
+  subscribe(listener: StateChangeCallback): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  dispose(): void {
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+    this.hardwareMonitor.dispose();
+  }
+
+  private patchState(partial: Partial<SystemState>): void {
+    this.state = { ...this.state, ...partial };
+    for (const listener of this.listeners) {
+      listener(this.state);
+    }
+  }
+
+  private async refreshAll(): Promise<void> {
+    const [specs, audio] = await Promise.all([
+      this.hardwareMonitor.getSpecs(),
+      this.systemControl.getAudioState().catch(() => this.state.audio),
+    ]);
+    this.specsLoaded = true;
+    this.patchState({ specs, audio, updatedAt: Date.now() });
+    await this.sampleLive();
+  }
+
+  private async sampleLive(): Promise<void> {
+    if (this.sampling) return;
+    this.sampling = true;
+    try {
+      if (!this.specsLoaded) {
+        const specs = await this.hardwareMonitor.getSpecs();
+        this.specsLoaded = true;
+        this.state = { ...this.state, specs };
+      }
+
+      const [metrics, fpsSnap] = await Promise.all([
+        this.hardwareMonitor.getMetrics(),
+        this.hardwareMonitor.getFpsSnapshot(),
+      ]);
+
+      const activeGame = this.getActiveGame();
+      const nextHistory = [
+        ...this.state.gamingHud.history,
+        {
+          ts: Date.now(),
+          cpu: metrics.cpuPercent,
+          gpu: metrics.gpuPercent ?? 0,
+          gpuTemp: metrics.gpuTempC ?? 0,
+          fps: fpsSnap.fps,
+        },
+      ].slice(-30);
+
+      this.patchState({
+        metrics,
+        gamingHud: {
+          activeGameName: activeGame?.name ?? null,
+          activeSource: activeGame?.source ?? null,
+          fps: fpsSnap.fps,
+          frametimeMs: fpsSnap.frametimeMs,
+          fpsAvailable: fpsSnap.available,
+          history: nextHistory,
+        },
+        updatedAt: Date.now(),
+      });
+    } finally {
+      this.sampling = false;
+    }
+  }
+
+  async onOpen(): Promise<ActionResult> {
+    await this.refreshAll();
+    return { ok: true, message: `Conectado a ${this.state.specs.hostname}` };
+  }
+
+  async executeAction(
+    action: string,
+    payload: Record<string, unknown> = {}
+  ): Promise<ActionResult> {
+    const sysAction = action as SystemActionType;
+
+    switch (sysAction) {
+      case 'refresh_hardware':
+        await this.refreshAll();
+        return { ok: true, message: 'Estado del PC actualizado' };
+
+      case 'volume_set': {
+        const vol = Math.max(0, Math.min(100, Number(payload.volume ?? 50)));
+        const audio = await this.systemControl.setMasterVolume(vol);
+        this.patchState({ audio, updatedAt: Date.now() });
+        return { ok: true, message: `Volumen PC: ${audio.volume}%` };
+      }
+
+      case 'volume_up': {
+        const step = Number(payload.step ?? 8);
+        const audio = await this.systemControl.adjustMasterVolume(step);
+        this.patchState({ audio, updatedAt: Date.now() });
+        return { ok: true, message: `Volumen PC: ${audio.volume}%` };
+      }
+
+      case 'volume_down': {
+        const step = Number(payload.step ?? 8);
+        const audio = await this.systemControl.adjustMasterVolume(-step);
+        this.patchState({ audio, updatedAt: Date.now() });
+        return { ok: true, message: `Volumen PC: ${audio.volume}%` };
+      }
+
+      case 'mute_toggle': {
+        const audio = await this.systemControl.toggleMasterMute();
+        this.patchState({ audio, updatedAt: Date.now() });
+        return { ok: true, message: audio.muted ? 'PC silenciado' : 'Audio del PC activado' };
+      }
+
+      case 'mic_mute_toggle': {
+        const audio = await this.systemControl.toggleMicMute();
+        this.patchState({ audio, updatedAt: Date.now() });
+        return {
+          ok: true,
+          message: audio.micMuted ? 'Micrófono silenciado' : 'Micrófono activado',
+        };
+      }
+
+      case 'open_sound_settings':
+        await this.systemControl.openTarget('ms-settings:sound');
+        return { ok: true, message: 'Ajustes de sonido abiertos' };
+
+      case 'open_display_settings':
+        await this.systemControl.openTarget('ms-settings:display');
+        return { ok: true, message: 'Configuración de pantallas abierta' };
+
+      case 'open_taskmgr':
+        await this.systemControl.openTarget('taskmgr.exe');
+        return { ok: true, message: 'Administrador de tareas abierto' };
+
+      case 'open_explorer':
+        await this.systemControl.openTarget('explorer.exe');
+        return { ok: true, message: 'Explorador de archivos abierto' };
+
+      case 'open_terminal':
+        await this.systemControl.openTarget('powershell.exe');
+        return { ok: true, message: 'Terminal abierta' };
+
+      case 'screenshot':
+        await this.systemControl.openTarget('ms-screenclip:');
+        return { ok: true, message: 'Herramienta de recorte abierta' };
+
+      case 'minimize_all':
+        await this.systemControl.minimizeAll();
+        return { ok: true, message: 'Escritorio mostrado' };
+
+      case 'close_active_window':
+        await this.systemControl.closeActiveWindow();
+        return { ok: true, message: 'Ventana activa cerrada' };
+
+      case 'privacy_mode': {
+        const curAudio = await this.systemControl.getAudioState().catch(() => this.state.audio);
+        if (!curAudio.muted) {
+          const mutedAudio = await this.systemControl.toggleMasterMute();
+          this.patchState({ audio: mutedAudio, updatedAt: Date.now() });
+        }
+        await this.systemControl.minimizeAll();
+        return { ok: true, message: 'Modo privacidad activado (silenciado + escritorio)' };
+      }
+
+      case 'close_browser_tabs': {
+        if (!this.browserBridge.isConnected()) {
+          return { ok: false, error: 'Extensión de Comet no conectada' };
+        }
+        const res = await this.browserBridge.sendCommand<{ closed?: number }>(
+          'browser',
+          'close_all_tabs'
+        );
+        return res.ok
+          ? { ok: true, message: `${res.data?.closed ?? 0} pestañas cerradas en Comet` }
+          : { ok: false, error: res.error || 'No se pudieron cerrar las pestañas' };
+      }
+
+      case 'close_other_browser_tabs': {
+        if (!this.browserBridge.isConnected()) {
+          return { ok: false, error: 'Extensión de Comet no conectada' };
+        }
+        const res = await this.browserBridge.sendCommand<{ closed?: number }>(
+          'browser',
+          'close_other_tabs'
+        );
+        return res.ok
+          ? { ok: true, message: `${res.data?.closed ?? 0} pestañas secundarias cerradas` }
+          : { ok: false, error: res.error || 'No se pudieron cerrar las pestañas' };
+      }
+
+      case 'empty_recycle_bin':
+        await this.systemControl.emptyRecycleBin();
+        return { ok: true, message: 'Papelera de reciclaje vaciada' };
+
+      case 'lock_pc':
+        await this.systemControl.lockPc();
+        return { ok: true, message: 'PC bloqueado' };
+
+      case 'sleep_pc':
+        await this.systemControl.sleepPc();
+        return { ok: true, message: 'Suspendiendo PC...' };
+
+      case 'restart_pc':
+        await this.systemControl.restartPc();
+        return { ok: true, message: 'Reiniciando PC...' };
+
+      case 'shutdown_pc':
+        await this.systemControl.shutdownPc();
+        return { ok: true, message: 'Apagando PC...' };
+
+      case 'schedule_shutdown': {
+        const minutes = Math.max(1, Number(payload.minutes ?? 30));
+        await this.systemControl.scheduleShutdown(minutes);
+        this.patchState({
+          shutdownScheduledAt: Date.now() + minutes * 60_000,
+          updatedAt: Date.now(),
+        });
+        return { ok: true, message: `Apagado programado en ${minutes} min` };
+      }
+
+      case 'cancel_shutdown':
+        await this.systemControl.cancelShutdown();
+        this.patchState({ shutdownScheduledAt: null, updatedAt: Date.now() });
+        return { ok: true, message: 'Apagado programado cancelado' };
+
+      default:
+        return { ok: false, error: `Acción no soportada en Utilidades PC: ${action}` };
+    }
+  }
+}

@@ -1,0 +1,130 @@
+export type SystemActionType =
+  | 'volume_set'
+  | 'volume_up'
+  | 'volume_down'
+  | 'mute_toggle'
+  | 'mic_mute_toggle'
+  | 'open_sound_settings'
+  | 'open_display_settings'
+  | 'open_taskmgr'
+  | 'open_explorer'
+  | 'open_terminal'
+  | 'screenshot'
+  | 'minimize_all'
+  | 'close_active_window'
+  | 'privacy_mode'
+  | 'close_browser_tabs'
+  | 'close_other_browser_tabs'
+  | 'empty_recycle_bin'
+  | 'lock_pc'
+  | 'sleep_pc'
+  | 'restart_pc'
+  | 'shutdown_pc'
+  | 'schedule_shutdown'
+  | 'cancel_shutdown'
+  | 'refresh_hardware';
+
+export interface DiskInfo {
+  drive: string;
+  label: string;
+  usedGb: number;
+  freeGb: number;
+  totalGb: number;
+  usedPercent: number;
+}
+
+export interface PcSpecs {
+  hostname: string;
+  osVersion: string;
+  cpuModel: string;
+  cpuCores: number;
+  gpuModel: string;
+  gpuVramTotalMb: number;
+  ramTotalGb: number;
+  ip: string;
+}
+
+export interface HardwareMetrics {
+  cpuPercent: number;
+  cpuTempC: number | null;
+  ramUsedGb: number;
+  ramTotalGb: number;
+  ramPercent: number;
+  gpuPercent: number | null;
+  gpuTempC: number | null;
+  gpuVramUsedMb: number | null;
+  gpuVramTotalMb: number | null;
+  gpuPowerW: number | null;
+  disks: DiskInfo[];
+  uptimeMin: number;
+}
+
+export interface GamingHudState {
+  activeGameName: string | null;
+  activeSource: 'steam' | 'recomp' | 'window' | null;
+  fps: number | null;
+  frametimeMs: number | null;
+  fpsAvailable: boolean;
+  history: Array<{
+    ts: number;
+    cpu: number;
+    gpu: number;
+    gpuTemp: number;
+    fps: number | null;
+  }>;
+}
+
+export interface SystemState {
+  specs: PcSpecs;
+  metrics: HardwareMetrics;
+  audio: {
+    volume: number;
+    muted: boolean;
+    micMuted: boolean;
+  };
+  shutdownScheduledAt: number | null;
+  gamingHud: GamingHudState;
+  updatedAt: number;
+}
+
+export const INITIAL_SYSTEM_STATE: SystemState = {
+  specs: {
+    hostname: 'PC',
+    osVersion: 'Windows',
+    cpuModel: 'Detectando...',
+    cpuCores: 0,
+    gpuModel: 'Detectando...',
+    gpuVramTotalMb: 0,
+    ramTotalGb: 0,
+    ip: '',
+  },
+  metrics: {
+    cpuPercent: 0,
+    cpuTempC: null,
+    ramUsedGb: 0,
+    ramTotalGb: 0,
+    ramPercent: 0,
+    gpuPercent: null,
+    gpuTempC: null,
+    gpuVramUsedMb: null,
+    gpuVramTotalMb: null,
+    gpuPowerW: null,
+    disks: [],
+    uptimeMin: 0,
+  },
+  audio: {
+    volume: 50,
+    muted: false,
+    micMuted: false,
+  },
+  shutdownScheduledAt: null,
+  gamingHud: {
+    activeGameName: null,
+    activeSource: null,
+    fps: null,
+    frametimeMs: null,
+    fpsAvailable: false,
+    history: [],
+  },
+  updatedAt: 0,
+};

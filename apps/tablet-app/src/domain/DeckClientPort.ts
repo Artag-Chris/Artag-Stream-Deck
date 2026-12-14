@@ -3,7 +3,7 @@ import type { ActionResult, ServerToClientMessage } from '@artag/contracts';
 export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected';
 
 export interface DeckClientPort {
-  connect(host: string): void;
+  connect(address: string, token?: string): void;
   disconnect(): void;
   getStatus(): ConnectionStatus;
   openModule(moduleId: string): Promise<{ result: ActionResult; state?: unknown }>;

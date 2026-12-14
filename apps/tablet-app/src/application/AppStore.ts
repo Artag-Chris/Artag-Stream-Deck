@@ -1,20 +1,33 @@
 import {
   INITIAL_RECOMP_STATE,
   INITIAL_STEAM_STATE,
+  INITIAL_SYSTEM_STATE,
   INITIAL_YOUTUBE_STATE,
   type ActionResult,
   type ModuleDescriptor,
   type RecompState,
   type SteamState,
+  type SystemState,
   type SystemTelemetry,
   type YouTubeState,
 } from '@artag/contracts';
 import type { ConnectionStatus, DeckClientPort } from '../domain/DeckClientPort';
 
-const STORAGE_HOST_KEY = 'artag_server_host';
+const STORAGE_PROFILES_KEY = 'artag_pc_profiles_v2';
+const STORAGE_ACTIVE_ID_KEY = 'artag_active_pc_id_v2';
+const LEGACY_HOST_KEY = 'artag_server_host';
 const DEFAULT_HOST = '192.168.80.11:3030';
 
+export interface ServerProfile {
+  id: string;
+  name: string;
+  address: string;
+  token?: string;
+}
+
 export interface AppState {
+  profiles: ServerProfile[];
+  activeProfileId: string;
   serverHost: string;
   connectionStatus: ConnectionStatus;
   activeView: 'home' | string;
@@ -27,6 +40,30 @@ export interface AppState {
 
 type Listener = (state: AppState) => void;
 
+function loadProfiles(): { profiles: ServerProfile[]; activeId: string } {
+  try {
+    const raw = localStorage.getItem(STORAGE_PROFILES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as ServerProfile[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const savedActive = localStorage.getItem(STORAGE_ACTIVE_ID_KEY);
+        const activeId = parsed.some((p) => p.id === savedActive) ? savedActive! : parsed[0].id;
+        return { profiles: parsed, activeId };
+      }
+    }
+  } catch {
+    // fallback to default
+  }
+
+  const legacyHost = localStorage.getItem(LEGACY_HOST_KEY) || DEFAULT_HOST;
+  const initial: ServerProfile = {
+    id: 'pc_default',
+    name: 'PC Principal',
+    address: legacyHost,
+  };
+  return { profiles: [initial], activeId: initial.id };
+}
+
 export class AppStore {
   private state: AppState;
   private readonly listeners = new Set<Listener>();
@@ -34,9 +71,13 @@ export class AppStore {
   private toastCounter = 0;
 
   constructor(private readonly client: DeckClientPort) {
-    const savedHost = localStorage.getItem(STORAGE_HOST_KEY) || DEFAULT_HOST;
+    const { profiles, activeId } = loadProfiles();
+    const activeProfile = profiles.find((p) => p.id === activeId) || profiles[0];
+
     this.state = {
-      serverHost: savedHost,
+      profiles,
+      activeProfileId: activeProfile.id,
+      serverHost: activeProfile.address,
       connectionStatus: 'disconnected',
       activeView: 'home',
       modules: [
@@ -51,22 +92,12 @@ export class AppStore {
           available: true,
         },
         {
-          id: 'steam',
-          name: 'Steam',
-          subtitle: 'Biblioteca, lanzar y cerrar juegos',
-          icon: 'steam',
-          accentColor: '#1b9fff',
-          category: 'streaming',
-          capabilities: [],
-          available: true,
-        },
-        {
-          id: 'recomp',
-          name: 'RecompLauncher',
-          subtitle: 'Recompilaciones, mods y catálogo',
-          icon: 'recomp',
-          accentColor: '#a855f7',
-          category: 'streaming',
+          id: 'system',
+          name: 'Utilidades PC',
+          subtitle: 'Control Windows, Specs y Gaming HUD',
+          icon: 'system',
+          accentColor: '#10b981',
+          category: 'system',
           capabilities: [],
           available: true,
         },
@@ -75,6 +106,7 @@ export class AppStore {
         youtube: { ...INITIAL_YOUTUBE_STATE },
         steam: { ...INITIAL_STEAM_STATE },
         recomp: { ...INITIAL_RECOMP_STATE },
+        system: { ...INITIAL_SYSTEM_STATE },
       },
       telemetry: null,
       toast: null,
@@ -87,9 +119,21 @@ export class AppStore {
 
     this.client.onMessage((msg) => {
       if (msg.type === 'hello') {
+        // Dynamically adapt visible modules to what the connected PC supports
+        const activeViewValid =
+          this.state.activeView === 'home' ||
+          msg.modules.some((m) => m.id === this.state.activeView);
+
         this.patch({
           modules: msg.modules,
-          moduleStates: { ...this.state.moduleStates, ...msg.states },
+          activeView: activeViewValid ? this.state.activeView : 'home',
+          moduleStates: {
+            youtube: { ...INITIAL_YOUTUBE_STATE },
+            steam: { ...INITIAL_STEAM_STATE },
+            recomp: { ...INITIAL_RECOMP_STATE },
+            system: { ...INITIAL_SYSTEM_STATE },
+            ...msg.states,
+          },
           telemetry: msg.telemetry,
         });
       } else if (msg.type === 'telemetry') {
@@ -108,11 +152,18 @@ export class AppStore {
   }
 
   start(): void {
-    this.client.connect(this.state.serverHost);
+    const active = this.getActiveProfile();
+    if (active) {
+      this.client.connect(active.address, active.token);
+    }
   }
 
   getState(): AppState {
     return this.state;
+  }
+
+  getActiveProfile(): ServerProfile | undefined {
+    return this.state.profiles.find((p) => p.id === this.state.activeProfileId);
   }
 
   getYouTubeState(): YouTubeState {
@@ -127,18 +178,80 @@ export class AppStore {
     return (this.state.moduleStates.recomp as RecompState) || INITIAL_RECOMP_STATE;
   }
 
+  getSystemState(): SystemState {
+    return (this.state.moduleStates.system as SystemState) || INITIAL_SYSTEM_STATE;
+  }
+
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
-  setServerHost(host: string): void {
-    const clean = host.trim();
-    if (!clean) return;
-    localStorage.setItem(STORAGE_HOST_KEY, clean);
-    this.patch({ serverHost: clean, settingsOpen: false });
-    this.client.connect(clean);
-    this.showToast(`Conectando a ${clean}...`);
+  private persistProfiles(profiles: ServerProfile[], activeId: string): void {
+    localStorage.setItem(STORAGE_PROFILES_KEY, JSON.stringify(profiles));
+    localStorage.setItem(STORAGE_ACTIVE_ID_KEY, activeId);
+  }
+
+  selectProfile(profileId: string): void {
+    const target = this.state.profiles.find((p) => p.id === profileId);
+    if (!target) return;
+    this.persistProfiles(this.state.profiles, target.id);
+    this.patch({
+      activeProfileId: target.id,
+      serverHost: target.address,
+      activeView: 'home',
+      telemetry: null,
+      settingsOpen: false,
+    });
+    this.client.connect(target.address, target.token);
+    this.showToast(`Conectando a ${target.name}...`);
+  }
+
+  addProfile(name: string, address: string, token?: string): void {
+    const cleanAddr = address.trim();
+    const cleanName = name.trim() || cleanAddr;
+    if (!cleanAddr) return;
+
+    const newProfile: ServerProfile = {
+      id: `pc_${Date.now()}`,
+      name: cleanName,
+      address: cleanAddr,
+      token: token?.trim() || undefined,
+    };
+
+    const next = [...this.state.profiles, newProfile];
+    this.persistProfiles(next, newProfile.id);
+    this.patch({
+      profiles: next,
+      activeProfileId: newProfile.id,
+      serverHost: newProfile.address,
+      activeView: 'home',
+      telemetry: null,
+      settingsOpen: false,
+    });
+    this.client.connect(newProfile.address, newProfile.token);
+    this.showToast(`Guardado y conectando a ${newProfile.name}`);
+  }
+
+  deleteProfile(profileId: string): void {
+    if (this.state.profiles.length <= 1) {
+      this.showToast('Debes mantener al menos un PC configurado', true);
+      return;
+    }
+    const next = this.state.profiles.filter((p) => p.id !== profileId);
+    const nextActive =
+      this.state.activeProfileId === profileId ? next[0] : this.getActiveProfile() || next[0];
+
+    this.persistProfiles(next, nextActive.id);
+    this.patch({
+      profiles: next,
+      activeProfileId: nextActive.id,
+      serverHost: nextActive.address,
+    });
+    if (this.state.activeProfileId === profileId) {
+      this.client.connect(nextActive.address, nextActive.token);
+    }
+    this.showToast('PC eliminado de la lista');
   }
 
   setSettingsOpen(open: boolean): void {
@@ -154,7 +267,7 @@ export class AppStore {
     this.patch({ activeView: moduleId });
 
     if (this.state.connectionStatus !== 'connected') {
-      this.showToast('PC desconectado. Revisa la IP en Ajustes.', true);
+      this.showToast('PC desconectado. Revisa el perfil en Ajustes.', true);
       return;
     }
 

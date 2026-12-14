@@ -64,6 +64,10 @@ export class LocalRecompAdapter implements RecompLauncherPort {
     this.dataDir = customDataDir || path.join(appData, 'com.recomplauncher.app');
   }
 
+  isInstalled(): boolean {
+    return fs.existsSync(this.exePath) || fs.existsSync(path.join(this.dataDir, 'library.json'));
+  }
+
   async isLauncherRunning(): Promise<boolean> {
     try {
       const out = await runPs(

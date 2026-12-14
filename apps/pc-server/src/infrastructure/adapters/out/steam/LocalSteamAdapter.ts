@@ -133,6 +133,10 @@ export class LocalSteamAdapter implements SteamLibraryPort {
     this.loadCache();
   }
 
+  isInstalled(): boolean {
+    return fs.existsSync(this.steamExe);
+  }
+
   private loadCache(): void {
     try {
       if (fs.existsSync(this.cachePath)) {

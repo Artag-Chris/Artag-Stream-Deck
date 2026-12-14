@@ -6,6 +6,7 @@ import { renderHomeView } from './ui/views/HomeView';
 import { YouTubeViewController } from './ui/views/modules/YouTubeView';
 import { SteamViewController } from './ui/views/modules/SteamView';
 import { RecompViewController } from './ui/views/modules/RecompView';
+import { SystemViewController } from './ui/views/modules/SystemView';
 
 const appRoot = document.getElementById('app')!;
 
@@ -15,7 +16,7 @@ appRoot.innerHTML = `
       <div class="brand">
         <span class="status-dot" id="statusDot"></span>
         <span class="brand-title">Artag Stream Deck</span>
-        <span class="host-badge" id="hostBadge">Conectando...</span>
+        <button class="host-badge host-btn" id="hostBadge" title="Cambiar PC">Conectando...</button>
       </div>
 
       <div class="telemetry">
@@ -30,7 +31,7 @@ appRoot.innerHTML = `
           <span class="metric-val" id="ramVal">--%</span>
         </div>
         <div class="clock" id="clock">--:--</div>
-        <button class="icon-btn" id="settingsBtn" title="Configurar servidor PC">
+        <button class="icon-btn" id="settingsBtn" title="Gestionar PCs y dominios">
           ${ICONS.settings}
         </button>
       </div>
@@ -42,15 +43,27 @@ appRoot.innerHTML = `
   <div class="toast" id="toast"></div>
 
   <div class="modal-backdrop" id="settingsModal">
-    <form class="modal" id="settingsForm">
-      <h2>Conexión al PC</h2>
-      <p>Ingresa la IP local y puerto del servidor Artag Stream Deck en tu PC Windows.</p>
-      <input type="text" id="hostInput" placeholder="192.168.80.11:3030" required />
-      <div class="modal-actions">
-        <button type="button" class="modal-btn" id="closeSettings">Cancelar</button>
-        <button type="submit" class="modal-btn primary">Guardar y Conectar</button>
+    <div class="modal modal-wide">
+      <div class="modal-head-row">
+        <h2>Mis PCs y Servidores</h2>
+        <button type="button" class="modal-btn" id="closeSettings">Cerrar</button>
       </div>
-    </form>
+      <p>Cambia de PC en 1 toque o agrega una IP local (<code>192.168.x.x:3030</code>) o dominio remoto (<code>https://mi-pc.dominio.com</code>).</p>
+
+      <div class="pc-profiles-list" id="pcProfilesList"></div>
+
+      <form class="add-pc-form" id="settingsForm">
+        <h3>Agregar nuevo PC</h3>
+        <div class="add-pc-row">
+          <input type="text" id="pcNameInput" placeholder="Nombre (ej: Portátil, Oficina)" required />
+          <input type="text" id="hostInput" placeholder="IP:puerto o dominio (https://...)" required />
+        </div>
+        <div class="add-pc-row">
+          <input type="password" id="tokenInput" placeholder="Token de acceso (opcional, para dominio remoto)" />
+          <button type="submit" class="modal-btn primary">Guardar y Conectar</button>
+        </div>
+      </form>
+    </div>
   </div>
 `;
 
@@ -66,7 +79,10 @@ const toastEl = document.getElementById('toast')!;
 const settingsBtn = document.getElementById('settingsBtn')!;
 const settingsModal = document.getElementById('settingsModal')!;
 const settingsForm = document.getElementById('settingsForm') as HTMLFormElement;
+const pcNameInput = document.getElementById('pcNameInput') as HTMLInputElement;
 const hostInput = document.getElementById('hostInput') as HTMLInputElement;
+const tokenInput = document.getElementById('tokenInput') as HTMLInputElement;
+const pcProfilesList = document.getElementById('pcProfilesList')!;
 const closeSettings = document.getElementById('closeSettings')!;
 
 function updateClock(): void {
@@ -83,23 +99,70 @@ const store = new AppStore(client);
 const ytView = new YouTubeViewController();
 const steamView = new SteamViewController();
 const recompView = new RecompViewController();
+const systemView = new SystemViewController();
 
 let mountedView: string | null = null;
 
+function renderProfilesModal(): void {
+  const s = store.getState();
+  pcProfilesList.innerHTML = '';
+  for (const prof of s.profiles) {
+    const isActive = prof.id === s.activeProfileId;
+    const row = document.createElement('div');
+    row.className = 'pc-profile-item' + (isActive ? ' active' : '');
+    row.innerHTML = `
+      <div class="pc-prof-meta">
+        <strong>${escapeHtml(prof.name)}</strong>
+        <span>${escapeHtml(prof.address)}${prof.token ? ' • 🔒 Token' : ''}</span>
+      </div>
+      <div class="pc-prof-actions">
+        ${
+          isActive
+            ? '<span class="pc-active-pill">Activo</span>'
+            : `<button type="button" class="modal-btn primary" data-select="${escapeHtml(prof.id)}">Conectar</button>`
+        }
+        ${
+          s.profiles.length > 1
+            ? `<button type="button" class="modal-btn danger-btn" data-del="${escapeHtml(prof.id)}">✕</button>`
+            : ''
+        }
+      </div>
+    `;
+    row.querySelector<HTMLButtonElement>('[data-select]')?.addEventListener('click', () => {
+      store.selectProfile(prof.id);
+    });
+    row.querySelector<HTMLButtonElement>('[data-del]')?.addEventListener('click', () => {
+      if (confirm(`¿Eliminar "${prof.name}" de tus PCs guardados?`)) {
+        store.deleteProfile(prof.id);
+      }
+    });
+    pcProfilesList.appendChild(row);
+  }
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 function render(): void {
   const s = store.getState();
+  const activeProf = store.getActiveProfile();
 
   statusDot.className = `status-dot ${s.connectionStatus}`;
   if (s.connectionStatus === 'connected' && s.telemetry) {
-    hostBadge.textContent = `${s.telemetry.hostname} • ${s.telemetry.ramUsedGb}/${s.telemetry.ramTotalGb} GB`;
+    hostBadge.textContent = `${activeProf?.name || s.telemetry.hostname} • ${s.telemetry.ramUsedGb}/${s.telemetry.ramTotalGb} GB`;
     cpuBar.style.width = `${s.telemetry.cpu}%`;
     cpuVal.textContent = `${s.telemetry.cpu}%`;
     ramBar.style.width = `${s.telemetry.ramPercent}%`;
     ramVal.textContent = `${s.telemetry.ramPercent}%`;
   } else if (s.connectionStatus === 'connecting') {
-    hostBadge.textContent = `Conectando a ${s.serverHost}...`;
+    hostBadge.textContent = `Conectando a ${activeProf?.name || s.serverHost}...`;
   } else {
-    hostBadge.textContent = `Sin conexión (${s.serverHost})`;
+    hostBadge.textContent = `Sin conexión (${activeProf?.name || s.serverHost})`;
   }
 
   if (s.toast) {
@@ -110,6 +173,9 @@ function render(): void {
   }
 
   settingsModal.classList.toggle('open', s.settingsOpen);
+  if (s.settingsOpen) {
+    renderProfilesModal();
+  }
 
   if (s.activeView === 'home') {
     mountedView = 'home';
@@ -135,13 +201,19 @@ function render(): void {
     } else {
       recompView.update(store);
     }
+  } else if (s.activeView === 'system') {
+    if (mountedView !== 'system') {
+      mountedView = 'system';
+      systemView.mount(mainContent, store);
+    } else {
+      systemView.update(store);
+    }
   }
 }
 
-settingsBtn.addEventListener('click', () => {
-  hostInput.value = store.getState().serverHost;
-  store.setSettingsOpen(true);
-});
+const openSettings = () => store.setSettingsOpen(true);
+settingsBtn.addEventListener('click', openSettings);
+hostBadge.addEventListener('click', openSettings);
 
 closeSettings.addEventListener('click', () => store.setSettingsOpen(false));
 settingsModal.addEventListener('click', (e) => {
@@ -150,7 +222,8 @@ settingsModal.addEventListener('click', (e) => {
 
 settingsForm.addEventListener('submit', (e) => {
   e.preventDefault();
-  store.setServerHost(hostInput.value);
+  store.addProfile(pcNameInput.value, hostInput.value, tokenInput.value);
+  settingsForm.reset();
 });
 
 store.subscribe(render);
