@@ -24,6 +24,9 @@ export class SteamModule implements DeckModulePort {
       'install_game',
       'close_game',
       'switch_account',
+      'refresh_friends',
+      'open_friend_chat',
+      'send_friend_message',
       'open_library',
       'open_big_picture',
       'open_store',
@@ -97,6 +100,11 @@ export class SteamModule implements DeckModulePort {
           ? await this.steamLibrary.getInstalledGames(activeAccount?.steam3Id)
           : this.state.games;
 
+      const friends =
+        (reloadLibrary || this.state.friends.length === 0) && activeAccount?.steamId64
+          ? await this.steamLibrary.getFriends(activeAccount.steamId64)
+          : this.state.friends;
+
       const runningGames = await this.steamLibrary.getRunningGames(baseGames);
       const runningSet = new Set(runningGames.map((r) => r.appId));
 
@@ -110,6 +118,7 @@ export class SteamModule implements DeckModulePort {
         accounts,
         activeAccountName: activeAccount?.accountName ?? null,
         games,
+        friends,
         runningGames,
         updatedAt: Date.now(),
       });
@@ -201,6 +210,42 @@ export class SteamModule implements DeckModulePort {
         return {
           ok: true,
           message: `Cambiando Steam a ${target?.personaName || accountName}...`,
+        };
+      }
+
+      case 'refresh_friends': {
+        const active =
+          this.state.accounts.find((a) => a.isActive) || this.state.accounts[0] || null;
+        if (!active?.steamId64) {
+          return { ok: false, error: 'No hay perfil de Steam activo' };
+        }
+        const friends = await this.steamLibrary.getFriends(active.steamId64);
+        this.patchState({ friends, updatedAt: Date.now() });
+        const onlineCount = friends.filter((f) => f.status !== 'offline').length;
+        return {
+          ok: true,
+          message: `${friends.length} amigos (${onlineCount} en línea)`,
+        };
+      }
+
+      case 'open_friend_chat': {
+        const steamId64 = typeof payload.steamId64 === 'string' ? payload.steamId64.trim() : '';
+        if (!steamId64) return { ok: false, error: 'Falta steamId64 del amigo' };
+        await this.steamLibrary.openFriendChat(steamId64);
+        return { ok: true, message: 'Chat abierto en Steam' };
+      }
+
+      case 'send_friend_message': {
+        const steamId64 = typeof payload.steamId64 === 'string' ? payload.steamId64.trim() : '';
+        const message = typeof payload.message === 'string' ? payload.message.trim() : '';
+        if (!steamId64 || !message) {
+          return { ok: false, error: 'Selecciona un amigo y escribe un mensaje' };
+        }
+        const friend = this.state.friends.find((f) => f.steamId64 === steamId64);
+        await this.steamLibrary.sendFriendMessage(steamId64, message);
+        return {
+          ok: true,
+          message: `Mensaje enviado a ${friend?.name || 'tu amigo'}`,
         };
       }
 

@@ -5,6 +5,9 @@ export type SteamActionType =
   | 'install_game'
   | 'close_game'
   | 'switch_account'
+  | 'refresh_friends'
+  | 'open_friend_chat'
+  | 'send_friend_message'
   | 'open_library'
   | 'open_big_picture'
   | 'open_store'
@@ -19,6 +22,16 @@ export interface SteamAccount {
   accountName: string;
   personaName: string;
   isActive: boolean;
+}
+
+export type SteamFriendStatus = 'in-game' | 'online' | 'offline';
+
+export interface SteamFriend {
+  steamId64: string;
+  name: string;
+  avatar: string;
+  status: SteamFriendStatus;
+  statusText: string;
 }
 
 export interface SteamGame {
@@ -46,6 +59,7 @@ export interface SteamState {
   accounts: SteamAccount[];
   activeAccountName: string | null;
   games: SteamGame[];
+  friends: SteamFriend[];
   runningGames: RunningSteamGame[];
   updatedAt: number;
 }
@@ -55,6 +69,7 @@ export const INITIAL_STEAM_STATE: SteamState = {
   accounts: [],
   activeAccountName: null,
   games: [],
+  friends: [],
   runningGames: [],
   updatedAt: 0,
 };

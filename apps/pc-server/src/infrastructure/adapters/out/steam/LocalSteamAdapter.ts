@@ -1,7 +1,13 @@
 import fs from 'fs';
 import path from 'path';
 import { execFile } from 'child_process';
-import type { RunningSteamGame, SteamAccount, SteamGame } from '@artag/contracts';
+import type {
+  RunningSteamGame,
+  SteamAccount,
+  SteamFriend,
+  SteamFriendStatus,
+  SteamGame,
+} from '@artag/contracts';
 import type { SteamLibraryPort } from '../../../../domain/ports/out/SteamLibraryPort.js';
 
 const STEAM64_BASE = 76561197960265728n;
@@ -604,5 +610,123 @@ Write-Output $count
     } else {
       await runPs(`Stop-Process -Name 'steam' -ErrorAction SilentlyContinue`);
     }
+  }
+
+  async getFriends(steamId64: string): Promise<SteamFriend[]> {
+    const cleanId = steamId64.replace(/[^0-9]/g, '');
+    if (!cleanId) return [];
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      const res = await fetch(`https://steamcommunity.com/profiles/${cleanId}/friends/`, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8',
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) return [];
+
+      const html = await res.text();
+      const blocks = html.split('class="selectable friend_block_v2 ');
+      const friends: SteamFriend[] = [];
+
+      for (let i = 1; i < blocks.length; i++) {
+        const chunk = blocks[i].slice(0, 1800);
+        const idMatch = chunk.match(/data-steamid="(\d+)"/);
+        if (!idMatch) continue;
+        const friendId = idMatch[1];
+
+        const status: SteamFriendStatus = chunk.startsWith('persona in-game')
+          ? 'in-game'
+          : chunk.startsWith('persona online')
+            ? 'online'
+            : 'offline';
+
+        const avatarMatch = chunk.match(/player_avatar[\s\S]*?<img\s+src="([^"]+)"/i);
+        const avatar = avatarMatch ? avatarMatch[1] : '';
+
+        const contentMatch = chunk.match(
+          /friend_block_content">([\s\S]*?)<br\s*\/?>[\s\S]*?friend_small_text">([\s\S]*?)<\/span>/i
+        );
+        const decode = (s: string) =>
+          s
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/&amp;/g, '&')
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;/g, "'")
+            .replace(/\s+/g, ' ')
+            .trim();
+
+        const name = contentMatch ? decode(contentMatch[1]) : `Usuario ${friendId.slice(-4)}`;
+        const rawStatusText = contentMatch ? decode(contentMatch[2]) : '';
+        const statusText =
+          rawStatusText ||
+          (status === 'in-game' ? 'Jugando' : status === 'online' ? 'En línea' : 'Desconectado');
+
+        friends.push({
+          steamId64: friendId,
+          name,
+          avatar,
+          status,
+          statusText,
+        });
+      }
+
+      const rank: Record<SteamFriendStatus, number> = { 'in-game': 0, online: 1, offline: 2 };
+      return friends.sort((a, b) => {
+        if (rank[a.status] !== rank[b.status]) return rank[a.status] - rank[b.status];
+        return a.name.localeCompare(b.name);
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  async openFriendChat(steamId64: string): Promise<void> {
+    const cleanId = steamId64.replace(/[^0-9]/g, '');
+    if (!cleanId) throw new Error('SteamID inválido');
+    await this.openSteamUri(`steam://friends/message/${cleanId}`);
+  }
+
+  async sendFriendMessage(steamId64: string, message: string): Promise<void> {
+    const cleanId = steamId64.replace(/[^0-9]/g, '');
+    if (!cleanId) throw new Error('SteamID inválido');
+    const b64 = Buffer.from(message, 'utf8').toString('base64');
+
+    // Opens the exact friend chat window in Steam, focuses it, pastes UTF-8 text and sends Enter
+    const ps = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+public class SteamChatSender {
+  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+  public static void PasteAndSend() {
+    Thread.Sleep(700);
+    // Ctrl + V
+    keybd_event(0x11, 0, 0, UIntPtr.Zero);
+    keybd_event(0x56, 0, 0, UIntPtr.Zero);
+    keybd_event(0x56, 0, 2, UIntPtr.Zero);
+    keybd_event(0x11, 0, 2, UIntPtr.Zero);
+    Thread.Sleep(150);
+    // Enter
+    keybd_event(0x0D, 0, 0, UIntPtr.Zero);
+    keybd_event(0x0D, 0, 2, UIntPtr.Zero);
+  }
+}
+"@
+$bytes = [System.Convert]::FromBase64String('${b64}')
+$text = [System.Text.Encoding]::UTF8.GetString($bytes)
+Set-Clipboard -Value $text
+Start-Process 'steam://friends/message/${cleanId}'
+[SteamChatSender]::PasteAndSend()
+`;
+    await runPs(ps, 10000);
   }
 }

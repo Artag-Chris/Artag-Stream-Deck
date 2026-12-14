@@ -1,8 +1,17 @@
-import type { SteamGame } from '@artag/contracts';
+import type { SteamFriend, SteamGame } from '@artag/contracts';
 import type { AppStore } from '../../../application/AppStore';
 import { ICONS } from '../../icons';
 
 type LibraryTab = 'all' | 'installed' | 'download';
+type SteamSubView = 'main' | 'friends';
+type FriendsFilter = 'online' | 'all' | 'offline';
+
+const QUICK_FRIEND_MSGS = [
+  '¿Jugamos?',
+  'Ya entro en 2 min',
+  'Dame 5 min',
+  '¿Qué estás jugando?',
+];
 
 function escapeHtml(text: string): string {
   return text
@@ -20,27 +29,37 @@ function formatPlaytime(min: number): string {
 
 export class SteamViewController {
   private root: HTMLElement | null = null;
+  private subView: SteamSubView = 'main';
   private filterQuery = '';
   private activeTab: LibraryTab = 'all';
+  private friendsFilter: FriendsFilter = 'all';
+  private friendsQuery = '';
+  private selectedFriendId: string | null = null;
   private lastGridSig = '';
   private lastAccountsSig = '';
+  private lastFriendsSig = '';
 
   mount(container: HTMLElement, store: AppStore): void {
+    this.subView = 'main';
     this.lastGridSig = '';
     this.lastAccountsSig = '';
+    this.lastFriendsSig = '';
     this.filterQuery = '';
+    this.friendsQuery = '';
     this.activeTab = 'all';
+    this.friendsFilter = 'all';
+    this.selectedFriendId = null;
 
     container.innerHTML = `
       <div class="steam-view">
         <div class="yt-subbar">
           <button class="back-btn" id="stBackBtn">
             <span class="btn-svg">${ICONS.back}</span>
-            <span>Módulos</span>
+            <span id="stBackLabel">Módulos</span>
           </button>
           <div class="yt-brand">
             <span class="steam-logo">${ICONS.steam}</span>
-            <span>Steam</span>
+            <span id="stHeaderTitle">Steam</span>
             <span class="np-status" id="stStatusPill">Verificando...</span>
           </div>
           <div class="yt-subbar-actions">
@@ -55,8 +74,8 @@ export class SteamViewController {
           </div>
         </div>
 
-        <div class="steam-body">
-          <!-- Izquierda: Juego activo + Tabs + Buscador + Biblioteca -->
+        <!-- SUBVISTA 1: PRINCIPAL (BIBLIOTECA + DECK) -->
+        <div class="steam-body" id="stMainPane">
           <section class="steam-left">
             <div class="steam-running-banner" id="stRunningBanner" style="display:none;">
               <div class="srb-info">
@@ -96,7 +115,6 @@ export class SteamViewController {
             </div>
           </section>
 
-          <!-- Derecha: Accesos rápidos de Steam -->
           <section class="steam-right">
             <div class="steam-deck-grid">
               <button class="deck-key" id="stOpenLibraryBtn" data-action="open_library" style="--key-accent:#1b9fff">
@@ -115,9 +133,9 @@ export class SteamViewController {
                 <span class="key-icon">${ICONS.downloads}</span>
                 <span class="key-label">Descargas</span>
               </button>
-              <button class="deck-key" data-action="open_friends" style="--key-accent:#8b5cf6">
+              <button class="deck-key" id="stFriendsSubmenuBtn" style="--key-accent:#8b5cf6">
                 <span class="key-icon">${ICONS.friends}</span>
-                <span class="key-label">Amigos</span>
+                <span class="key-label" id="stFriendsBtnLabel">Amigos</span>
               </button>
               <button class="deck-key" data-action="open_screenshots" style="--key-accent:#14b8a6">
                 <span class="key-icon">${ICONS.camera}</span>
@@ -134,18 +152,81 @@ export class SteamViewController {
             </div>
           </section>
         </div>
+
+        <!-- SUBVISTA 2: SUBMENÚ AMIGOS STEAM -->
+        <div class="st-friends-layout" id="stFriendsPane" style="display:none;">
+          <aside class="st-friends-list-panel">
+            <div class="ag-filter-tabs">
+              <button class="ag-ftab active" data-fr-tab="all" id="frTabAll">Todos (0)</button>
+              <button class="ag-ftab" data-fr-tab="online" id="frTabOnline">Online (0)</button>
+              <button class="ag-ftab" data-fr-tab="offline" id="frTabOffline">Off</button>
+            </div>
+            <input
+              type="text"
+              class="ag-search-input"
+              id="frSearchInput"
+              placeholder="Buscar amigo..."
+              autocomplete="off"
+            />
+            <div class="st-friends-scroll" id="stFriendsScroll"></div>
+          </aside>
+
+          <section class="st-friend-chat-panel">
+            <div class="st-friend-head" id="stFriendHead">
+              <div class="yt-results-empty">Selecciona un amigo de la lista para escribirle</div>
+            </div>
+
+            <div class="st-quick-msgs" id="stQuickMsgs"></div>
+
+            <form class="st-friend-form" id="stFriendMsgForm">
+              <textarea
+                id="stFriendMsgInput"
+                rows="3"
+                placeholder="Escribe tu mensaje para enviarlo por Steam Chat en tu PC..."
+                required
+              ></textarea>
+              <div class="st-friend-form-actions">
+                <button type="button" class="chip-btn" id="stOpenFriendPcBtn">
+                  <span>Abrir Chat PC</span>
+                </button>
+                <button type="submit" class="ag-send-btn" id="stSendFriendMsgBtn">
+                  <span class="btn-svg">${ICONS.send}</span>
+                  <span>Enviar Mensaje</span>
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
       </div>
     `;
 
     this.root = container;
 
-    container.querySelector('#stBackBtn')?.addEventListener('click', () => store.goHome());
+    container.querySelector('#stBackBtn')?.addEventListener('click', () => {
+      if (this.subView === 'friends') {
+        this.subView = 'main';
+        this.syncSubView();
+      } else {
+        store.goHome();
+      }
+    });
+
     container.querySelector('#stFocusBtn')?.addEventListener('click', () => {
-      store.triggerAction('steam', 'focus');
+      store.triggerAction('steam', this.subView === 'friends' ? 'open_friends' : 'focus');
     });
+
     container.querySelector('#stRefreshBtn')?.addEventListener('click', () => {
-      store.triggerAction('steam', 'refresh_library');
+      store.triggerAction('steam', this.subView === 'friends' ? 'refresh_friends' : 'refresh_library');
     });
+
+    container.querySelector('#stFriendsSubmenuBtn')?.addEventListener('click', () => {
+      this.subView = 'friends';
+      this.lastFriendsSig = '';
+      this.syncSubView();
+      store.triggerAction('steam', 'refresh_friends', undefined, true);
+      this.update(store);
+    });
+
     container.querySelector('#stCloseActiveBtn')?.addEventListener('click', () => {
       const running = store.getSteamState().runningGames[0];
       if (!running) return;
@@ -192,7 +273,86 @@ export class SteamViewController {
       this.update(store);
     });
 
+    // Friends submenu bindings
+    container.querySelectorAll<HTMLButtonElement>('[data-fr-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.friendsFilter = (btn.dataset.frTab as FriendsFilter) || 'all';
+        this.lastFriendsSig = '';
+        this.update(store);
+      });
+    });
+
+    const frSearch = container.querySelector<HTMLInputElement>('#frSearchInput');
+    frSearch?.addEventListener('input', () => {
+      this.friendsQuery = frSearch.value.trim().toLowerCase();
+      this.lastFriendsSig = '';
+      this.update(store);
+    });
+
+    const quickMsgsEl = container.querySelector<HTMLElement>('#stQuickMsgs');
+    if (quickMsgsEl) {
+      for (const text of QUICK_FRIEND_MSGS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ag-preset-btn';
+        btn.textContent = text;
+        btn.addEventListener('click', () => {
+          if (!this.selectedFriendId) {
+            store.showToast('Primero selecciona un amigo de la lista', true);
+            return;
+          }
+          store.triggerAction('steam', 'send_friend_message', {
+            steamId64: this.selectedFriendId,
+            message: text,
+          });
+        });
+        quickMsgsEl.appendChild(btn);
+      }
+    }
+
+    container.querySelector('#stOpenFriendPcBtn')?.addEventListener('click', () => {
+      if (!this.selectedFriendId) {
+        store.showToast('Selecciona primero un amigo', true);
+        return;
+      }
+      store.triggerAction('steam', 'open_friend_chat', { steamId64: this.selectedFriendId });
+    });
+
+    const msgForm = container.querySelector<HTMLFormElement>('#stFriendMsgForm');
+    const msgInput = container.querySelector<HTMLTextAreaElement>('#stFriendMsgInput');
+    msgForm?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!this.selectedFriendId) {
+        store.showToast('Selecciona un amigo de la lista primero', true);
+        return;
+      }
+      const message = msgInput?.value.trim() || '';
+      if (!message) return;
+      const res = await store.triggerAction('steam', 'send_friend_message', {
+        steamId64: this.selectedFriendId,
+        message,
+      });
+      if (res.ok && msgInput) {
+        msgInput.value = '';
+      }
+    });
+
+    this.syncSubView();
     this.update(store);
+  }
+
+  private syncSubView(): void {
+    if (!this.root) return;
+    const mainPane = this.root.querySelector<HTMLElement>('#stMainPane');
+    const friendsPane = this.root.querySelector<HTMLElement>('#stFriendsPane');
+    const backLabel = this.root.querySelector<HTMLElement>('#stBackLabel');
+    const headerTitle = this.root.querySelector<HTMLElement>('#stHeaderTitle');
+
+    const isFriends = this.subView === 'friends';
+    if (mainPane) mainPane.style.display = isFriends ? 'none' : 'grid';
+    if (friendsPane) friendsPane.style.display = isFriends ? 'grid' : 'none';
+    if (backLabel) backLabel.textContent = isFriends ? 'Steam' : 'Módulos';
+    if (headerTitle) headerTitle.textContent = isFriends ? 'Amigos de Steam' : 'Steam';
   }
 
   update(store: AppStore): void {
@@ -203,6 +363,7 @@ export class SteamViewController {
     const runningBanner = this.root.querySelector<HTMLElement>('#stRunningBanner');
     const runningName = this.root.querySelector<HTMLElement>('#stRunningName');
     const deckCloseBtn = this.root.querySelector<HTMLElement>('#stDeckCloseGameBtn');
+    const friendsBtnLabel = this.root.querySelector<HTMLElement>('#stFriendsBtnLabel');
     const gameCount = this.root.querySelector<HTMLElement>('#stGameCount');
     const grid = this.root.querySelector<HTMLElement>('#stGamesGrid');
     const tabAll = this.root.querySelector<HTMLElement>('#stTabAll');
@@ -210,6 +371,12 @@ export class SteamViewController {
     const tabDownload = this.root.querySelector<HTMLElement>('#stTabDownload');
     const profilesBar = this.root.querySelector<HTMLElement>('#stProfilesBar');
     const profilePills = this.root.querySelector<HTMLElement>('#stProfilePills');
+
+    const onlineFriendsCount = (st.friends || []).filter((f) => f.status !== 'offline').length;
+    if (friendsBtnLabel) {
+      friendsBtnLabel.textContent =
+        onlineFriendsCount > 0 ? `Amigos (${onlineFriendsCount})` : 'Amigos';
+    }
 
     if (profilesBar && profilePills) {
       const accounts = st.accounts || [];
@@ -227,7 +394,11 @@ export class SteamViewController {
             pill.addEventListener('click', () => {
               const cur = store.getSteamState();
               if (cur.steamRunning && !acc.isActive) {
-                if (!confirm(`¿Cambiar Steam al perfil "${acc.personaName}"? (Steam se reiniciará en esa cuenta)`)) {
+                if (
+                  !confirm(
+                    `¿Cambiar Steam al perfil "${acc.personaName}"? (Steam se reiniciará en esa cuenta)`
+                  )
+                ) {
                   return;
                 }
               }
@@ -297,66 +468,159 @@ export class SteamViewController {
       gameCount.textContent = `${filtered.length} ${filtered.length === 1 ? 'juego' : 'juegos'}`;
     }
 
-    if (!grid) return;
+    if (grid) {
+      const sig = `${this.activeTab}|${filtered.map((g) => `${g.appId}:${g.installed ? 1 : 0}:${g.isRunning ? 1 : 0}`).join('|')}`;
+      if (sig !== this.lastGridSig) {
+        this.lastGridSig = sig;
+        if (filtered.length === 0) {
+          grid.innerHTML = `<div class="yt-results-empty">No hay juegos en esta vista</div>`;
+        } else {
+          grid.innerHTML = '';
+          for (const game of filtered) {
+            const card = document.createElement('div');
+            card.className =
+              'steam-game-card' +
+              (game.isRunning ? ' running' : '') +
+              (!game.installed ? ' not-installed' : '');
 
-    const sig = `${this.activeTab}|${filtered.map((g) => `${g.appId}:${g.installed ? 1 : 0}:${g.isRunning ? 1 : 0}`).join('|')}`;
-    if (sig === this.lastGridSig) return;
-    this.lastGridSig = sig;
+            const badgeHtml = game.isRunning
+              ? '<span class="sg-live-tag">EN EJECUCIÓN</span>'
+              : !game.installed
+                ? '<span class="sg-cloud-tag">EN BIBLIOTECA</span>'
+                : '';
 
-    if (filtered.length === 0) {
-      grid.innerHTML = `<div class="yt-results-empty">No hay juegos en esta vista</div>`;
+            const metaText = game.installed
+              ? `${game.sizeGb} GB`
+              : formatPlaytime(game.playtimeMin) || 'No instalado';
+
+            const actionBtnHtml = game.isRunning
+              ? `<button class="sg-btn stop" data-close="${escapeHtml(game.appId)}">Cerrar</button>`
+              : game.installed
+                ? `<button class="sg-btn play" data-play="${escapeHtml(game.appId)}">Jugar</button>`
+                : `<button class="sg-btn download" data-install="${escapeHtml(game.appId)}">Descargar</button>`;
+
+            card.innerHTML = `
+              <div class="sg-cover">
+                <img src="${escapeHtml(game.headerImage)}" alt="${escapeHtml(game.name)}" loading="lazy" />
+                ${badgeHtml}
+                <span class="sg-size">${escapeHtml(metaText)}</span>
+              </div>
+              <div class="sg-footer">
+                <div class="sg-title">${escapeHtml(game.name)}</div>
+                <div class="sg-actions">${actionBtnHtml}</div>
+              </div>
+            `;
+
+            card.querySelector<HTMLButtonElement>('[data-play]')?.addEventListener('click', () => {
+              store.triggerAction('steam', 'launch_game', { appId: game.appId });
+            });
+            card.querySelector<HTMLButtonElement>('[data-close]')?.addEventListener('click', () => {
+              store.triggerAction('steam', 'close_game', { appId: game.appId });
+            });
+            card.querySelector<HTMLButtonElement>('[data-install]')?.addEventListener('click', () => {
+              store.triggerAction('steam', 'install_game', { appId: game.appId });
+            });
+
+            grid.appendChild(card);
+          }
+        }
+      }
+    }
+
+    // Update Friends submenu
+    this.updateFriendsSubmenu(st.friends || []);
+  }
+
+  private updateFriendsSubmenu(friends: SteamFriend[]): void {
+    if (!this.root) return;
+
+    const tabAll = this.root.querySelector<HTMLElement>('#frTabAll');
+    const tabOnline = this.root.querySelector<HTMLElement>('#frTabOnline');
+    const tabOffline = this.root.querySelector<HTMLElement>('#frTabOffline');
+    const scrollEl = this.root.querySelector<HTMLElement>('#stFriendsScroll');
+    const headEl = this.root.querySelector<HTMLElement>('#stFriendHead');
+
+    const onlineList = friends.filter((f) => f.status !== 'offline');
+    if (tabAll) {
+      tabAll.textContent = `Todos (${friends.length})`;
+      tabAll.classList.toggle('active', this.friendsFilter === 'all');
+    }
+    if (tabOnline) {
+      tabOnline.textContent = `Online (${onlineList.length})`;
+      tabOnline.classList.toggle('active', this.friendsFilter === 'online');
+    }
+    if (tabOffline) {
+      tabOffline.classList.toggle('active', this.friendsFilter === 'offline');
+    }
+
+    let list = friends;
+    if (this.friendsFilter === 'online') {
+      list = list.filter((f) => f.status !== 'offline');
+    } else if (this.friendsFilter === 'offline') {
+      list = list.filter((f) => f.status === 'offline');
+    }
+
+    if (this.friendsQuery) {
+      list = list.filter(
+        (f) =>
+          f.name.toLowerCase().includes(this.friendsQuery) ||
+          f.statusText.toLowerCase().includes(this.friendsQuery)
+      );
+    }
+
+    if (!this.selectedFriendId && list.length > 0) {
+      this.selectedFriendId = list[0].steamId64;
+    }
+
+    const selected = friends.find((f) => f.steamId64 === this.selectedFriendId) || null;
+    if (headEl) {
+      if (selected) {
+        headEl.innerHTML = `
+          <div class="st-fr-head-row">
+            <img class="st-fr-avatar ${selected.status}" src="${escapeHtml(selected.avatar)}" alt="" />
+            <div class="st-fr-head-meta">
+              <strong>${escapeHtml(selected.name)}</strong>
+              <span class="st-fr-status ${selected.status}">${escapeHtml(selected.statusText)}</span>
+            </div>
+          </div>
+        `;
+      } else {
+        headEl.innerHTML = `<div class="yt-results-empty">Selecciona un amigo para escribirle</div>`;
+      }
+    }
+
+    if (!scrollEl) return;
+    const sig = `${this.friendsFilter}|${this.selectedFriendId}|${list
+      .map((f) => `${f.steamId64}:${f.status}`)
+      .join('|')}`;
+    if (sig === this.lastFriendsSig) return;
+    this.lastFriendsSig = sig;
+
+    if (list.length === 0) {
+      scrollEl.innerHTML = `<div class="yt-results-empty">No se encontraron amigos (verifica que la lista de amigos de tu perfil de Steam sea pública)</div>`;
       return;
     }
 
-    grid.innerHTML = '';
-    for (const game of filtered) {
-      const card = document.createElement('div');
-      card.className =
-        'steam-game-card' +
-        (game.isRunning ? ' running' : '') +
-        (!game.installed ? ' not-installed' : '');
-
-      const badgeHtml = game.isRunning
-        ? '<span class="sg-live-tag">EN EJECUCIÓN</span>'
-        : !game.installed
-          ? '<span class="sg-cloud-tag">EN BIBLIOTECA</span>'
-          : '';
-
-      const metaText = game.installed
-        ? `${game.sizeGb} GB`
-        : formatPlaytime(game.playtimeMin) || 'No instalado';
-
-      const actionBtnHtml = game.isRunning
-        ? `<button class="sg-btn stop" data-close="${escapeHtml(game.appId)}">Cerrar</button>`
-        : game.installed
-          ? `<button class="sg-btn play" data-play="${escapeHtml(game.appId)}">Jugar</button>`
-          : `<button class="sg-btn download" data-install="${escapeHtml(game.appId)}">Descargar</button>`;
-
-      card.innerHTML = `
-        <div class="sg-cover">
-          <img src="${escapeHtml(game.headerImage)}" alt="${escapeHtml(game.name)}" loading="lazy" />
-          ${badgeHtml}
-          <span class="sg-size">${escapeHtml(metaText)}</span>
+    scrollEl.innerHTML = '';
+    for (const friend of list) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className =
+        'st-friend-row' + (friend.steamId64 === this.selectedFriendId ? ' selected' : '');
+      row.innerHTML = `
+        <img class="st-fr-avatar ${friend.status}" src="${escapeHtml(friend.avatar)}" alt="" loading="lazy" />
+        <div class="st-fr-meta">
+          <strong>${escapeHtml(friend.name)}</strong>
+          <span class="st-fr-status ${friend.status}">${escapeHtml(friend.statusText)}</span>
         </div>
-        <div class="sg-footer">
-          <div class="sg-title">${escapeHtml(game.name)}</div>
-          <div class="sg-actions">${actionBtnHtml}</div>
-        </div>
+        <span class="st-fr-dot ${friend.status}"></span>
       `;
-
-      card.querySelector<HTMLButtonElement>('[data-play]')?.addEventListener('click', () => {
-        store.triggerAction('steam', 'launch_game', { appId: game.appId });
+      row.addEventListener('click', () => {
+        this.selectedFriendId = friend.steamId64;
+        this.lastFriendsSig = '';
+        this.updateFriendsSubmenu(friends);
       });
-
-      card.querySelector<HTMLButtonElement>('[data-close]')?.addEventListener('click', () => {
-        store.triggerAction('steam', 'close_game', { appId: game.appId });
-      });
-
-      card.querySelector<HTMLButtonElement>('[data-install]')?.addEventListener('click', () => {
-        store.triggerAction('steam', 'install_game', { appId: game.appId });
-      });
-
-      grid.appendChild(card);
+      scrollEl.appendChild(row);
     }
   }
 }

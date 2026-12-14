@@ -79,11 +79,28 @@ function createSteamMocks(steamRunning = true, runningGames: RunningSteamGame[] 
     async getInstalledGames() {
       return games;
     },
+    async getFriends() {
+      return [
+        {
+          steamId64: '76561198393795186',
+          name: 'Jhonny',
+          avatar: 'https://avatars.steamstatic.com/test.jpg',
+          status: 'online',
+          statusText: 'En línea',
+        },
+      ];
+    },
     async getRunningGames() {
       return activeRunning;
     },
     async switchAccount(accountName) {
       calls.push(`switchAccount:${accountName}`);
+    },
+    async openFriendChat(steamId64) {
+      calls.push(`openFriendChat:${steamId64}`);
+    },
+    async sendFriendMessage(steamId64, message) {
+      calls.push(`sendFriendMessage:${steamId64}:${message}`);
     },
     async launchSteam() {
       calls.push('launchSteam');
@@ -128,6 +145,13 @@ test('SteamModule launches Steam when closed and loads installed games', async (
   const switchRes = await mod.executeAction('switch_account', { accountName: 'garrax11' });
   assert.equal(switchRes.ok, true);
   assert.ok(calls.includes('switchAccount:garrax11'));
+
+  const msgRes = await mod.executeAction('send_friend_message', {
+    steamId64: '76561198393795186',
+    message: 'Sale partida?',
+  });
+  assert.equal(msgRes.ok, true);
+  assert.ok(calls.includes('sendFriendMessage:76561198393795186:Sale partida?'));
 });
 
 test('SteamModule focuses Steam when already running, launches and closes active game', async () => {
