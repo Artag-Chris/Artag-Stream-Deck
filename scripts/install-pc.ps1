@@ -119,7 +119,22 @@ try {
   Write-Host "    New-NetFirewallRule -DisplayName 'Artag Stream Deck' -Direction Inbound -Protocol TCP -LocalPort $Port -Action Allow -Profile Private" -ForegroundColor DarkGray
 }
 
-# 6b. Instalar Sunshine (servidor para Moonlight Game Streaming) si no existe
+# 6b. Instalar Sunshine + ViGEmBus (servidor y mando virtual Xbox/PS4 para Moonlight Game Streaming)
+$vigemDev = Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -like '*ViGEm*' -or $_.InstanceId -like '*ViGEm*' }
+if (-not $vigemDev) {
+  if (Get-Command winget -ErrorAction SilentlyContinue) {
+    Write-Host '[*] Instalando ViGEmBus (driver de mando virtual Xbox/DualShock para controles tactiles de Moonlight)...' -ForegroundColor Cyan
+    try {
+      winget install --id ViGEm.ViGEmBus --exact --accept-package-agreements --accept-source-agreements
+      Write-Host '[OK] ViGEmBus instalado' -ForegroundColor Green
+    } catch {
+      Write-Host '[i] No se pudo instalar ViGEmBus automaticamente. Instalalo con: winget install ViGEm.ViGEmBus' -ForegroundColor Yellow
+    }
+  }
+} else {
+  Write-Host '[OK] ViGEmBus (mando virtual) ya esta instalado' -ForegroundColor Green
+}
+
 $sunshineExe = 'C:\Program Files\Sunshine\sunshine.exe'
 $sunshineSvc = Get-Service -Name '*sunshine*' -ErrorAction SilentlyContinue
 if (-not (Test-Path $sunshineExe) -and -not $sunshineSvc) {
