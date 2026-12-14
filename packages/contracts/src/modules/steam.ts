@@ -54,6 +54,15 @@ export interface RunningSteamGame {
   processName: string;
 }
 
+export interface SteamLibraryFolder {
+  index: number;
+  path: string;
+  drive: string;
+  label: string;
+  freeGb: number;
+  totalGb: number;
+}
+
 export interface SteamState {
   steamRunning: boolean;
   accounts: SteamAccount[];
@@ -61,6 +70,7 @@ export interface SteamState {
   games: SteamGame[];
   friends: SteamFriend[];
   runningGames: RunningSteamGame[];
+  libraryFolders?: SteamLibraryFolder[];
   updatedAt: number;
 }
 
@@ -71,5 +81,6 @@ export const INITIAL_STEAM_STATE: SteamState = {
   games: [],
   friends: [],
   runningGames: [],
+  libraryFolders: [],
   updatedAt: 0,
 };

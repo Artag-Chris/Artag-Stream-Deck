@@ -532,7 +532,12 @@ export class SteamViewController {
               store.triggerAction('steam', 'close_game', { appId: game.appId });
             });
             card.querySelector<HTMLButtonElement>('[data-install]')?.addEventListener('click', () => {
-              store.triggerAction('steam', 'install_game', { appId: game.appId });
+              const folders = store.getSteamState().libraryFolders || [];
+              if (folders.length > 1) {
+                this.openDrivePickerModal(store, game, folders);
+              } else {
+                store.triggerAction('steam', 'install_game', { appId: game.appId });
+              }
             });
 
             grid.appendChild(card);
@@ -636,5 +641,49 @@ export class SteamViewController {
       });
       scrollEl.appendChild(row);
     }
+  }
+
+  private openDrivePickerModal(
+    store: AppStore,
+    game: SteamGame,
+    folders: Array<{ index: number; path: string; drive: string; label: string; freeGb: number; totalGb: number }>
+  ): void {
+    document.getElementById('stDriveModal')?.remove();
+    const backdrop = document.createElement('div');
+    backdrop.id = 'stDriveModal';
+    backdrop.className = 'modal-backdrop open';
+    backdrop.innerHTML = `
+      <div class="modal ag-prompt-modal">
+        <div class="modal-head-row">
+          <span class="ag-alert-badge">⬇️ Descargar en Steam</span>
+          <button type="button" class="modal-btn" id="stDriveCloseBtn">✕</button>
+        </div>
+        <h3>${escapeHtml(game.name)}</h3>
+        <p style="margin:0;font-size:0.84rem;color:var(--muted);">Elige en qué disco de tu PC quieres instalar este juego:</p>
+        <div class="ag-prompt-options" id="stDriveOptions"></div>
+      </div>
+    `;
+
+    const optsBox = backdrop.querySelector('#stDriveOptions')!;
+    for (const f of folders) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'modal-btn ag-prompt-opt-btn ' + (f.index === 0 ? '' : 'primary');
+      btn.innerHTML = `💾 ${escapeHtml(f.label)} — <strong>${f.freeGb} GB libres</strong> <span style="opacity:0.75;font-size:0.76rem;display:block;font-weight:400;">${escapeHtml(f.path)}</span>`;
+      btn.addEventListener('click', () => {
+        backdrop.remove();
+        store.triggerAction('steam', 'install_game', {
+          appId: game.appId,
+          libraryIndex: f.index,
+        });
+      });
+      optsBox.appendChild(btn);
+    }
+
+    backdrop.querySelector('#stDriveCloseBtn')?.addEventListener('click', () => backdrop.remove());
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) backdrop.remove();
+    });
+    document.body.appendChild(backdrop);
   }
 }

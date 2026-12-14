@@ -7,6 +7,7 @@ import type {
   SteamFriend,
   SteamFriendStatus,
   SteamGame,
+  SteamLibraryFolder,
 } from '@artag/contracts';
 import type { SteamLibraryPort } from '../../../../domain/ports/out/SteamLibraryPort.js';
 
@@ -554,9 +555,56 @@ Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.Executa
     await this.openSteamUri(`steam://rungameid/${cleanId}`);
   }
 
-  async installGame(appId: string): Promise<void> {
+  async getLibraryFoldersInfo(): Promise<SteamLibraryFolder[]> {
+    const folders = this.getLibraryFolders();
+    const result: SteamLibraryFolder[] = [];
+
+    for (let i = 0; i < folders.length; i++) {
+      const folderPath = folders[i];
+      const driveMatch = folderPath.match(/^([A-Za-z]:)/);
+      const drive = driveMatch ? driveMatch[1].toUpperCase() : 'C:';
+      let freeGb = 0;
+      let totalGb = 0;
+      try {
+        const st = fs.statfsSync(folderPath);
+        freeGb = Math.round(((st.bavail * st.bsize) / (1024 ** 3)) * 10) / 10;
+        totalGb = Math.round(((st.blocks * st.bsize) / (1024 ** 3)) * 10) / 10;
+      } catch {
+        // ignore statfs failure
+      }
+      result.push({
+        index: i,
+        path: folderPath,
+        drive,
+        label: `Disco (${drive})`,
+        freeGb,
+        totalGb,
+      });
+    }
+
+    return result;
+  }
+
+  async installGame(appId: string, libraryIndex?: number): Promise<void> {
     const cleanId = appId.replace(/[^0-9]/g, '');
     await this.openSteamUri(`steam://install/${cleanId}`);
+
+    if (typeof libraryIndex === 'number' && Number.isFinite(libraryIndex) && libraryIndex >= 0) {
+      const steps = Math.min(10, Math.max(0, Math.floor(libraryIndex)));
+      const ps = `
+Start-Sleep -Milliseconds 1800
+Add-Type -AssemblyName System.Windows.Forms
+$ws = New-Object -ComObject WScript.Shell
+$ws.AppActivate("Steam") | Out-Null
+Start-Sleep -Milliseconds 250
+for ($i = 0; $i -lt ${steps}; $i++) {
+  [System.Windows.Forms.SendKeys]::SendWait("{DOWN}")
+  Start-Sleep -Milliseconds 140
+}
+[System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+`;
+      runPs(ps).catch(() => {});
+    }
   }
 
   async closeGame(appId: string, games: SteamGame[]): Promise<{ closed: boolean; count: number }> {

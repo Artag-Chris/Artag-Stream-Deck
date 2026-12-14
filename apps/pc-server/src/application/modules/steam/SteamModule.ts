@@ -107,6 +107,9 @@ export class SteamModule implements DeckModulePort {
 
       const runningGames = await this.steamLibrary.getRunningGames(baseGames);
       const runningSet = new Set(runningGames.map((r) => r.appId));
+      const libraryFolders = this.steamLibrary.getLibraryFoldersInfo
+        ? await this.steamLibrary.getLibraryFoldersInfo()
+        : this.state.libraryFolders || [];
 
       const games = baseGames.map((g) => ({
         ...g,
@@ -120,6 +123,7 @@ export class SteamModule implements DeckModulePort {
         games,
         friends,
         runningGames,
+        libraryFolders,
         updatedAt: Date.now(),
       });
     } finally {
@@ -184,15 +188,23 @@ export class SteamModule implements DeckModulePort {
 
       case 'install_game': {
         const appId = typeof payload.appId === 'string' ? payload.appId.trim() : '';
+        const libraryIndex =
+          typeof payload.libraryIndex === 'number' && Number.isFinite(payload.libraryIndex)
+            ? payload.libraryIndex
+            : undefined;
         if (!appId) {
           return { ok: false, error: 'Falta appId del juego para descargar' };
         }
         const game = this.state.games.find((g) => g.appId === appId);
-        await this.steamLibrary.installGame(appId);
+        await this.steamLibrary.installGame(appId, libraryIndex);
         await this.windowControl.focusWindowByTitle(['Steam']);
+        const folder =
+          libraryIndex !== undefined
+            ? (this.state.libraryFolders || []).find((f) => f.index === libraryIndex)
+            : undefined;
         return {
           ok: true,
-          message: `Iniciando descarga de ${game ? game.name : `juego #${appId}`} en Steam`,
+          message: `Descargando ${game ? game.name : `juego #${appId}`}${folder ? ` en ${folder.label}` : ''} en Steam`,
         };
       }
 
