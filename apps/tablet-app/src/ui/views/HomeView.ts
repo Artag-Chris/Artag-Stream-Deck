@@ -8,6 +8,20 @@ import type {
 import type { AppStore } from '../../application/AppStore';
 import { getModuleIcon, ICONS } from '../icons';
 
+let activeDragCleanup: (() => void) | null = null;
+let draggingActive = false;
+
+export function isHomeDragging(): boolean {
+  return draggingActive;
+}
+
+function removeAllGhosts(): void {
+  document.querySelectorAll('.drag-ghost').forEach((el) => el.remove());
+  document.querySelectorAll('.module-card.drag-over').forEach((el) => {
+    el.classList.remove('drag-over');
+  });
+}
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -17,6 +31,10 @@ function escapeHtml(text: string): string {
 }
 
 export function renderHomeView(container: HTMLElement, store: AppStore): void {
+  // Never tear down the DOM while the user's finger is actively dragging a card
+  if (draggingActive) return;
+  removeAllGhosts();
+
   const state = store.getState();
   const orderedModules = store.getOrderedModules();
 
@@ -108,11 +126,10 @@ export function renderHomeView(container: HTMLElement, store: AppStore): void {
       ${liveBadge}
     `;
 
-    attachTouchDragHandlers(card, mod.id, store);
+    attachTouchDragHandlers(card, mod.id, container, store);
     grid.appendChild(card);
   }
 
-  // Slot visual para futuros módulos enchufables
   const placeholder = document.createElement('div');
   placeholder.className = 'module-card placeholder';
   placeholder.innerHTML = `
@@ -129,118 +146,127 @@ export function renderHomeView(container: HTMLElement, store: AppStore): void {
   container.appendChild(wrapper);
 }
 
-function attachTouchDragHandlers(card: HTMLElement, moduleId: string, store: AppStore): void {
+function attachTouchDragHandlers(
+  card: HTMLElement,
+  moduleId: string,
+  container: HTMLElement,
+  store: AppStore
+): void {
   let longPressTimer: ReturnType<typeof setTimeout> | null = null;
-  let dragging = false;
   let didDrag = false;
-  let ghost: HTMLElement | null = null;
-  let startX = 0;
-  let startY = 0;
-  let offsetX = 0;
-  let offsetY = 0;
-  let lastTargetId: string | null = null;
-
-  const startDrag = (clientX: number, clientY: number) => {
-    dragging = true;
-    didDrag = true;
-    const rect = card.getBoundingClientRect();
-    offsetX = clientX - rect.left;
-    offsetY = clientY - rect.top;
-
-    ghost = card.cloneNode(true) as HTMLElement;
-    ghost.className = 'module-card drag-ghost';
-    ghost.style.width = `${rect.width}px`;
-    ghost.style.height = `${rect.height}px`;
-    ghost.style.left = `${rect.left}px`;
-    ghost.style.top = `${rect.top}px`;
-    document.body.appendChild(ghost);
-
-    card.classList.add('dragging-source');
-    if (navigator.vibrate) navigator.vibrate(22);
-  };
-
-  const cleanup = () => {
-    if (longPressTimer) {
-      clearTimeout(longPressTimer);
-      longPressTimer = null;
-    }
-    if (ghost) {
-      ghost.remove();
-      ghost = null;
-    }
-    card.classList.remove('dragging-source');
-    document.querySelectorAll('.module-card.drag-over').forEach((el) => {
-      el.classList.remove('drag-over');
-    });
-    dragging = false;
-    lastTargetId = null;
-  };
 
   card.addEventListener('pointerdown', (e: PointerEvent) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
-    startX = e.clientX;
-    startY = e.clientY;
+    if (draggingActive) return;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
     didDrag = false;
 
-    const isReorderMode = store.getState().reorderMode;
-    if (isReorderMode) {
-      card.setPointerCapture(e.pointerId);
-      startDrag(e.clientX, e.clientY);
+    const beginDrag = (curX: number, curY: number) => {
+      if (activeDragCleanup) activeDragCleanup();
+      removeAllGhosts();
+
+      draggingActive = true;
+      didDrag = true;
+
+      const rect = card.getBoundingClientRect();
+      const offsetX = curX - rect.left;
+      const offsetY = curY - rect.top;
+      let lastTargetId: string | null = null;
+
+      const ghost = card.cloneNode(true) as HTMLElement;
+      ghost.className = 'module-card drag-ghost';
+      ghost.style.width = `${rect.width}px`;
+      ghost.style.height = `${rect.height}px`;
+      ghost.style.left = `${rect.left}px`;
+      ghost.style.top = `${rect.top}px`;
+      document.body.appendChild(ghost);
+
+      card.classList.add('dragging-source');
+      if (navigator.vibrate) navigator.vibrate(22);
+
+      const onWindowMove = (ev: PointerEvent) => {
+        ev.preventDefault();
+        ghost.style.left = `${ev.clientX - offsetX}px`;
+        ghost.style.top = `${ev.clientY - offsetY}px`;
+
+        const hit = document.elementFromPoint(ev.clientX, ev.clientY);
+        const targetCard = hit?.closest<HTMLElement>('.module-card[data-module-id]');
+        const targetId = targetCard?.dataset.moduleId || null;
+
+        document.querySelectorAll('.module-card.drag-over').forEach((el) => {
+          el.classList.remove('drag-over');
+        });
+
+        if (targetCard && targetId && targetId !== moduleId) {
+          targetCard.classList.add('drag-over');
+          lastTargetId = targetId;
+        } else {
+          lastTargetId = null;
+        }
+      };
+
+      const finish = (commit: boolean) => {
+        window.removeEventListener('pointermove', onWindowMove);
+        window.removeEventListener('pointerup', onWindowUp);
+        window.removeEventListener('pointercancel', onWindowCancel);
+        activeDragCleanup = null;
+
+        const dropId = lastTargetId;
+        ghost.remove();
+        removeAllGhosts();
+        card.classList.remove('dragging-source');
+        draggingActive = false;
+
+        if (commit && dropId && dropId !== moduleId) {
+          store.reorderModules(moduleId, dropId);
+        } else {
+          renderHomeView(container, store);
+        }
+      };
+
+      const onWindowUp = () => finish(true);
+      const onWindowCancel = () => finish(false);
+
+      activeDragCleanup = () => finish(false);
+      window.addEventListener('pointermove', onWindowMove, { passive: false });
+      window.addEventListener('pointerup', onWindowUp);
+      window.addEventListener('pointercancel', onWindowCancel);
+    };
+
+    if (store.getState().reorderMode) {
+      beginDrag(startX, startY);
     } else {
+      const cancelPress = () => {
+        if (longPressTimer) {
+          clearTimeout(longPressTimer);
+          longPressTimer = null;
+        }
+        window.removeEventListener('pointermove', onEarlyMove);
+        window.removeEventListener('pointerup', cancelPress);
+        window.removeEventListener('pointercancel', cancelPress);
+      };
+
+      const onEarlyMove = (ev: PointerEvent) => {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 12) {
+          cancelPress();
+        }
+      };
+
       longPressTimer = setTimeout(() => {
-        try {
-          card.setPointerCapture(e.pointerId);
-        } catch {}
-        startDrag(startX, startY);
+        cancelPress();
+        beginDrag(startX, startY);
       }, 360);
+
+      window.addEventListener('pointermove', onEarlyMove);
+      window.addEventListener('pointerup', cancelPress);
+      window.addEventListener('pointercancel', cancelPress);
     }
   });
-
-  card.addEventListener('pointermove', (e: PointerEvent) => {
-    if (!dragging) {
-      if (longPressTimer && Math.hypot(e.clientX - startX, e.clientY - startY) > 12) {
-        clearTimeout(longPressTimer);
-        longPressTimer = null;
-      }
-      return;
-    }
-
-    e.preventDefault();
-    if (ghost) {
-      ghost.style.left = `${e.clientX - offsetX}px`;
-      ghost.style.top = `${e.clientY - offsetY}px`;
-    }
-
-    const hit = document.elementFromPoint(e.clientX, e.clientY);
-    const targetCard = hit?.closest<HTMLElement>('.module-card[data-module-id]');
-    const targetId = targetCard?.dataset.moduleId || null;
-
-    document.querySelectorAll('.module-card.drag-over').forEach((el) => {
-      el.classList.remove('drag-over');
-    });
-
-    if (targetCard && targetId && targetId !== moduleId) {
-      targetCard.classList.add('drag-over');
-      lastTargetId = targetId;
-    } else {
-      lastTargetId = null;
-    }
-  });
-
-  const finishDrag = () => {
-    const dropTarget = lastTargetId;
-    const wasDragging = dragging;
-    cleanup();
-    if (wasDragging && dropTarget && dropTarget !== moduleId) {
-      store.reorderModules(moduleId, dropTarget);
-    }
-  };
-
-  card.addEventListener('pointerup', finishDrag);
-  card.addEventListener('pointercancel', cleanup);
 
   card.addEventListener('click', (e) => {
-    if (didDrag || store.getState().reorderMode) {
+    if (didDrag || draggingActive || store.getState().reorderMode) {
       e.preventDefault();
       didDrag = false;
       return;
