@@ -1,9 +1,11 @@
-import type { RunningSteamGame, SteamGame } from '@artag/contracts';
+import type { RunningSteamGame, SteamAccount, SteamGame } from '@artag/contracts';
 
 export interface SteamLibraryPort {
   isSteamRunning(): Promise<boolean>;
-  getInstalledGames(): Promise<SteamGame[]>;
+  getAccounts(): Promise<SteamAccount[]>;
+  getInstalledGames(steam3Id?: string): Promise<SteamGame[]>;
   getRunningGames(games: SteamGame[]): Promise<RunningSteamGame[]>;
+  switchAccount(accountName: string): Promise<void>;
   launchSteam(): Promise<void>;
   openSteamUri(uri: string): Promise<void>;
   launchGame(appId: string): Promise<void>;

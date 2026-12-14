@@ -4,6 +4,7 @@ export type SteamActionType =
   | 'launch_game'
   | 'install_game'
   | 'close_game'
+  | 'switch_account'
   | 'open_library'
   | 'open_big_picture'
   | 'open_store'
@@ -11,6 +12,14 @@ export type SteamActionType =
   | 'open_friends'
   | 'open_screenshots'
   | 'shutdown_steam';
+
+export interface SteamAccount {
+  steamId64: string;
+  steam3Id: string;
+  accountName: string;
+  personaName: string;
+  isActive: boolean;
+}
 
 export interface SteamGame {
   appId: string;
@@ -34,6 +43,8 @@ export interface RunningSteamGame {
 
 export interface SteamState {
   steamRunning: boolean;
+  accounts: SteamAccount[];
+  activeAccountName: string | null;
   games: SteamGame[];
   runningGames: RunningSteamGame[];
   updatedAt: number;
@@ -41,6 +52,8 @@ export interface SteamState {
 
 export const INITIAL_STEAM_STATE: SteamState = {
   steamRunning: false,
+  accounts: [],
+  activeAccountName: null,
   games: [],
   runningGames: [],
   updatedAt: 0,

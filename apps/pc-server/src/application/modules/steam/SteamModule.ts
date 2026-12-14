@@ -23,6 +23,7 @@ export class SteamModule implements DeckModulePort {
       'launch_game',
       'install_game',
       'close_game',
+      'switch_account',
       'open_library',
       'open_big_picture',
       'open_store',
@@ -82,12 +83,19 @@ export class SteamModule implements DeckModulePort {
     if (this.refreshing) return;
     this.refreshing = true;
     try {
-      const [steamRunning, baseGames] = await Promise.all([
+      const [steamRunning, accounts] = await Promise.all([
         this.steamLibrary.isSteamRunning(),
-        reloadLibrary || this.state.games.length === 0
-          ? this.steamLibrary.getInstalledGames()
-          : Promise.resolve(this.state.games),
+        reloadLibrary || this.state.accounts.length === 0
+          ? this.steamLibrary.getAccounts()
+          : Promise.resolve(this.state.accounts),
       ]);
+
+      const activeAccount = accounts.find((a) => a.isActive) || accounts[0] || null;
+
+      const baseGames =
+        reloadLibrary || this.state.games.length === 0
+          ? await this.steamLibrary.getInstalledGames(activeAccount?.steam3Id)
+          : this.state.games;
 
       const runningGames = await this.steamLibrary.getRunningGames(baseGames);
       const runningSet = new Set(runningGames.map((r) => r.appId));
@@ -99,6 +107,8 @@ export class SteamModule implements DeckModulePort {
 
       this.patchState({
         steamRunning,
+        accounts,
+        activeAccountName: activeAccount?.accountName ?? null,
         games,
         runningGames,
         updatedAt: Date.now(),
@@ -174,6 +184,23 @@ export class SteamModule implements DeckModulePort {
         return {
           ok: true,
           message: `Iniciando descarga de ${game ? game.name : `juego #${appId}`} en Steam`,
+        };
+      }
+
+      case 'switch_account': {
+        const accountName =
+          typeof payload.accountName === 'string' ? payload.accountName.trim() : '';
+        if (!accountName) {
+          return { ok: false, error: 'Falta el perfil de Steam a seleccionar' };
+        }
+        const target = this.state.accounts.find(
+          (a) => a.accountName.toLowerCase() === accountName.toLowerCase()
+        );
+        await this.steamLibrary.switchAccount(accountName);
+        await this.refreshState(true);
+        return {
+          ok: true,
+          message: `Cambiando Steam a ${target?.personaName || accountName}...`,
         };
       }
 

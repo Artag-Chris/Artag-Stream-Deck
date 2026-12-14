@@ -1,8 +1,10 @@
 import fs from 'fs';
 import path from 'path';
 import { execFile } from 'child_process';
-import type { RunningSteamGame, SteamGame } from '@artag/contracts';
+import type { RunningSteamGame, SteamAccount, SteamGame } from '@artag/contracts';
 import type { SteamLibraryPort } from '../../../../domain/ports/out/SteamLibraryPort.js';
+
+const STEAM64_BASE = 76561197960265728n;
 
 const IGNORED_APP_IDS = new Set([
   '7',
@@ -169,6 +171,124 @@ export class LocalSteamAdapter implements SteamLibraryPort {
     }
   }
 
+  async getAccounts(): Promise<SteamAccount[]> {
+    const loginUsersPath = path.join(this.steamDir, 'config', 'loginusers.vdf');
+    if (!fs.existsSync(loginUsersPath)) return [];
+
+    let autoLoginUser = '';
+    try {
+      autoLoginUser = (
+        await runPs(
+          `(Get-ItemProperty 'HKCU:\\Software\\Valve\\Steam' -ErrorAction SilentlyContinue).AutoLoginUser`
+        )
+      )
+        .trim()
+        .toLowerCase();
+    } catch {
+      // ignore
+    }
+
+    try {
+      const content = fs.readFileSync(loginUsersPath, 'utf8');
+      const regex = /"(7656\d+)"\s*\{([^}]+)\}/g;
+      const accounts: SteamAccount[] = [];
+      let m: RegExpExecArray | null;
+
+      while ((m = regex.exec(content)) !== null) {
+        const steamId64 = m[1];
+        const block = m[2];
+        const accountName = parseAcfField(block, 'AccountName');
+        const personaName = parseAcfField(block, 'PersonaName') || accountName;
+        const mostRecent = parseAcfField(block, 'MostRecent') === '1';
+        if (!accountName) continue;
+
+        let steam3Id = '';
+        try {
+          steam3Id = String(BigInt(steamId64) - STEAM64_BASE);
+        } catch {
+          steam3Id = '';
+        }
+
+        const isActive = autoLoginUser
+          ? accountName.toLowerCase() === autoLoginUser
+          : mostRecent;
+
+        accounts.push({
+          steamId64,
+          steam3Id,
+          accountName,
+          personaName,
+          isActive,
+        });
+      }
+
+      if (accounts.length > 0 && !accounts.some((a) => a.isActive)) {
+        accounts[0].isActive = true;
+      }
+
+      return accounts;
+    } catch {
+      return [];
+    }
+  }
+
+  async switchAccount(accountName: string): Promise<void> {
+    const cleanAcc = accountName.trim();
+    if (!cleanAcc) throw new Error('Nombre de cuenta vacío');
+
+    // 1. Update Windows registry AutoLoginUser + RememberPassword
+    const safeAcc = cleanAcc.replace(/'/g, "''");
+    await runPs(`
+Set-ItemProperty -Path 'HKCU:\\Software\\Valve\\Steam' -Name 'AutoLoginUser' -Value '${safeAcc}' -ErrorAction SilentlyContinue
+Set-ItemProperty -Path 'HKCU:\\Software\\Valve\\Steam' -Name 'RememberPassword' -Value 1 -Type DWord -ErrorAction SilentlyContinue
+`);
+
+    // 2. Update loginusers.vdf so Steam skips the blocking account picker
+    const loginUsersPath = path.join(this.steamDir, 'config', 'loginusers.vdf');
+    if (fs.existsSync(loginUsersPath)) {
+      try {
+        const raw = fs.readFileSync(loginUsersPath, 'utf8');
+        const updated = raw.replace(/"(7656\d+)"(\s*\{[^}]+\})/g, (full, id: string, block: string) => {
+          const acc = parseAcfField(block, 'AccountName');
+          const isTarget = acc.toLowerCase() === cleanAcc.toLowerCase();
+          let nextBlock = block;
+
+          if (/"MostRecent"\s+"[^"]*"/i.test(nextBlock)) {
+            nextBlock = nextBlock.replace(/"MostRecent"\s+"[^"]*"/i, `"MostRecent"\t\t"${isTarget ? '1' : '0'}"`);
+          } else {
+            nextBlock = nextBlock.replace(/\}$/, `\t\t"MostRecent"\t\t"${isTarget ? '1' : '0'}"\n\t}`);
+          }
+
+          if (/"AllowAutoLogin"\s+"[^"]*"/i.test(nextBlock)) {
+            nextBlock = nextBlock.replace(/"AllowAutoLogin"\s+"[^"]*"/i, `"AllowAutoLogin"\t\t"${isTarget ? '1' : '0'}"`);
+          } else if (isTarget) {
+            nextBlock = nextBlock.replace(/\}$/, `\t\t"AllowAutoLogin"\t\t"1"\n\t}`);
+          }
+
+          return `"${id}"${nextBlock}`;
+        });
+        fs.writeFileSync(loginUsersPath, updated, 'utf8');
+      } catch {
+        // Keep going even if VDF is locked
+      }
+    }
+
+    // 3. Restart or launch Steam directly into the selected profile
+    const running = await this.isSteamRunning();
+    if (running) {
+      await this.shutdownSteam();
+      // Wait up to 8s for steam.exe to exit cleanly
+      await runPs(`
+for ($i = 0; $i -lt 16; $i++) {
+  if (-not (Get-Process -Name 'steam' -ErrorAction SilentlyContinue)) { break }
+  Start-Sleep -Milliseconds 500
+}
+`, 10000);
+    }
+
+    await this.launchSteam();
+  }
+
   private getLibraryFolders(): string[] {
     const folders = new Set<string>();
     if (fs.existsSync(this.steamDir)) {
@@ -191,11 +311,18 @@ export class LocalSteamAdapter implements SteamLibraryPort {
     return Array.from(folders);
   }
 
-  private getOwnedAppsFromUserdata(): LocalConfigAppEntry[] {
+  private getOwnedAppsFromUserdata(steam3Id?: string): LocalConfigAppEntry[] {
     const userdataDir = path.join(this.steamDir, 'userdata');
     if (!fs.existsSync(userdataDir)) return [];
 
     try {
+      if (steam3Id) {
+        const specific = path.join(userdataDir, steam3Id, 'config', 'localconfig.vdf');
+        if (fs.existsSync(specific)) {
+          return parseLocalConfigApps(fs.readFileSync(specific, 'utf8'));
+        }
+      }
+
       const accountDirs = fs
         .readdirSync(userdataDir, { withFileTypes: true })
         .filter((d) => d.isDirectory() && /^\d+$/.test(d.name))
@@ -204,7 +331,6 @@ export class LocalSteamAdapter implements SteamLibraryPort {
 
       if (accountDirs.length === 0) return [];
 
-      // Pick the largest localconfig.vdf (primary active account)
       accountDirs.sort((a, b) => fs.statSync(b).size - fs.statSync(a).size);
       const content = fs.readFileSync(accountDirs[0], 'utf8');
       return parseLocalConfigApps(content);
@@ -259,7 +385,7 @@ export class LocalSteamAdapter implements SteamLibraryPort {
     }
   }
 
-  async getInstalledGames(): Promise<SteamGame[]> {
+  async getInstalledGames(steam3Id?: string): Promise<SteamGame[]> {
     const libraries = this.getLibraryFolders();
     const gamesMap = new Map<string, SteamGame>();
 
@@ -310,7 +436,7 @@ export class LocalSteamAdapter implements SteamLibraryPort {
     }
 
     // 2. Owned / previously played games from userdata localconfig.vdf
-    const ownedEntries = this.getOwnedAppsFromUserdata().sort((a, b) => {
+    const ownedEntries = this.getOwnedAppsFromUserdata(steam3Id).sort((a, b) => {
       if (b.lastPlayed !== a.lastPlayed) return b.lastPlayed - a.lastPlayed;
       return b.playtimeMin - a.playtimeMin;
     });

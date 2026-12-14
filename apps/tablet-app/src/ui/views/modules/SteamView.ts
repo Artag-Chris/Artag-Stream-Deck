@@ -23,9 +23,11 @@ export class SteamViewController {
   private filterQuery = '';
   private activeTab: LibraryTab = 'all';
   private lastGridSig = '';
+  private lastAccountsSig = '';
 
   mount(container: HTMLElement, store: AppStore): void {
     this.lastGridSig = '';
+    this.lastAccountsSig = '';
     this.filterQuery = '';
     this.activeTab = 'all';
 
@@ -68,6 +70,11 @@ export class SteamViewController {
                 <span class="btn-svg">${ICONS.stop}</span>
                 <span>Cerrar Juego</span>
               </button>
+            </div>
+
+            <div class="steam-profiles-bar" id="stProfilesBar" style="display:none;">
+              <span class="st-prof-label">${ICONS.user}<span>Perfil:</span></span>
+              <div class="st-prof-pills" id="stProfilePills"></div>
             </div>
 
             <div class="steam-library-panel">
@@ -201,6 +208,38 @@ export class SteamViewController {
     const tabAll = this.root.querySelector<HTMLElement>('#stTabAll');
     const tabInstalled = this.root.querySelector<HTMLElement>('#stTabInstalled');
     const tabDownload = this.root.querySelector<HTMLElement>('#stTabDownload');
+    const profilesBar = this.root.querySelector<HTMLElement>('#stProfilesBar');
+    const profilePills = this.root.querySelector<HTMLElement>('#stProfilePills');
+
+    if (profilesBar && profilePills) {
+      const accounts = st.accounts || [];
+      if (accounts.length > 0) {
+        profilesBar.style.display = 'flex';
+        const accSig = accounts.map((a) => `${a.accountName}:${a.isActive ? 1 : 0}`).join('|');
+        if (accSig !== this.lastAccountsSig) {
+          this.lastAccountsSig = accSig;
+          profilePills.innerHTML = '';
+          for (const acc of accounts) {
+            const pill = document.createElement('button');
+            pill.type = 'button';
+            pill.className = 'st-prof-pill' + (acc.isActive ? ' active' : '');
+            pill.innerHTML = `<span>${escapeHtml(acc.personaName)}</span><small>@${escapeHtml(acc.accountName)}</small>`;
+            pill.addEventListener('click', () => {
+              const cur = store.getSteamState();
+              if (cur.steamRunning && !acc.isActive) {
+                if (!confirm(`¿Cambiar Steam al perfil "${acc.personaName}"? (Steam se reiniciará en esa cuenta)`)) {
+                  return;
+                }
+              }
+              store.triggerAction('steam', 'switch_account', { accountName: acc.accountName });
+            });
+            profilePills.appendChild(pill);
+          }
+        }
+      } else {
+        profilesBar.style.display = 'none';
+      }
+    }
 
     if (statusPill) {
       if (st.runningGames.length > 0) {

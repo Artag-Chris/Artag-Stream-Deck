@@ -2290,3 +2290,62 @@ body,
   border-color: #38bdf8;
   margin: 0;
 }
+
+/* Steam Account Profile Switcher */
+.steam-profiles-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 8px 12px;
+  flex-shrink: 0;
+}
+.st-prof-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.st-prof-label svg {
+  width: 16px;
+  height: 16px;
+  color: #1b9fff;
+}
+.st-prof-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: 1;
+}
+.st-prof-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.st-prof-pill small {
+  font-size: 0.72rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+.st-prof-pill.active {
+  background: rgba(27, 159, 255, 0.2);
+  border-color: rgba(27, 159, 255, 0.65);
+  color: #e0f2fe;
+}
+.st-prof-pill:active {
+  transform: scale(0.95);
+}

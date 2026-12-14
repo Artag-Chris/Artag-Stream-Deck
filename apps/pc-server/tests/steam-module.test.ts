@@ -58,11 +58,32 @@ function createSteamMocks(steamRunning = true, runningGames: RunningSteamGame[] 
     async isSteamRunning() {
       return steamRunning;
     },
+    async getAccounts() {
+      return [
+        {
+          steamId64: '76561199230362455',
+          steam3Id: '1270096727',
+          accountName: 'artag888',
+          personaName: 'Artag/Chris',
+          isActive: true,
+        },
+        {
+          steamId64: '76561198845516239',
+          steam3Id: '885250511',
+          accountName: 'garrax11',
+          personaName: 'AstralX1',
+          isActive: false,
+        },
+      ];
+    },
     async getInstalledGames() {
       return games;
     },
     async getRunningGames() {
       return activeRunning;
+    },
+    async switchAccount(accountName) {
+      calls.push(`switchAccount:${accountName}`);
     },
     async launchSteam() {
       calls.push('launchSteam');
@@ -103,6 +124,10 @@ test('SteamModule launches Steam when closed and loads installed games', async (
   const installRes = await mod.executeAction('install_game', { appId: '1446780' });
   assert.equal(installRes.ok, true);
   assert.ok(calls.includes('installGame:1446780'));
+
+  const switchRes = await mod.executeAction('switch_account', { accountName: 'garrax11' });
+  assert.equal(switchRes.ok, true);
+  assert.ok(calls.includes('switchAccount:garrax11'));
 });
 
 test('SteamModule focuses Steam when already running, launches and closes active game', async () => {
