@@ -12,10 +12,19 @@ $VbsPath    = Join-Path $InstallDir 'start-hidden.vbs'
 $RunnerPath = Join-Path $InstallDir 'run-server.cmd'
 $Shortcut   = Join-Path $StartupDir 'ArtagStreamDeck.lnk'
 
+$isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+
 Write-Host ''
 Write-Host '=================================================' -ForegroundColor Cyan
 Write-Host '   Artag Stream Deck — Instalador para PC        ' -ForegroundColor Cyan
 Write-Host '=================================================' -ForegroundColor Cyan
+if ($isAdmin) {
+  Write-Host '[OK] Ejecutando como Administrador (instalacion completa + WoL + Pre-Login)' -ForegroundColor Green
+} else {
+  Write-Host '[i] Ejecutando sin permisos de Administrador.' -ForegroundColor Yellow
+  Write-Host '    Para configurar Firewall, Modo Pre-Login, Wake-on-LAN y auto-suspension,' -ForegroundColor Yellow
+  Write-Host '    ejecuta PowerShell como Administrador y vuelve a correr este comando.' -ForegroundColor Yellow
+}
 Write-Host ''
 
 # 1. Verificar Git y Node.js
@@ -130,6 +139,7 @@ goto loop
 "@
 Set-Content -Path $BootRunnerPath -Value $bootRunnerContent -Encoding ASCII
 
+$preLoginStatus = 'No configurado (requiere Admin)'
 try {
   $taskName = 'ArtagStreamDeck-PreLogin'
   $action   = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"$BootRunnerPath`"" -WorkingDirectory $InstallDir
@@ -137,9 +147,67 @@ try {
   $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Days 0) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
   Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
+  $preLoginStatus = 'ACTIVO (AtStartup como SYSTEM)'
   Write-Host "[OK] Modo Pre-Login (AtStartup como SYSTEM) registrado: $taskName" -ForegroundColor Green
 } catch {
   Write-Host "[i] Para activar el modo Pre-Login (apagar PC / reiniciar Sunshine antes de iniciar sesion), ejecuta este instalador en PowerShell como Administrador." -ForegroundColor Yellow
+}
+
+# 5d. Configurar Wake-on-LAN (adaptador fisico + Fast Startup OFF) y Auto-suspension desatendida (15 min)
+$wolMac = $null
+$wolAdapterName = $null
+$wolStatus = 'No configurado (requiere Admin)'
+$unattendedStatus = 'No configurado (requiere Admin)'
+
+try {
+  $physAdapters = Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' }
+  $targetAdapter = $physAdapters | Where-Object { $_.MediaType -eq '802.3' -and $_.Name -notlike '*Wi-Fi*' -and $_.InterfaceDescription -notlike '*Wireless*' } | Select-Object -First 1
+  if (-not $targetAdapter) {
+    $targetAdapter = $physAdapters | Select-Object -First 1
+  }
+  if ($targetAdapter) {
+    $wolMac = ($targetAdapter.MacAddress -replace '-', ':').ToUpper()
+    $wolAdapterName = "$($targetAdapter.Name) ($($targetAdapter.InterfaceDescription))"
+  }
+} catch {}
+
+if ($isAdmin) {
+  # Wake-on-LAN en Windows
+  if ($targetAdapter) {
+    try {
+      Set-NetAdapterPowerManagement -Name $targetAdapter.Name -WakeOnMagicPacket Enabled -ErrorAction SilentlyContinue | Out-Null
+      Set-NetAdapterAdvancedProperty -Name $targetAdapter.Name -RegistryKeyword '*WakeOnMagicPacket' -RegistryValue 1 -ErrorAction SilentlyContinue | Out-Null
+      powercfg /deviceenablewake "$($targetAdapter.InterfaceDescription)" 2>$null | Out-Null
+      # Desactivar Inicio Rapido (Fast Startup) porque impide Wake-on-LAN tras apagar Windows
+      $powerReg = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power'
+      if (Test-Path $powerReg) {
+        Set-ItemProperty -Path $powerReg -Name 'HiberbootEnabled' -Value 0 -ErrorAction SilentlyContinue
+      }
+      $wolStatus = "CONFIGURADO en $($targetAdapter.Name) (Fast Startup OFF)"
+      Write-Host "[OK] Wake-on-LAN habilitado en '$($targetAdapter.Name)' ($wolMac) y Fast Startup desactivado" -ForegroundColor Green
+    } catch {
+      $wolStatus = 'Parcial (revisa propiedades del adaptador)'
+      Write-Host "[i] No se pudieron aplicar todas las propiedades WoL en $($targetAdapter.Name)." -ForegroundColor Yellow
+    }
+  } else {
+    $wolStatus = 'No se detecto adaptador fisico activo'
+  }
+
+  # Auto-suspension desatendida (15 min = 900 seg) si el PC enciende por WoL y nadie inicia sesion
+  try {
+    $subSleep = '238c9fa8-0aad-41ed-83f4-97be242c8f20'
+    $setUnattended = '7bc4a2f9-d8fc-4469-b07b-33eb785aaca0'
+    $unattendedReg = "HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerSettings\$subSleep\$setUnattended"
+    if (Test-Path $unattendedReg) {
+      Set-ItemProperty -Path $unattendedReg -Name 'Attributes' -Value 2 -ErrorAction SilentlyContinue
+    }
+    powercfg /setacvalueindex SCHEME_CURRENT $subSleep $setUnattended 900 2>$null | Out-Null
+    powercfg /setactive SCHEME_CURRENT 2>$null | Out-Null
+    $unattendedStatus = '15 min (AC)'
+    Write-Host '[OK] Auto-suspension desatendida configurada en 15 min (proteccion WoL)' -ForegroundColor Green
+  } catch {
+    $unattendedStatus = 'No aplicado'
+  }
 }
 
 # 6. Intentar abrir puerto en Firewall de Windows (si tiene permisos de administrador)
@@ -256,6 +324,12 @@ if ($tailscaleIp) {
 } else {
   Write-Host "  IP Tailscale   : (Abre Tailscale e inicia sesion para ver tu IP 100.x.y.z)" -ForegroundColor DarkYellow
 }
+if ($wolMac) {
+  Write-Host "  MAC (WoL)      : $wolMac  [$wolAdapterName]" -ForegroundColor Magenta
+}
+Write-Host "  Wake-on-LAN    : $wolStatus" -ForegroundColor $(if ($wolStatus -like 'CONFIGURADO*') { 'Green' } else { 'Yellow' })
+Write-Host "  Modo Pre-Login : $preLoginStatus" -ForegroundColor $(if ($preLoginStatus -like 'ACTIVO*') { 'Green' } else { 'Yellow' })
+Write-Host "  Auto-Suspender : $unattendedStatus" -ForegroundColor $(if ($unattendedStatus -eq '15 min (AC)') { 'Green' } else { 'Yellow' })
 if ($pairCode) {
   Write-Host "  Codigo Vincular: $pairCode  (valido 5 min)" -ForegroundColor Magenta
 }
@@ -269,10 +343,17 @@ Write-Host "  Logs           : $InstallDir\server.log" -ForegroundColor DarkGray
 Write-Host '=================================================' -ForegroundColor Green
 Write-Host ''
 Write-Host 'En tu celular o tablet -> Ajustes (engranaje) -> Agregar nuevo PC:' -ForegroundColor White
-Write-Host "  1. IP Local: ${localIp}:${Port}" -ForegroundColor Yellow
-if ($pairCode) {
-  Write-Host "  2. Toca 'Vincular' e ingresa el codigo: $pairCode" -ForegroundColor Magenta
+Write-Host "  1. IP Local    : ${localIp}:${Port}" -ForegroundColor Yellow
+if ($tailscaleIp) {
+  Write-Host "  2. IP Tailscale: ${tailscaleIp}:${Port}" -ForegroundColor Cyan
 }
+if ($wolMac) {
+  Write-Host "  3. MAC WoL     : $wolMac" -ForegroundColor Magenta
+}
+if ($pairCode) {
+  Write-Host "  4. Toca 'Vincular' e ingresa el codigo: $pairCode" -ForegroundColor Magenta
+}
+Write-Host '  * Recuerda activar "Wake on PCI-E / PME" en la BIOS de este PC para WoL.' -ForegroundColor DarkGray
 Write-Host ''
 
 $extDir = Join-Path $InstallDir 'extensions\browser-bridge'
