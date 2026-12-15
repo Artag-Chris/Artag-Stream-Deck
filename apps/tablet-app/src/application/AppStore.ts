@@ -136,6 +136,7 @@ export interface AppState {
   activePendingPrompt: AntigravityPendingPrompt | null;
   promptOutbox: QueuedPrompt[];
   wolRelay: WolRelayConfig;
+  authNeeded: boolean;
 }
 
 type Listener = (state: AppState) => void;
@@ -146,9 +147,15 @@ function loadProfiles(): { profiles: ServerProfile[]; activeId: string } {
     if (raw) {
       const parsed = JSON.parse(raw) as ServerProfile[];
       if (Array.isArray(parsed) && parsed.length > 0) {
+        // Sanitize accidental 6-digit pairing codes saved as raw tokens
+        const sanitized = parsed.map((p) =>
+          p.token && /^\d{6}$/.test(p.token.trim()) ? { ...p, token: undefined } : p
+        );
         const savedActive = localStorage.getItem(STORAGE_ACTIVE_ID_KEY);
-        const activeId = parsed.some((p) => p.id === savedActive) ? savedActive! : parsed[0].id;
-        return { profiles: parsed, activeId };
+        const activeId = sanitized.some((p) => p.id === savedActive)
+          ? savedActive!
+          : sanitized[0].id;
+        return { profiles: sanitized, activeId };
       }
     }
   } catch {
@@ -225,10 +232,14 @@ export class AppStore {
       activePendingPrompt: null,
       promptOutbox: this.loadPromptOutbox(),
       wolRelay: this.loadWolRelayConfig(),
+      authNeeded: false,
     };
 
     this.client.onStatusChange((status) => {
-      this.patch({ connectionStatus: status });
+      this.patch({
+        connectionStatus: status,
+        ...(status === 'connected' ? { authNeeded: false } : {}),
+      });
       if (status === 'connected' && this.state.promptOutbox.length > 0) {
         void this.flushPromptOutbox();
       }
@@ -317,10 +328,48 @@ export class AppStore {
 
   private connectProfile(profile: ServerProfile): void {
     const addr = resolveProfileAddress(profile);
+    this.patch({ authNeeded: false });
     this.client.connect(addr, profile.token);
     const httpBase = buildHttpBaseUrl(addr);
     const wsBase = httpBase.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:') + '/ws/client';
     getNativeBridge()?.syncBackgroundService?.(wsBase, profile.token || '', Boolean(profile.token));
+    void this.verifyProfileAuth(profile.id, httpBase, profile.token);
+  }
+
+  private async verifyProfileAuth(
+    profileId: string,
+    httpBase: string,
+    token?: string
+  ): Promise<void> {
+    try {
+      const pingRes = await fetch(`${httpBase}/api/ping`);
+      if (!pingRes.ok) return;
+      const pingData = (await pingRes.json()) as { ok?: boolean; authRequired?: boolean };
+      if (!pingData.ok || !pingData.authRequired) return;
+
+      if (!token) {
+        if (this.state.activeProfileId === profileId) {
+          this.client.disconnect();
+          this.patch({ authNeeded: true });
+        }
+        return;
+      }
+
+      const healthRes = await fetch(`${httpBase}/api/health`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (healthRes.status === 401 && this.state.activeProfileId === profileId) {
+        const next = this.state.profiles.map((p) =>
+          p.id === profileId ? { ...p, token: undefined } : p
+        );
+        this.persistProfiles(next, this.state.activeProfileId);
+        this.client.disconnect();
+        this.patch({ profiles: next, authNeeded: true });
+        this.showToast('🔑 Falta vincular este dispositivo con un código de 6 dígitos del PC', true);
+      }
+    } catch {
+      // PC offline or unreachable right now — keep normal WebSocket auto-reconnect
+    }
   }
 
   getState(): AppState {
@@ -685,6 +734,7 @@ export class AppStore {
         activeProfileId: updated.id,
         serverHost: resolveProfileAddress(updated),
         settingsOpen: false,
+        authNeeded: false,
       });
       this.connectProfile(updated);
       this.showToast(`🔒 Vinculado de forma segura a ${updated.name}`);
@@ -876,7 +926,7 @@ export class AppStore {
     name: string,
     address: string,
     remoteAddress?: string,
-    token?: string,
+    tokenOrCode?: string,
     macAddress?: string
   ): void {
     const cleanAddr = normalizeServerAddress(address);
@@ -885,14 +935,17 @@ export class AppStore {
     const cleanName = name.trim() || cleanAddr;
     if (!cleanAddr) return;
 
+    const rawSecret = tokenOrCode?.trim() || '';
+    const isSixDigitCode = /^\d{6}$/.test(rawSecret);
+
     const newProfile: ServerProfile = {
       id: `pc_${Date.now()}`,
       name: cleanName,
       address: cleanAddr,
       remoteAddress: cleanRemote,
       macAddress: cleanMac,
-      mode: 'local',
-      token: token?.trim() || undefined,
+      mode: cleanRemote ? 'remote' : 'local',
+      token: !isSixDigitCode && rawSecret ? rawSecret : undefined,
     };
 
     const next = [...this.state.profiles, newProfile];
@@ -905,6 +958,15 @@ export class AppStore {
       telemetry: null,
       settingsOpen: false,
     });
+
+    if (isSixDigitCode) {
+      const deviceName = /Mobile|Android/i.test(navigator.userAgent)
+        ? 'Android Mobile'
+        : 'Tablet Deck';
+      void this.pairProfileWithCode(newProfile.id, rawSecret, deviceName);
+      return;
+    }
+
     this.connectProfile(newProfile);
     this.showToast(`Guardado y conectando a ${newProfile.name}`);
   }

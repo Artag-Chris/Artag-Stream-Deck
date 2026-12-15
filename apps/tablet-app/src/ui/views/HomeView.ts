@@ -69,7 +69,30 @@ export function renderHomeView(container: HTMLElement, store: AppStore): void {
   });
 
   const activeProf = store.getActiveProfile();
-  if (state.connectionStatus !== 'connected' && activeProf?.macAddress) {
+  if (state.connectionStatus !== 'connected' && state.authNeeded && activeProf) {
+    const pairBanner = document.createElement('div');
+    pairBanner.className = 'steam-running-banner';
+    pairBanner.style.borderColor = 'rgba(250, 204, 21, 0.6)';
+    pairBanner.style.background = 'linear-gradient(90deg, rgba(234, 179, 8, 0.2), rgba(99, 102, 241, 0.14))';
+    pairBanner.innerHTML = `
+      <div class="srb-info">
+        <span class="srb-dot" style="background:#facc15;box-shadow:0 0 10px #facc15;"></span>
+        <div>
+          <div class="srb-label" style="color:#fde047;">PC Encendido • Falta Vincular</div>
+          <div class="srb-name">${escapeHtml(activeProf.name)} responde en red</div>
+        </div>
+      </div>
+      <button type="button" class="modal-btn primary" id="homePairPcBtn">🔑 Vincular (6 dígitos)</button>
+    `;
+    pairBanner.querySelector('#homePairPcBtn')?.addEventListener('click', async () => {
+      const code = prompt(`Ingresa un código nuevo de 6 dígitos generado en "${activeProf.name}":`);
+      if (code) {
+        const deviceName = /Mobile|Android/i.test(navigator.userAgent) ? 'Android Mobile' : 'Tablet Deck';
+        await store.pairProfileWithCode(activeProf.id, code, deviceName);
+      }
+    });
+    wrapper.appendChild(pairBanner);
+  } else if (state.connectionStatus !== 'connected' && activeProf?.macAddress) {
     const wolBanner = document.createElement('div');
     wolBanner.className = 'steam-running-banner';
     wolBanner.style.borderColor = 'rgba(56, 189, 248, 0.55)';

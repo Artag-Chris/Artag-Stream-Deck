@@ -90,7 +90,7 @@ appRoot.innerHTML = `
             <input type="text" id="macInput" placeholder="MAC Cable Ethernet WoL (ej: 9C:6B:00:46:B1:BC)" />
           </div>
           <div class="add-pc-row">
-            <input type="password" id="tokenInput" placeholder="Token manual (opcional, o usa Vincular)" />
+            <input type="text" inputmode="numeric" id="tokenInput" placeholder="Código de 6 dígitos del PC (opcional)" />
             <button type="submit" class="modal-btn primary">Guardar y Conectar</button>
           </div>
         </form>
@@ -284,6 +284,8 @@ function render(): void {
     cpuVal.textContent = `${s.telemetry.cpu}%`;
     ramBar.style.width = `${s.telemetry.ramPercent}%`;
     ramVal.textContent = `${s.telemetry.ramPercent}%`;
+  } else if (s.authNeeded) {
+    hostBadge.textContent = `🔑 Vincular ${activeProf?.name || s.serverHost}`;
   } else if (s.connectionStatus === 'connecting') {
     hostBadge.textContent = `Conectando a ${activeProf?.name || s.serverHost}...`;
   } else {
