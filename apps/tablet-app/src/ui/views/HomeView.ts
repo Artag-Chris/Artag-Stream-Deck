@@ -53,6 +53,9 @@ export function renderHomeView(container: HTMLElement, store: AppStore): void {
       }</p>
     </div>
     <div class="home-head-actions">
+      <button type="button" class="chip-btn" id="homeQuickMoonlightBtn" title="Abrir Moonlight (Sunshine) directamente para desbloquear o ver el PC" style="background:rgba(16,185,129,0.18);border-color:rgba(16,185,129,0.55);color:#6ee7b7;">
+        <span>📱 Moonlight</span>
+      </button>
       <button type="button" class="chip-btn reorder-toggle-btn ${state.reorderMode ? 'active' : ''}" id="toggleReorderBtn">
         <span>${state.reorderMode ? '✓ Listo' : '⠿ Ordenar'}</span>
       </button>
@@ -63,6 +66,10 @@ export function renderHomeView(container: HTMLElement, store: AppStore): void {
     </div>
   `;
   wrapper.appendChild(header);
+
+  header.querySelector('#homeQuickMoonlightBtn')?.addEventListener('click', () => {
+    store.openMoonlightStream();
+  });
 
   header.querySelector('#toggleReorderBtn')?.addEventListener('click', () => {
     store.setReorderMode(!store.getState().reorderMode);

@@ -113,6 +113,35 @@ try {
 } catch {}
 Write-Host "[OK] Inicio automatico configurado (sobrevive a reinicios): $Shortcut" -ForegroundColor Green
 
+# 5c. Crear modo Pre-Login (arranca al encender el PC antes de iniciar sesion en Windows)
+$BootRunnerPath = Join-Path $InstallDir 'run-boot-server.cmd'
+$UserAuthFile   = Join-Path $env:APPDATA 'ArtagStreamDeck\auth.json'
+$bootRunnerContent = @"
+@echo off
+cd /d "$InstallDir"
+set "ARTAG_BOOT_MODE=1"
+set "ARTAG_AUTH_FILE=$UserAuthFile"
+set "PORT=$Port"
+:loop
+"$nodeExe" "$InstallDir\apps\pc-server\dist\index.js" >> "$InstallDir\server-boot.log" 2>&1
+if "%ERRORLEVEL%"=="0" exit /b 0
+timeout /t 5 /nobreak >nul
+goto loop
+"@
+Set-Content -Path $BootRunnerPath -Value $bootRunnerContent -Encoding ASCII
+
+try {
+  $taskName = 'ArtagStreamDeck-PreLogin'
+  $action   = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"$BootRunnerPath`"" -WorkingDirectory $InstallDir
+  $trigger  = New-ScheduledTaskTrigger -AtStartup
+  $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+  $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Days 0) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+  Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
+  Write-Host "[OK] Modo Pre-Login (AtStartup como SYSTEM) registrado: $taskName" -ForegroundColor Green
+} catch {
+  Write-Host "[i] Para activar el modo Pre-Login (apagar PC / reiniciar Sunshine antes de iniciar sesion), ejecuta este instalador en PowerShell como Administrador." -ForegroundColor Yellow
+}
+
 # 6. Intentar abrir puerto en Firewall de Windows (si tiene permisos de administrador)
 try {
   $ruleName = "Artag Stream Deck Server (TCP $Port)"

@@ -77,7 +77,9 @@ export class WebSocketGateway {
     private readonly useCases: DeckUseCases,
     private readonly bridgeAdapter: BrowserBridgeAdapter,
     private readonly auth: AuthPort,
-    private readonly serverVersion = '2.2.0'
+    private readonly serverVersion = '2.2.0',
+    private readonly bootMode = false,
+    private readonly onHandoffRequest?: () => void
   ) {
     this.httpServer = http.createServer((req, res) => {
       void this.handleHttp(req, res);
@@ -192,7 +194,26 @@ export class WebSocketGateway {
         service: 'artag-stream-deck-server',
         version: this.serverVersion,
         authRequired: this.auth.isAuthRequired(),
+        bootMode: this.bootMode,
       });
+      return;
+    }
+
+    // Handoff interno (solo loopback): permite al servidor de sesión de usuario relevar al modo Pre-Login
+    if (req.method === 'POST' && urlPath === '/api/internal/handoff') {
+      if (!isLoopbackAddress(req.socket.remoteAddress)) {
+        this.sendJson(res, 403, { ok: false, error: 'Solo permitido desde loopback' });
+        return;
+      }
+      if (!this.bootMode) {
+        this.sendJson(res, 200, { ok: true, handoff: false, reason: 'not_boot_mode' });
+        return;
+      }
+      console.log('[BootMode] Sesión de usuario iniciada: cediendo puerto al servidor principal...');
+      this.sendJson(res, 200, { ok: true, handoff: true });
+      setTimeout(() => {
+        this.onHandoffRequest?.();
+      }, 150);
       return;
     }
 

@@ -20,4 +20,5 @@ export interface SystemControlPort {
   shutdownPc(): Promise<void>;
   scheduleShutdown(minutes: number): Promise<void>;
   cancelShutdown(): Promise<void>;
+  restartSunshine(): Promise<void>;
 }

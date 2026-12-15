@@ -63,6 +63,9 @@ function createSystemMocks() {
     async cancelShutdown() {
       calls.push('cancelShutdown');
     },
+    async restartSunshine() {
+      calls.push('restartSunshine');
+    },
   };
 
   const hardwareMonitor: HardwareMonitorPort = {

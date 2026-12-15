@@ -167,6 +167,7 @@ export class SystemViewController {
             <div class="sys-power-bar">
               <div class="power-group">
                 <button class="pwr-btn" data-sys-action="lock_pc">${ICONS.lock}<span>Bloquear</span></button>
+                <button class="pwr-btn" data-confirm="¿Reiniciar el servicio Sunshine (Moonlight)?" data-sys-action="restart_sunshine">${ICONS.refresh}<span>Sunshine</span></button>
                 <button class="pwr-btn" data-confirm="¿Suspender el PC?" data-sys-action="sleep_pc">${ICONS.moon}<span>Suspender</span></button>
                 <button class="pwr-btn warn" data-confirm="¿Reiniciar el PC ahora?" data-sys-action="restart_pc">${ICONS.refresh}<span>Reiniciar</span></button>
                 <button class="pwr-btn danger" data-confirm="¿APAGAR el PC ahora?" data-sys-action="shutdown_pc">${ICONS.power}<span>Apagar PC</span></button>

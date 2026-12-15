@@ -1,14 +1,75 @@
+import http from 'http';
 import { createServerApp } from './bootstrap.js';
 
 const PORT = Number(process.env.PORT || 3030);
-const app = createServerApp();
+const BOOT_MODE = process.env.ARTAG_BOOT_MODE === '1';
 
-app.start(PORT).then(() => {
+function requestBootModeHandoff(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const req = http.request(
+      {
+        hostname: '127.0.0.1',
+        port,
+        path: '/api/internal/handoff',
+        method: 'POST',
+        timeout: 1500,
+      },
+      (res) => {
+        let data = '';
+        res.on('data', (chunk) => {
+          data += chunk;
+        });
+        res.on('end', () => {
+          try {
+            const parsed = JSON.parse(data) as { handoff?: boolean };
+            resolve(parsed.handoff === true);
+          } catch {
+            resolve(false);
+          }
+        });
+      }
+    );
+    req.on('error', () => resolve(false));
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(false);
+    });
+    req.end();
+  });
+}
+
+let app: ReturnType<typeof createServerApp> | null = null;
+
+const shutdown = (code = 0) => {
+  console.log('\nDeteniendo Artag Stream Deck PC Server...');
+  app?.stop();
+  process.exit(code);
+};
+
+async function main() {
+  if (!BOOT_MODE) {
+    const handedOff = await requestBootModeHandoff(PORT);
+    if (handedOff) {
+      console.log('[Server] Relevando instancia Pre-Login en puerto', PORT);
+      await new Promise((r) => setTimeout(r, 450));
+    }
+  }
+
+  app = createServerApp({
+    bootMode: BOOT_MODE,
+    onHandoffRequest: () => shutdown(0),
+  });
+
+  await app.start(PORT);
   const ip = app.getLocalIp();
   const pairing = app.getActivePairingCode();
   const deviceCount = app.getPairedDeviceCount();
   console.log('============================================');
-  console.log('  Artag Stream Deck PC Server v2.2.0');
+  console.log(
+    BOOT_MODE
+      ? '  Artag Stream Deck PC Server v2.2.0 [PRE-LOGIN]'
+      : '  Artag Stream Deck PC Server v2.2.0'
+  );
   console.log('============================================');
   console.log(`  Local HTTP:   http://localhost:${PORT}/api/ping`);
   console.log(`  Client WS:    ws://${ip}:${PORT}/ws/client (auth requerida)`);
@@ -20,13 +81,12 @@ app.start(PORT).then(() => {
     console.log('  (Valido por 15 min - usalo en la app Android)');
   }
   console.log('============================================');
+}
+
+main().catch((err) => {
+  console.error('[Server] Error fatal al iniciar:', err);
+  process.exit(1);
 });
 
-const shutdown = () => {
-  console.log('\nDeteniendo Artag Stream Deck PC Server...');
-  app.stop();
-  process.exit(0);
-};
-
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+process.on('SIGINT', () => shutdown(0));
+process.on('SIGTERM', () => shutdown(0));

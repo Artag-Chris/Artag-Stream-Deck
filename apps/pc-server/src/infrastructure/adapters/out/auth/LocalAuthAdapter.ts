@@ -59,7 +59,8 @@ export class LocalAuthAdapter implements AuthPort {
         ? path.join(process.env.APPDATA, 'ArtagStreamDeck')
         : path.join(os.homedir(), '.artag-stream-deck');
 
-    this.storePath = options?.storePath ?? path.join(baseDir, 'auth.json');
+    const envAuthFile = (process.env.ARTAG_AUTH_FILE || '').trim();
+    this.storePath = options?.storePath ?? (envAuthFile || path.join(baseDir, 'auth.json'));
     this.pairingFilePath = path.join(path.dirname(this.storePath), 'pairing-code.txt');
 
     const rawEnvToken = (options?.envToken ?? process.env.ARTAG_TOKEN ?? '').trim();

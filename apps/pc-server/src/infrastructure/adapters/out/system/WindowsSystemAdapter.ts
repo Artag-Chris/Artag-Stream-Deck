@@ -224,4 +224,23 @@ public class ActiveWinClose {
   async cancelShutdown(): Promise<void> {
     await runPs(`shutdown /a 2>$null`);
   }
+
+  async restartSunshine(): Promise<void> {
+    const ps = `
+$svc = Get-Service -Name '*sunshine*' -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($svc) {
+  Restart-Service -Name $svc.Name -Force -ErrorAction Stop
+} else {
+  Stop-Process -Name 'sunshine' -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Milliseconds 500
+  $exe = 'C:\\Program Files\\Sunshine\\sunshine.exe'
+  if (Test-Path $exe) {
+    Start-Process -FilePath $exe -WindowStyle Hidden
+  } else {
+    throw 'Sunshine no esta instalado en este PC'
+  }
+}
+`;
+    await runPs(ps, 15000);
+  }
 }

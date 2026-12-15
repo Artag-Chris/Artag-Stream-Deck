@@ -23,6 +23,7 @@ export type SystemActionType =
   | 'shutdown_pc'
   | 'schedule_shutdown'
   | 'cancel_shutdown'
+  | 'restart_sunshine'
   | 'refresh_hardware'
   | 'fs_roots'
   | 'fs_list'

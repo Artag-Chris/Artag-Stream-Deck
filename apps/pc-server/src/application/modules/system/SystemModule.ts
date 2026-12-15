@@ -47,6 +47,7 @@ export class SystemModule implements DeckModulePort {
       'shutdown_pc',
       'schedule_shutdown',
       'cancel_shutdown',
+      'restart_sunshine',
       'refresh_hardware',
       'fs_roots',
       'fs_list',
@@ -343,6 +344,17 @@ export class SystemModule implements DeckModulePort {
         await this.systemControl.cancelShutdown();
         this.patchState({ shutdownScheduledAt: null, updatedAt: Date.now() });
         return { ok: true, message: 'Apagado programado cancelado' };
+
+      case 'restart_sunshine':
+        try {
+          await this.systemControl.restartSunshine();
+          return { ok: true, message: 'Servicio Sunshine reiniciado correctamente' };
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : 'No se pudo reiniciar Sunshine (requiere permisos de servicio/admin)',
+          };
+        }
 
       case 'fs_roots': {
         if (!this.fileSystem) return { ok: false, error: 'Explorador de archivos no disponible' };

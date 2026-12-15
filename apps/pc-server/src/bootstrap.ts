@@ -27,7 +27,14 @@ export interface ServerApp {
   getPairedDeviceCount(): number;
 }
 
-export function createServerApp(): ServerApp {
+export interface ServerAppOptions {
+  bootMode?: boolean;
+  onHandoffRequest?: () => void;
+}
+
+export function createServerApp(options: ServerAppOptions = {}): ServerApp {
+  const bootMode = options.bootMode ?? process.env.ARTAG_BOOT_MODE === '1';
+
   // Outbound adapters (Infrastructure)
   const defaultCometPath = process.env.LOCALAPPDATA
     ? path.join(process.env.LOCALAPPDATA, 'Perplexity', 'Comet', 'Application', 'comet.exe')
@@ -48,21 +55,24 @@ export function createServerApp(): ServerApp {
   const antigravityAdapter = new LocalAntigravityAdapter();
   const telemetry = new NodeTelemetryAdapter();
 
-  // Pluggable Modules — auto-detected per PC
-  const modules: DeckModulePort[] = [
-    new YouTubeModule(windowControl, browserBridge, youtubeSearch),
-  ];
-
+  // Pluggable Modules — auto-detected per PC (en bootMode / Pre-Login solo se carga SystemModule)
+  const modules: DeckModulePort[] = [];
   let steamModule: SteamModule | null = null;
-  if (steamLibrary.isInstalled()) {
-    steamModule = new SteamModule(windowControl, steamLibrary);
-    modules.push(steamModule);
-  }
-
   let recompModule: RecompModule | null = null;
-  if (recompAdapter.isInstalled()) {
-    recompModule = new RecompModule(windowControl, recompAdapter);
-    modules.push(recompModule);
+  let antigravityModule: AntigravityModule | null = null;
+
+  if (!bootMode) {
+    modules.push(new YouTubeModule(windowControl, browserBridge, youtubeSearch));
+
+    if (steamLibrary.isInstalled()) {
+      steamModule = new SteamModule(windowControl, steamLibrary);
+      modules.push(steamModule);
+    }
+
+    if (recompAdapter.isInstalled()) {
+      recompModule = new RecompModule(windowControl, recompAdapter);
+      modules.push(recompModule);
+    }
   }
 
   const systemModule = new SystemModule(
@@ -82,15 +92,24 @@ export function createServerApp(): ServerApp {
   );
   modules.push(systemModule);
 
-  const antigravityModule = new AntigravityModule(windowControl, antigravityAdapter);
-  modules.push(antigravityModule);
+  if (!bootMode) {
+    antigravityModule = new AntigravityModule(windowControl, antigravityAdapter);
+    modules.push(antigravityModule);
+  }
 
   // Application Orchestrator
   const orchestrator = new DeckOrchestratorService(modules, telemetry, browserBridge);
 
   // Auth & Inbound Adapter (WebSocket + HTTP)
   const auth = new LocalAuthAdapter();
-  const gateway = new WebSocketGateway(orchestrator, browserBridge, auth, '2.2.0');
+  const gateway = new WebSocketGateway(
+    orchestrator,
+    browserBridge,
+    auth,
+    '2.2.0',
+    bootMode,
+    options.onHandoffRequest
+  );
 
   return {
     async start(port: number) {
@@ -101,7 +120,7 @@ export function createServerApp(): ServerApp {
       steamModule?.dispose();
       recompModule?.dispose();
       systemModule.dispose();
-      antigravityModule.dispose();
+      antigravityModule?.dispose();
       windowControl.dispose();
       telemetry.dispose();
     },
