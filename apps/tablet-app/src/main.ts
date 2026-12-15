@@ -76,34 +76,43 @@ appRoot.innerHTML = `
 
       <div class="pc-profiles-list" id="pcProfilesList"></div>
 
-      <form class="add-pc-form" id="settingsForm">
-        <h3>Agregar nuevo PC</h3>
-        <div class="add-pc-row">
-          <input type="text" id="pcNameInput" placeholder="Nombre (ej: PC Hogar, Portátil)" required />
-          <input type="text" id="hostInput" placeholder="IP Local Wi-Fi (ej: 192.168.80.19:3030)" required />
-        </div>
-        <div class="add-pc-row">
-          <input type="text" id="remoteHostInput" placeholder="IP Tailscale o dominio remoto (opcional)" />
-          <input type="text" id="macInput" placeholder="MAC Cable Ethernet WoL (ej: 08:9E:01:1A:80:7F)" />
-        </div>
-        <div class="add-pc-row">
-          <input type="password" id="tokenInput" placeholder="Token manual (opcional, o usa Vincular)" />
-          <button type="submit" class="modal-btn primary">Guardar y Conectar</button>
-        </div>
-      </form>
+      <details class="modal-fold">
+        <summary class="modal-fold-summary">
+          <span>➕ Agregar nuevo PC</span>
+        </summary>
+        <form class="add-pc-form" id="settingsForm">
+          <div class="add-pc-row">
+            <input type="text" id="pcNameInput" placeholder="Nombre (ej: PC Hogar, Portátil)" required />
+            <input type="text" id="hostInput" placeholder="IP Local Wi-Fi (ej: 192.168.80.19:3030)" required />
+          </div>
+          <div class="add-pc-row">
+            <input type="text" id="remoteHostInput" placeholder="IP Tailscale o dominio remoto (opcional)" />
+            <input type="text" id="macInput" placeholder="MAC Cable Ethernet WoL (ej: 9C:6B:00:46:B1:BC)" />
+          </div>
+          <div class="add-pc-row">
+            <input type="password" id="tokenInput" placeholder="Token manual (opcional, o usa Vincular)" />
+            <button type="submit" class="modal-btn primary">Guardar y Conectar</button>
+          </div>
+        </form>
+      </details>
 
-      <form class="add-pc-form" id="wolRelayForm">
-        <h3>⚡ Puente Wake-on-LAN Remoto (Proxmox 24/7)</h3>
-        <p style="margin:0;font-size:0.78rem;">Enciende tu PC con cable desde cualquier red móvil a través de tu servidor 24/7 en casa.</p>
-        <div class="add-pc-row">
-          <input type="text" id="wolRelayUrlInput" placeholder="IP Tailscale o LAN del puente (ej: 100.x.y.z:3031)" />
-          <input type="password" id="wolRelayTokenInput" placeholder="Token Bearer del puente WoL" />
-        </div>
-        <div class="add-pc-row">
-          <button type="submit" class="modal-btn primary">Guardar Puente WoL</button>
-          <button type="button" class="modal-btn" id="testWolRelayBtn">Probar Puente</button>
-        </div>
-      </form>
+      <details class="modal-fold" id="wolRelayFold">
+        <summary class="modal-fold-summary">
+          <span>⚡ Puente Wake-on-LAN (Proxmox 24/7)</span>
+          <span class="pc-active-pill" id="wolRelayStatusPill" style="display:none;">Activo</span>
+        </summary>
+        <form class="add-pc-form" id="wolRelayForm">
+          <p style="margin:0;font-size:0.78rem;">Enciende tu PC con cable desde cualquier red móvil a través de tu servidor 24/7 en casa.</p>
+          <div class="add-pc-row">
+            <input type="text" id="wolRelayUrlInput" placeholder="IP Tailscale o LAN del puente (ej: 100.x.y.z:3031)" />
+            <input type="password" id="wolRelayTokenInput" placeholder="Token Bearer del puente WoL" />
+          </div>
+          <div class="add-pc-row">
+            <button type="submit" class="modal-btn primary">Guardar Puente WoL</button>
+            <button type="button" class="modal-btn" id="testWolRelayBtn">Probar Puente</button>
+          </div>
+        </form>
+      </details>
     </div>
   </div>
 `;
@@ -137,6 +146,7 @@ const tokenInput = document.getElementById('tokenInput') as HTMLInputElement;
 const wolRelayForm = document.getElementById('wolRelayForm') as HTMLFormElement;
 const wolRelayUrlInput = document.getElementById('wolRelayUrlInput') as HTMLInputElement;
 const wolRelayTokenInput = document.getElementById('wolRelayTokenInput') as HTMLInputElement;
+const wolRelayStatusPill = document.getElementById('wolRelayStatusPill')!;
 const testWolRelayBtn = document.getElementById('testWolRelayBtn') as HTMLButtonElement;
 const pcProfilesList = document.getElementById('pcProfilesList')!;
 const closeSettings = document.getElementById('closeSettings')!;
@@ -331,6 +341,7 @@ function render(): void {
   settingsModal.classList.toggle('open', s.settingsOpen);
   if (s.settingsOpen) {
     renderProfilesModal();
+    wolRelayStatusPill.style.display = s.wolRelay.url && s.wolRelay.token ? 'inline-flex' : 'none';
     if (!wasSettingsOpen) {
       wolRelayUrlInput.value = s.wolRelay.url;
       wolRelayTokenInput.value = s.wolRelay.token;
