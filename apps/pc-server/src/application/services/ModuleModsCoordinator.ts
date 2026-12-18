@@ -12,6 +12,7 @@ import type {
 } from '../../domain/ports/out/ModsPort.js';
 import {
   GameModsService,
+  MAX_DIRECT_URL_LENGTH,
   normalizeInstallOptions,
   normalizeModId,
   normalizeModSource,
@@ -98,7 +99,7 @@ export class ModuleModsCoordinator {
       return { ok: false, error: 'Juego no encontrado para buscar mods' };
     }
     const source = normalizeModSource(payload.source) ?? 'gamebanana';
-    const query = sanitizeSearchQuery(payload.query);
+    const query = sanitizeSearchQuery(payload.query, source === 'direct' ? MAX_DIRECT_URL_LENGTH : undefined);
     const seq = ++this.searchSeq;
     const requestId = `${Date.now()}_${seq}`;
 
@@ -204,7 +205,7 @@ export class ModuleModsCoordinator {
       if (!raw || typeof raw !== 'object') continue;
       const rec = raw as Record<string, unknown>;
       const source = normalizeModSource(rec.source) ?? 'gamebanana';
-      const modId = normalizeModId(rec.modId);
+      const modId = normalizeModId(rec.modId, source);
       if (!modId) continue;
       const key = `${source}:${modId}`;
       if (seen.has(key)) continue;
@@ -379,7 +380,7 @@ export class ModuleModsCoordinator {
     let installedId = typeof payload.installedId === 'string' ? payload.installedId.trim() : '';
     if (!installedId) {
       const source = normalizeModSource(payload.source);
-      const modId = normalizeModId(payload.modId);
+      const modId = source ? normalizeModId(payload.modId, source) : null;
       if (source && modId) installedId = `${source}:${modId}`;
     }
     if (!installedId) {

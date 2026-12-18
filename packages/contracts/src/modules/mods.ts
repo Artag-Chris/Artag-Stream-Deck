@@ -1,4 +1,4 @@
-export type ModSource = 'gamebanana';
+export type ModSource = 'gamebanana' | 'direct';
 export type ModTargetMode = 'auto' | 'mods' | 'root' | 'custom';
 
 export interface ModSearchResult {

@@ -315,6 +315,117 @@ test('LocalModsAdapter rejects ZIP path traversal before writing any file', asyn
   }
 });
 
+test('LocalModsAdapter handles direct HTTPS URLs with validation, redirects, install and uninstall', async () => {
+  const env = createEnv('steam');
+  try {
+    const url = 'https://dl.example.com/mods/MyCool_Mod-v1.zip?download=1';
+    const outcome = await env.adapter.search('direct', {
+      gameName: 'Test Game',
+      query: url,
+    });
+    assert.equal(outcome.results.length, 1);
+    const result = outcome.results[0];
+    assert.equal(result.source, 'direct');
+    assert.equal(result.name, 'MyCool Mod v1');
+    assert.equal(result.author, 'dl.example.com');
+    assert.equal(result.summary, 'Descarga directa · MyCool_Mod-v1.zip');
+    assert.equal(result.pageUrl, new URL(url).toString());
+    assert.match(result.id, /^[A-Za-z0-9_-]+$/);
+
+    for (const bad of [
+      'http://example.com/mod.zip',
+      'https://localhost/mod.zip',
+      'https://127.0.0.1/mod.zip',
+      'https://192.168.1.5/mod.zip',
+      'https://10.0.0.2/mod.zip',
+      'https://user:pass@example.com/mod.zip',
+      'https://example.com/a b.zip',
+      'ftp://example.com/mod.zip',
+      'not-a-url',
+    ]) {
+      await assert.rejects(
+        () => env.adapter.search('direct', { gameName: 'Test Game', query: bad }),
+        /URL|HTTPS|Host|host|espacios|inválida/
+      );
+    }
+
+    const download = await env.adapter.resolveDownload('direct', result.id);
+    assert.equal(download.source, 'direct');
+    assert.equal(download.downloadUrl, new URL(url).toString());
+    assert.equal(download.fileName, 'MyCool_Mod-v1.zip');
+    assert.equal(download.name, 'MyCool Mod v1');
+    assert.equal(download.author, 'dl.example.com');
+
+    const zip = makeZip([['README.txt', 'hola']]);
+    const cdnUrl = 'https://cdn.example.com/files/MyCool_Mod-v1.zip';
+    const seen: string[] = [];
+    const installed = await withMockFetch(
+      (u) => {
+        seen.push(u);
+        if (u === download.downloadUrl) {
+          return new Response(null, {
+            status: 302,
+            headers: { location: cdnUrl },
+          });
+        }
+        if (u === cdnUrl) return bufferResponse(zip);
+        throw new Error(`URL inesperada: ${u}`);
+      },
+      () => env.adapter.installMod(env.game, download, { targetMode: 'mods' })
+    );
+    assert.deepEqual(seen, [download.downloadUrl, cdnUrl]);
+    assert.equal(fs.readFileSync(path.join(env.modsDir, 'README.txt'), 'utf8'), 'hola');
+    assert.equal(installed.id, `direct:${result.id}`);
+    assert.equal(installed.source, 'direct');
+    assert.equal((await env.adapter.listInstalled(env.game.gameKey)).length, 1);
+    assert.equal(await env.adapter.uninstallMod(env.game.gameKey, installed.id), true);
+    assert.equal(fs.existsSync(path.join(env.modsDir, 'README.txt')), false);
+
+    await assert.rejects(
+      () =>
+        withMockFetch(
+          () =>
+            new Response('<!doctype html><html></html>', {
+              status: 200,
+              headers: { 'content-type': 'text/html; charset=utf-8' },
+            }),
+          () => env.adapter.installMod(env.game, download, { targetMode: 'mods' })
+        ),
+      /página web/
+    );
+    await assert.rejects(
+      () =>
+        withMockFetch(
+          () =>
+            new Response(null, {
+              status: 302,
+              headers: { location: 'http://example.com/x.zip' },
+            }),
+          () => env.adapter.installMod(env.game, download, { targetMode: 'mods' })
+        ),
+      /HTTPS/
+    );
+    await assert.rejects(
+      () =>
+        withMockFetch(
+          () =>
+            new Response(null, {
+              status: 302,
+              headers: { location: 'https://127.0.0.1/x.zip' },
+            }),
+          () => env.adapter.installMod(env.game, download, { targetMode: 'mods' })
+        ),
+      /Host no permitido/
+    );
+    await assert.rejects(
+      () => env.adapter.resolveDownload('direct', 'abc123'),
+      /ID de descarga directa inválido/
+    );
+  } finally {
+    cleanup(env);
+  }
+});
+
 test('LocalModsAdapter resolves aliases in order and avoids prefix false positives in game names', async () => {
   const env = createEnv('recomp');
   try {

@@ -13,7 +13,10 @@ import type {
   ModSearchOutcome,
   ModSearchQuery,
 } from '../../../../domain/ports/out/ModsPort.js';
-import { validateCustomSubdir } from '../../../../application/services/GameModsService.js';
+import {
+  MAX_DIRECT_URL_LENGTH,
+  validateCustomSubdir,
+} from '../../../../application/services/GameModsService.js';
 
 const GAME_BANANA_API = 'https://gamebanana.com/apiv11';
 const USER_AGENT = 'ArtagStreamDeck/2.2.0 (Windows; mod browser)';
@@ -227,7 +230,115 @@ function mapGameBananaResult(raw: unknown, fallbackGameName?: string): ModSearch
   };
 }
 
-function validateDownloadUrl(rawUrl: string): string {
+function stripHostBrackets(hostname: string): string {
+  return hostname.toLowerCase().replace(/^\[|\]$/g, '');
+}
+
+function isBlockedDirectHost(hostname: string): boolean {
+  const host = stripHostBrackets(hostname);
+  if (!host) return true;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.home.arpa')
+  ) {
+    return true;
+  }
+  if (host.includes(':')) {
+    // IPv6: bloquea loopback, link-local y unique local (fc00::/7)
+    if (host === '::' || host === '::1') return true;
+    if (host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd')) return true;
+    return false;
+  }
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const octets = ipv4.slice(1).map(Number);
+    if (octets.some((n) => n > 255)) return true;
+    const [a, b] = octets;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (!host.includes('.')) return true;
+  return false;
+}
+
+function validateDirectDownloadUrl(rawUrl: string): string {
+  if (typeof rawUrl !== 'string') throw new Error('URL de descarga inválida');
+  const trimmed = rawUrl.trim();
+  if (!trimmed) throw new Error('Pega la URL directa de descarga (HTTPS)');
+  if (trimmed.length > MAX_DIRECT_URL_LENGTH) throw new Error('La URL es demasiado larga');
+  if (/\s/.test(trimmed)) throw new Error('La URL no puede contener espacios');
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('URL de descarga inválida');
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error('La URL directa debe usar HTTPS');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('La URL no puede incluir usuario o contraseña');
+  }
+  if (isBlockedDirectHost(parsed.hostname)) {
+    throw new Error(`Host no permitido para descarga directa: ${parsed.hostname}`);
+  }
+  return parsed.toString();
+}
+
+function encodeDirectId(url: string): string {
+  return `u_${Buffer.from(url, 'utf8').toString('base64url')}`;
+}
+
+function decodeDirectId(modId: string): string {
+  if (!modId.startsWith('u_')) throw new Error('ID de descarga directa inválido');
+  const payload = modId.slice(2);
+  if (!payload || !/^[A-Za-z0-9_-]+$/.test(payload)) {
+    throw new Error('ID de descarga directa inválido');
+  }
+  let url = '';
+  try {
+    url = Buffer.from(payload, 'base64url').toString('utf8');
+  } catch {
+    throw new Error('ID de descarga directa inválido');
+  }
+  return validateDirectDownloadUrl(url);
+}
+
+function describeDirectUrl(url: string): { name: string; fileName: string; host: string } {
+  const parsed = new URL(url);
+  const host = stripHostBrackets(parsed.hostname).replace(/^www\./, '') || 'descarga directa';
+  const segment = parsed.pathname.split('/').filter(Boolean).pop() || '';
+  let decoded = '';
+  try {
+    decoded = decodeURIComponent(segment);
+  } catch {
+    decoded = segment;
+  }
+  let fileName = cleanFileName(decoded || 'mod-directo');
+  if (fileName.length > 120) {
+    const ext = path.extname(fileName);
+    const safeExt = ext.length <= 16 ? ext : '';
+    const stem = path.basename(fileName, ext).slice(0, Math.max(1, 120 - safeExt.length));
+    fileName = `${stem || 'mod'}${safeExt}`;
+  }
+  const base = fileName
+    .replace(/\.[A-Za-z0-9]{1,10}$/, '')
+    .replace(/[._-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return { name: (base || host || 'Mod directo').slice(0, 120), fileName, host };
+}
+
+function validateDownloadUrl(rawUrl: string, source: ModSource = 'gamebanana'): string {
+  if (source === 'direct') return validateDirectDownloadUrl(rawUrl);
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -379,7 +490,29 @@ export class LocalModsAdapter implements ModsPort {
     };
   }
 
-  async search(_source: ModSource, params: ModSearchQuery): Promise<ModSearchOutcome> {
+  async search(source: ModSource, params: ModSearchQuery): Promise<ModSearchOutcome> {
+    if (source === 'direct') {
+      const url = validateDirectDownloadUrl(String(params.query || ''));
+      const info = describeDirectUrl(url);
+      return {
+        results: [
+          {
+            id: encodeDirectId(url),
+            source: 'direct',
+            name: info.name,
+            author: info.host,
+            summary: `Descarga directa · ${info.fileName}`,
+            imageUrl: '',
+            pageUrl: url,
+            gameName: params.gameName,
+          },
+        ],
+        globalSearch: false,
+      };
+    }
+    if ((source as string) !== 'gamebanana') {
+      throw new Error(`Fuente de mods no soportada: ${String(source)}`);
+    }
     const page = Math.max(1, Math.min(50, Math.floor(params.page ?? 1)));
     const perPage = Math.max(1, Math.min(30, Math.floor(params.perPage ?? 24)));
     const gameName = String(params.gameName || '').trim();
@@ -500,7 +633,23 @@ export class LocalModsAdapter implements ModsPort {
     return res.json();
   }
 
-  async resolveDownload(_source: ModSource, modId: string): Promise<ModDownloadInfo> {
+  async resolveDownload(source: ModSource, modId: string): Promise<ModDownloadInfo> {
+    if (source === 'direct') {
+      const url = decodeDirectId(modId);
+      const info = describeDirectUrl(url);
+      return {
+        source: 'direct',
+        modId,
+        name: info.name,
+        author: info.host,
+        fileName: info.fileName,
+        downloadUrl: url,
+        pageUrl: url,
+      };
+    }
+    if ((source as string) !== 'gamebanana') {
+      throw new Error(`Fuente de mods no soportada: ${String(source)}`);
+    }
     if (!/^\d+$/.test(modId)) {
       throw new Error('ID de mod de GameBanana inválido');
     }
@@ -606,17 +755,22 @@ export class LocalModsAdapter implements ModsPort {
     );
 
     try {
-      await this.downloadToFile(download.downloadUrl, tempArchive, (percent, bytes) => {
-        emit({
-          status: 'downloading',
-          progress: percent,
-          message:
-            percent != null
-              ? `Descargando... ${Math.round(percent)}%`
-              : `Descargando... ${(bytes / (1024 * 1024)).toFixed(1)} MB`,
-          fileName: download.fileName,
-        });
-      });
+      await this.downloadToFile(
+        download.downloadUrl,
+        tempArchive,
+        (percent, bytes) => {
+          emit({
+            status: 'downloading',
+            progress: percent,
+            message:
+              percent != null
+                ? `Descargando... ${Math.round(percent)}%`
+                : `Descargando... ${(bytes / (1024 * 1024)).toFixed(1)} MB`,
+            fileName: download.fileName,
+          });
+        },
+        download.source
+      );
       emit(
         {
           status: 'extracting',
@@ -653,9 +807,10 @@ export class LocalModsAdapter implements ModsPort {
   private async downloadToFile(
     rawUrl: string,
     destPath: string,
-    onBytes: (percent: number | undefined, bytes: number) => void
+    onBytes: (percent: number | undefined, bytes: number) => void,
+    source: ModSource = 'gamebanana'
   ): Promise<void> {
-    let url = validateDownloadUrl(rawUrl);
+    let url = validateDownloadUrl(rawUrl, source);
     let res: Response | null = null;
     for (let redirects = 0; redirects < 5; redirects++) {
       res = await fetch(url, {
@@ -666,13 +821,20 @@ export class LocalModsAdapter implements ModsPort {
       if (res.status >= 300 && res.status < 400) {
         const location = res.headers.get('location');
         if (!location) throw new Error('Redirección de descarga inválida');
-        url = validateDownloadUrl(new URL(location, url).toString());
+        url = validateDownloadUrl(new URL(location, url).toString(), source);
         continue;
       }
       break;
     }
     if (!res || !res.ok) {
       throw new Error(`No se pudo descargar el mod (HTTP ${res?.status ?? 'sin respuesta'})`);
+    }
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (
+      source === 'direct' &&
+      (contentType.startsWith('text/html') || contentType.startsWith('application/xhtml'))
+    ) {
+      throw new Error('La URL apunta a una página web, no a un archivo descargable');
     }
     const total = Number(res.headers.get('content-length') || 0);
     if (total > MAX_DOWNLOAD_BYTES) {

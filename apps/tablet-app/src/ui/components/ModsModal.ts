@@ -60,13 +60,14 @@ export class ModsModalController {
   private gameKey = '';
   private gameName = '';
   private gameId = '';
-  private readonly source: ModSource = 'gamebanana';
+  private source: ModSource = 'gamebanana';
   private targetMode: ModTargetMode = 'auto';
   private customSubdir = '';
   private selected = new Map<string, SelectedMod>();
   private resultByKey = new Map<string, ModSearchResult>();
   private currentResults: ModSearchResult[] = [];
   private lastRequestId = '';
+  private autoSelectedRequestId = '';
   private lastResultsSig = '';
   private lastStatusSig = '';
   private lastInstallsSig = '';
@@ -92,6 +93,7 @@ export class ModsModalController {
     this.gameKey = options.gameKey;
     this.gameName = options.gameName;
     this.gameId = options.gameId;
+    this.source = 'gamebanana';
     this.targetMode =
       options.defaultTargetMode ?? (options.moduleId === 'recomp' ? 'mods' : 'auto');
     this.customSubdir = '';
@@ -99,6 +101,7 @@ export class ModsModalController {
     this.resultByKey.clear();
     this.currentResults = [];
     this.lastRequestId = '';
+    this.autoSelectedRequestId = '';
     this.lastResultsSig = '';
     this.lastStatusSig = '';
     this.lastInstallsSig = '';
@@ -143,7 +146,7 @@ export class ModsModalController {
               <div class="mods-title">Mods del juego</div>
               <div class="mods-subtitle">
                 <span data-mods="gameName"></span>
-                <span class="mods-source-chip">GameBanana</span>
+                <span class="mods-source-chip" data-mods="sourceChip">GameBanana</span>
               </div>
             </div>
           </div>
@@ -164,6 +167,11 @@ export class ModsModalController {
         <div class="mods-status" data-mods="status"></div>
 
         <div class="mods-options-row">
+          <label class="mods-option-label" for="modsSourceSelect">Fuente</label>
+          <select class="mods-select mods-source-select" id="modsSourceSelect" data-mods="sourceSelect">
+            <option value="gamebanana">GameBanana</option>
+            <option value="direct">URL directa</option>
+          </select>
           <label class="mods-option-label" for="modsTargetSelect">Instalar en</label>
           <select class="mods-select" id="modsTargetSelect" data-mods="targetSelect">
             <option value="auto">Automático (detectar estructura)</option>
@@ -237,6 +245,14 @@ export class ModsModalController {
       });
     }
 
+    const sourceSelect = q<HTMLSelectElement>('[data-mods="sourceSelect"]');
+    if (sourceSelect) {
+      sourceSelect.value = this.source;
+      sourceSelect.addEventListener('change', () => {
+        this.setSource(sourceSelect.value === 'direct' ? 'direct' : 'gamebanana');
+      });
+    }
+
     q<HTMLButtonElement>('[data-mods="closeBtn"]')?.addEventListener('click', () => this.close());
     backdrop.addEventListener('click', (e) => {
       if (e.target === backdrop) this.close();
@@ -280,9 +296,11 @@ export class ModsModalController {
       if (!key) return;
       if (target.checked) {
         const result = this.resultByKey.get(key);
+        const source: ModSource =
+          result?.source ?? (key.startsWith('direct:') ? 'direct' : 'gamebanana');
         const modId = key.slice(key.indexOf(':') + 1);
         this.selected.set(key, {
-          source: 'gamebanana',
+          source,
           modId,
           name: result?.name || `Mod ${modId}`,
         });
@@ -309,10 +327,90 @@ export class ModsModalController {
       }
       void this.uninstall(installedId);
     });
+
+    this.applySourceUi();
   }
 
   private query<T extends Element>(sel: string): T | null {
     return this.backdrop?.querySelector<T>(sel) ?? null;
+  }
+
+  private applySourceUi(): void {
+    const chip = this.query<HTMLElement>('[data-mods="sourceChip"]');
+    if (chip) chip.textContent = this.source === 'direct' ? 'URL directa' : 'GameBanana';
+    const sourceSelect = this.query<HTMLSelectElement>('[data-mods="sourceSelect"]');
+    if (sourceSelect) sourceSelect.value = this.source;
+    const input = this.query<HTMLInputElement>('[data-mods="searchInput"]');
+    if (input) {
+      input.value = '';
+      if (this.source === 'direct') {
+        input.type = 'text';
+        input.placeholder = 'https://ejemplo.com/mi-mod.zip';
+        input.setAttribute('inputmode', 'url');
+        input.setAttribute('autocapitalize', 'off');
+        input.spellcheck = false;
+      } else {
+        input.type = 'search';
+        input.placeholder = 'Buscar mods: randomizer, skins, texturas...';
+        input.removeAttribute('inputmode');
+        input.removeAttribute('autocapitalize');
+        input.spellcheck = true;
+      }
+    }
+    const searchBtn = this.query<HTMLButtonElement>('[data-mods="searchBtn"]');
+    if (searchBtn) {
+      searchBtn.textContent = this.source === 'direct' ? '🔗 Comprobar' : '🔍 Buscar';
+    }
+  }
+
+  private setSource(source: ModSource): void {
+    if (source === this.source) return;
+    this.source = source;
+    this.actionError = null;
+    this.selected.clear();
+    this.resultByKey.clear();
+    this.currentResults = [];
+    this.lastRequestId = '';
+    this.autoSelectedRequestId = '';
+    this.lastResultsSig = '';
+    this.lastSelectionSig = '';
+    this.lastStatusSig = '';
+    this.applySourceUi();
+    this.resetResultsUi();
+    this.setWaitingStatus();
+    this.updateSelectionUi();
+    this.query<HTMLInputElement>('[data-mods="searchInput"]')?.focus();
+  }
+
+  private resetResultsUi(): void {
+    const countEl = this.query<HTMLElement>('[data-mods="resultsCount"]');
+    if (countEl) countEl.textContent = 'Resultados';
+    const container = this.query<HTMLElement>('[data-mods="results"]');
+    if (!container) return;
+    container.innerHTML =
+      this.source === 'direct'
+        ? `<div class="mods-empty-row">Pega la URL directa de un archivo .zip, .rar, .7z... y pulsa Comprobar.</div>`
+        : `<div class="mods-empty-row">Pulsa Buscar para consultar mods de este juego en GameBanana.</div>`;
+  }
+
+  private setWaitingStatus(): void {
+    if (this.actionError) {
+      this.setStatus(this.actionError, 'is-error', false);
+      return;
+    }
+    if (this.source === 'direct') {
+      this.setStatus(
+        'Pega la URL directa de un archivo .zip, .rar, .7z... y pulsa Comprobar.',
+        '',
+        false
+      );
+    } else {
+      this.setStatus(
+        'Pulsa Buscar para consultar mods de este juego en GameBanana.',
+        '',
+        false
+      );
+    }
   }
 
   private getModsState(store: AppStore): ModsState | null {
@@ -324,9 +422,22 @@ export class ModsModalController {
   private runSearch(query: string): void {
     if (!this.store || !this.moduleId) return;
     this.actionError = null;
+    if (this.source === 'direct' && !query) {
+      this.actionError = 'Pega la URL directa de descarga (HTTPS)';
+      this.setStatus(this.actionError, 'is-error', false);
+      this.query<HTMLInputElement>('[data-mods="searchInput"]')?.focus();
+      return;
+    }
     this.selected.clear();
     this.lastSelectionSig = '';
     this.lastRequestId = '';
+    this.autoSelectedRequestId = '';
+    this.lastResultsSig = '';
+    if (this.source === 'direct') {
+      this.setStatus('Comprobando URL directa...', 'is-searching', true);
+    } else {
+      this.setStatus(`Buscando mods para ${this.gameName}...`, 'is-searching', true);
+    }
     const payload: Record<string, unknown> = {
       gameKey: this.gameKey,
       query,
@@ -336,7 +447,9 @@ export class ModsModalController {
       .triggerAction(this.moduleId, 'search_mods', payload, true)
       .then((res) => {
         if (!res.ok && this.opened) {
-          this.actionError = res.error || 'No se pudo buscar mods';
+          this.actionError =
+            res.error ||
+            (this.source === 'direct' ? 'URL directa no válida' : 'No se pudo buscar mods');
           this.update(this.store!);
         }
       });
@@ -387,16 +500,28 @@ export class ModsModalController {
     if (!mods || mods.gameKey !== this.gameKey) {
       if (this.actionError) {
         this.setStatus(this.actionError, 'is-error', false);
+      } else if (this.source === 'direct') {
+        this.setStatus(
+          'Pega la URL directa de un archivo .zip, .rar, .7z... y pulsa Comprobar.',
+          '',
+          false
+        );
       } else {
         this.setStatus('Cargando mods del juego...', 'is-searching', true);
       }
       return;
     }
 
-    this.renderStatus(mods.search);
-    this.renderResults(mods.search);
     this.renderInstalls(mods.installs || []);
     this.renderInstalled(mods.installed || []);
+    if (mods.source !== this.source) {
+      if (this.actionError) this.setStatus(this.actionError, 'is-error', false);
+      else this.setWaitingStatus();
+      this.updateSelectionUi();
+      return;
+    }
+    this.renderStatus(mods.search);
+    this.renderResults(mods.search);
     this.updateSelectionUi();
   }
 
@@ -413,6 +538,36 @@ export class ModsModalController {
   private renderStatus(search: ModSearchState | null): void {
     if (this.actionError) {
       this.setStatus(this.actionError, 'is-error', false);
+      return;
+    }
+    if (this.source === 'direct') {
+      if (!search) {
+        this.setStatus(
+          'Pega la URL directa de un archivo .zip, .rar, .7z... y pulsa Comprobar.',
+          '',
+          false
+        );
+        return;
+      }
+      if (search.status === 'searching') {
+        this.setStatus('Comprobando URL directa...', 'is-searching', true);
+        return;
+      }
+      if (search.status === 'error') {
+        this.setStatus(`URL directa no válida: ${search.error || 'desconocida'}`, 'is-error', false);
+        return;
+      }
+      const first = search.results[0];
+      if (!first) {
+        this.setStatus('No se pudo preparar la descarga directa.', 'is-empty', false);
+        return;
+      }
+      const file = first.summary ? first.summary.replace(/^Descarga directa · /, '') : '';
+      this.setStatus(
+        `URL directa lista: ${first.name}${file ? ` (${file})` : ''}`,
+        'is-ok',
+        false
+      );
       return;
     }
     if (!search) {
@@ -441,13 +596,28 @@ export class ModsModalController {
 
   private renderResults(search: ModSearchState | null): void {
     const requestId = search?.requestId || '';
-    if (requestId !== this.lastRequestId) {
+    const requestChanged = requestId !== this.lastRequestId;
+    if (requestChanged) {
       this.lastRequestId = requestId;
       this.selected.clear();
       this.lastSelectionSig = '';
     }
 
     const results = search?.status === 'done' ? search.results : [];
+    if (
+      this.source === 'direct' &&
+      search?.status === 'done' &&
+      results.length === 1 &&
+      this.autoSelectedRequestId !== requestId
+    ) {
+      this.autoSelectedRequestId = requestId;
+      const r = results[0];
+      this.selected.set(`${r.source}:${r.id}`, {
+        source: r.source,
+        modId: r.id,
+        name: r.name,
+      });
+    }
     this.currentResults = results;
     this.resultByKey.clear();
     for (const r of results) {
@@ -469,13 +639,25 @@ export class ModsModalController {
 
     if (results.length === 0) {
       if (search?.status === 'searching') {
-        container.innerHTML = `<div class="mods-empty-row"><span class="mods-spinner"></span> Consultando GameBanana...</div>`;
+        container.innerHTML =
+          this.source === 'direct'
+            ? `<div class="mods-empty-row"><span class="mods-spinner"></span> Comprobando URL directa...</div>`
+            : `<div class="mods-empty-row"><span class="mods-spinner"></span> Consultando GameBanana...</div>`;
       } else if (search?.status === 'error') {
-        container.innerHTML = `<div class="mods-empty-row">No se pudieron cargar los resultados.</div>`;
+        container.innerHTML =
+          this.source === 'direct'
+            ? `<div class="mods-empty-row">Corrige la URL e inténtalo de nuevo.</div>`
+            : `<div class="mods-empty-row">No se pudieron cargar los resultados.</div>`;
       } else if (search?.status === 'done') {
-        container.innerHTML = `<div class="mods-empty-row">Sin resultados. Prueba con otra palabra clave o revisa el nombre del juego.</div>`;
+        container.innerHTML =
+          this.source === 'direct'
+            ? `<div class="mods-empty-row">No se pudo preparar la URL directa.</div>`
+            : `<div class="mods-empty-row">Sin resultados. Prueba con otra palabra clave o revisa el nombre del juego.</div>`;
       } else {
-        container.innerHTML = `<div class="mods-empty-row">Aún no hay búsqueda para este juego.</div>`;
+        container.innerHTML =
+          this.source === 'direct'
+            ? `<div class="mods-empty-row">Pega una URL directa y pulsa Comprobar.</div>`
+            : `<div class="mods-empty-row">Aún no hay búsqueda para este juego.</div>`;
       }
       return;
     }

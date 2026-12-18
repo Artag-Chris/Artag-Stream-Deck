@@ -5849,6 +5849,9 @@ body,
   min-width: 0;
   max-width: 100%;
 }
+.mods-select.mods-source-select {
+  flex: 0 1 150px;
+}
 .mods-modal .mods-custom-input {
   flex: 1 1 170px;
   min-width: 0;
@@ -6228,7 +6231,8 @@ label.mods-result:has(input:checked) {
   .mods-options-row .mods-option-label {
     width: 100%;
   }
-  .mods-select {
+  .mods-select,
+  .mods-select.mods-source-select {
     flex: 1 1 100%;
   }
   .mods-modal .mods-custom-input {

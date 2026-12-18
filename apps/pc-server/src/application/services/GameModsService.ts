@@ -9,9 +9,11 @@ import type {
   ModTargetMode,
 } from '../../domain/ports/out/ModsPort.js';
 
-const VALID_SOURCES: ModSource[] = ['gamebanana'];
+const VALID_SOURCES: ModSource[] = ['gamebanana', 'direct'];
 const VALID_TARGET_MODES: ModTargetMode[] = ['auto', 'mods', 'root', 'custom'];
 const MAX_MOD_ID_LENGTH = 64;
+export const MAX_DIRECT_URL_LENGTH = 4096;
+const MAX_DIRECT_MOD_ID_LENGTH = 6000;
 const MAX_QUERY_LENGTH = 80;
 const MAX_CUSTOM_SUBDIR_LENGTH = 180;
 const RESERVED_WINDOWS_NAMES =
@@ -26,17 +28,24 @@ export function normalizeModSource(value: unknown): ModSource | null {
   return null;
 }
 
-export function normalizeModId(value: unknown): string | null {
+export function normalizeModId(
+  value: unknown,
+  source: ModSource = 'gamebanana'
+): string | null {
   if (typeof value !== 'string') return null;
   const clean = value.trim();
-  if (!clean || clean.length > MAX_MOD_ID_LENGTH) return null;
+  const maxLength = source === 'direct' ? MAX_DIRECT_MOD_ID_LENGTH : MAX_MOD_ID_LENGTH;
+  if (!clean || clean.length > maxLength) return null;
   if (!/^[A-Za-z0-9_-]+$/.test(clean)) return null;
   return clean;
 }
 
-export function sanitizeSearchQuery(value: unknown): string {
+export function sanitizeSearchQuery(value: unknown, maxLength = MAX_QUERY_LENGTH): string {
   if (typeof value !== 'string') return '';
-  return value.replace(/\s+/g, ' ').trim().slice(0, MAX_QUERY_LENGTH);
+  const limit = Number.isFinite(maxLength)
+    ? Math.max(1, Math.min(MAX_DIRECT_URL_LENGTH, Math.floor(maxLength)))
+    : MAX_QUERY_LENGTH;
+  return value.replace(/\s+/g, ' ').trim().slice(0, limit);
 }
 
 /**
@@ -110,7 +119,7 @@ export function normalizeModSelection(
     if (!item || typeof item !== 'object') continue;
     const record = item as Record<string, unknown>;
     const source = normalizeModSource(record.source);
-    const modId = normalizeModId(record.modId);
+    const modId = normalizeModId(record.modId, source ?? 'gamebanana');
     if (!source || !modId) continue;
     const key = `${source}:${modId}`;
     if (seen.has(key)) continue;
@@ -135,12 +144,13 @@ export class GameModsService {
     return this.modsPort.search(source, {
       gameName: game.gameName,
       aliases: game.searchAliases,
-      query: sanitizeSearchQuery(query),
+      query: sanitizeSearchQuery(query, source === 'direct' ? MAX_DIRECT_URL_LENGTH : MAX_QUERY_LENGTH),
     });
   }
 
   async resolveDownload(source: ModSource, modId: string): Promise<ModDownloadInfo> {
-    const cleanId = normalizeModId(modId);
+    if (!isModSource(source)) throw new Error(`Fuente de mods no soportada: ${String(source)}`);
+    const cleanId = normalizeModId(modId, source);
     if (!cleanId) throw new Error('ID de mod inválido');
     const info = await this.modsPort.resolveDownload(source, cleanId);
     if (!info.downloadUrl) {
@@ -156,9 +166,9 @@ export class GameModsService {
     options: ModInstallOptions,
     onProgress?: (progress: ModInstallProgress) => void
   ): Promise<InstalledMod> {
-    const cleanId = normalizeModId(modId);
-    if (!cleanId) throw new Error('ID de mod inválido');
     if (!isModSource(source)) throw new Error(`Fuente de mods no soportada: ${source}`);
+    const cleanId = normalizeModId(modId, source);
+    if (!cleanId) throw new Error('ID de mod inválido');
     const safeOptions: ModInstallOptions =
       options.targetMode === 'custom'
         ? { targetMode: 'custom', customSubdir: validateCustomSubdir(options.customSubdir) }

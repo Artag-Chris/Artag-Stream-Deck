@@ -14,6 +14,8 @@ import { SteamModule } from '../src/application/modules/steam/SteamModule.js';
 import { RecompModule } from '../src/application/modules/recomp/RecompModule.js';
 import {
   GameModsService,
+  normalizeModId,
+  normalizeModSelection,
   sanitizeSearchQuery,
   validateCustomSubdir,
 } from '../src/application/services/GameModsService.js';
@@ -49,7 +51,7 @@ function createFakeModsPort() {
         results: [
           {
             id: '101',
-            source: 'gamebanana',
+            source,
             name: 'Randomizer',
             author: 'ZeldaFan',
             summary: 'Randomiza el juego',
@@ -61,7 +63,7 @@ function createFakeModsPort() {
           },
           {
             id: '102',
-            source: 'gamebanana',
+            source,
             name: 'HD Textures',
             author: 'Link',
             summary: 'Texturas en HD',
@@ -305,6 +307,51 @@ test('GameModsService validates inputs and sanitizes queries', async () => {
   assert.deepEqual(await service.listInstalled(game.gameKey), [installed]);
   assert.equal(await service.uninstall(game.gameKey, 'gamebanana:101'), true);
   assert.deepEqual(await service.listInstalled(game.gameKey), []);
+});
+
+test('GameModsService supports direct URLs with long IDs and module installs them', async () => {
+  const fake = createFakeModsPort();
+  const service = new GameModsService(fake.port);
+  const game: ModGameContext = {
+    gameKey: 'steam:39150',
+    gameId: '39150',
+    gameName: 'Test Game',
+    gameDir: 'E:\\SteamLibrary\\steamapps\\common\\Test Game',
+    modsDir: 'E:\\SteamLibrary\\steamapps\\common\\Test Game\\mods',
+    platform: 'steam',
+  };
+  const url = `https://example.com/mods/MyCoolMod_v1.2.zip?download=1&ref=${'a'.repeat(160)}`;
+
+  const outcome = await service.search(game, 'direct', `  ${url}  `);
+  assert.equal(outcome.results.length, 2);
+  assert.equal(outcome.results[0].source, 'direct');
+  assert.ok(fake.calls.includes(`search:direct:Test Game:${url}:`));
+
+  const directId = `u_${Buffer.from(url, 'utf8').toString('base64url')}`;
+  assert.ok(directId.length > 64);
+  assert.equal(normalizeModId(directId, 'gamebanana'), null);
+  assert.equal(normalizeModId(directId, 'direct'), directId);
+  const selection = normalizeModSelection([{ source: 'direct', modId: directId }]);
+  assert.deepEqual(selection, [{ source: 'direct', modId: directId }]);
+
+  const mod = new SteamModule(createWindowControl(), createSteamLibrary(), false, service);
+  await mod.onOpen();
+  const installRes = await mod.executeAction('install_mods', {
+    gameKey: 'steam:39150',
+    mods: [{ source: 'direct', modId: directId, name: 'MyCoolMod' }],
+    targetMode: 'mods',
+  });
+  assert.equal(installRes.ok, true);
+  await waitFor(() =>
+    Boolean(
+      mod
+        .getState()
+        .mods?.installs.find((j) => j.id === `direct:${directId}` && j.status === 'installed')
+    )
+  );
+  assert.ok(fake.calls.includes(`resolve:direct:${directId}`));
+  assert.ok(fake.calls.includes(`install:steam:39150:${directId}:mods:`));
+  assert.ok(mod.getState().mods?.installed.some((m) => m.id === `direct:${directId}`));
 });
 
 test('SteamModule searches, installs, reports progress and uninstalls mods', async () => {
