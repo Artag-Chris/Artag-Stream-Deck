@@ -1,5 +1,7 @@
 import type {
   AntigravityState,
+  CamerasState,
+  MacrosState,
   RecompState,
   SteamState,
   SystemState,
@@ -165,6 +167,21 @@ export function renderHomeView(container: HTMLElement, store: AppStore): void {
         liveBadge = `<div class="live-chip playing">⚡ ${ag.runningCount} tarea${ag.runningCount > 1 ? 's' : ''} ejecutando</div>`;
       } else if (ag?.conversations?.length) {
         liveBadge = `<div class="live-chip">${ag.conversations.length} conversaciones</div>`;
+      }
+    } else if (mod.id === 'cameras') {
+      const cs = state.moduleStates.cameras as CamerasState | undefined;
+      if (cs?.armedCount) {
+        liveBadge = `<div class="live-chip playing">🛡️ Vigilando (${cs.armedCount} armada${cs.armedCount > 1 ? 's' : ''})</div>`;
+      } else if (cs?.cameras?.length) {
+        liveBadge = `<div class="live-chip">📹 ${cs.cameras.length} cámara${cs.cameras.length > 1 ? 's' : ''} lista${cs.cameras.length > 1 ? 's' : ''}</div>`;
+      }
+    } else if (mod.id === 'macros') {
+      const mc = state.moduleStates.macros as MacrosState | undefined;
+      const lastRun = mc?.recentRuns?.[0];
+      if (lastRun) {
+        liveBadge = `<div class="live-chip${lastRun.success ? ' playing' : ''}">⚡ ${escapeHtml(lastRun.macroName)}</div>`;
+      } else if (mc?.macros?.length) {
+        liveBadge = `<div class="live-chip">⚡ ${mc.macros.length} ${mc.macros.length === 1 ? 'botón listo' : 'botones listos'}</div>`;
       }
     }
 

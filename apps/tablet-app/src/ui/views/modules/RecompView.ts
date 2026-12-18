@@ -1,5 +1,6 @@
 import type { RecompGame } from '@artag/contracts';
 import type { AppStore } from '../../../application/AppStore';
+import { ModsModalController } from '../../components/ModsModal';
 import { ICONS } from '../../icons';
 
 type RecompTab = 'installed' | 'catalog';
@@ -17,8 +18,10 @@ export class RecompViewController {
   private activeTab: RecompTab = 'installed';
   private filterQuery = '';
   private lastGridSig = '';
+  private readonly modsModal = new ModsModalController();
 
   mount(container: HTMLElement, store: AppStore): void {
+    this.modsModal.close();
     this.activeTab = 'installed';
     this.filterQuery = '';
     this.lastGridSig = '';
@@ -127,7 +130,10 @@ export class RecompViewController {
 
     this.root = container;
 
-    container.querySelector('#rcBackBtn')?.addEventListener('click', () => store.goHome());
+    container.querySelector('#rcBackBtn')?.addEventListener('click', () => {
+      this.modsModal.close();
+      store.goHome();
+    });
     container.querySelector('#rcFocusBtn')?.addEventListener('click', () => {
       store.triggerAction('recomp', 'focus');
     });
@@ -180,6 +186,11 @@ export class RecompViewController {
 
   update(store: AppStore): void {
     if (!this.root) return;
+    if (store.getState().activeView === 'recomp') {
+      this.modsModal.update(store);
+    } else if (this.modsModal.isOpen()) {
+      this.modsModal.close();
+    }
     const rc = store.getRecompState();
 
     const statusPill = this.root.querySelector<HTMLElement>('#rcStatusPill');
@@ -278,7 +289,7 @@ export class RecompViewController {
       const buttonsHtml = game.isRunning
         ? `<button class="sg-btn stop" data-close="${escapeHtml(game.id)}">Cerrar</button>`
         : game.installed
-          ? `${game.hasModsFolder ? `<button class="sg-btn mods" data-mods="${escapeHtml(game.id)}">Mods</button>` : ''}<button class="sg-btn play" data-play="${escapeHtml(game.id)}">Jugar</button>`
+          ? `<button class="sg-btn mods" data-mods="${escapeHtml(game.id)}">Mods</button><button class="sg-btn play" data-play="${escapeHtml(game.id)}">Jugar</button>`
           : `<button class="sg-btn download" data-catalog="${escapeHtml(game.id)}">Descargar</button>`;
 
       card.innerHTML = `
@@ -300,7 +311,7 @@ export class RecompViewController {
         store.triggerAction('recomp', 'close_game', { id: game.id });
       });
       card.querySelector<HTMLButtonElement>('[data-mods]')?.addEventListener('click', () => {
-        store.triggerAction('recomp', 'open_mods', { id: game.id });
+        this.openModsModal(store, game);
       });
       card.querySelector<HTMLButtonElement>('[data-catalog]')?.addEventListener('click', () => {
         store.triggerAction('recomp', 'open_catalog_game', { id: game.id, name: game.name });
@@ -308,5 +319,15 @@ export class RecompViewController {
 
       grid.appendChild(card);
     }
+  }
+
+  private openModsModal(store: AppStore, game: RecompGame): void {
+    this.modsModal.open(store, {
+      moduleId: 'recomp',
+      gameKey: `recomp:${game.id}`,
+      gameName: game.gameTitle || game.name,
+      gameId: game.id,
+      defaultTargetMode: 'mods',
+    });
   }
 }

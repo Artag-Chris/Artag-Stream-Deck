@@ -8,6 +8,8 @@ import { SteamViewController } from './ui/views/modules/SteamView';
 import { RecompViewController } from './ui/views/modules/RecompView';
 import { SystemViewController } from './ui/views/modules/SystemView';
 import { AntigravityViewController } from './ui/views/modules/AntigravityView';
+import { CamerasViewController } from './ui/views/modules/CamerasView';
+import { MacrosViewController } from './ui/views/modules/MacrosView';
 
 const appRoot = document.getElementById('app')!;
 
@@ -167,6 +169,8 @@ const steamView = new SteamViewController();
 const recompView = new RecompViewController();
 const systemView = new SystemViewController();
 const antigravityView = new AntigravityViewController();
+const camerasView = new CamerasViewController();
+const macrosView = new MacrosViewController();
 
 let mountedView: string | null = null;
 
@@ -300,12 +304,22 @@ function render(): void {
   }
 
   if (s.activeAlert) {
-    const isSteamAlert = s.activeAlert.conversationId === 'steam';
+    const alertKind = s.activeAlert.conversationId;
     const badgeEl = agAlertBanner.querySelector('.ag-alert-badge');
     if (badgeEl) {
-      badgeEl.textContent = isSteamAlert ? '🎮 Descarga lista en Steam' : '✅ Tarea terminada';
+      badgeEl.textContent =
+        alertKind === 'steam'
+          ? '🎮 Descarga lista en Steam'
+          : alertKind === 'cameras'
+            ? '🚨 Sensor de movimiento'
+            : '✅ Tarea terminada';
     }
-    agAlertOpenBtn.textContent = isSteamAlert ? 'Abrir Steam' : 'Abrir Antigravity';
+    agAlertOpenBtn.textContent =
+      alertKind === 'steam'
+        ? 'Abrir Steam'
+        : alertKind === 'cameras'
+          ? 'Ver Cámara'
+          : 'Abrir Antigravity';
     agAlertTitle.textContent = s.activeAlert.title;
     agAlertBanner.classList.add('show');
   } else {
@@ -350,6 +364,10 @@ function render(): void {
     }
   }
 
+  if (mountedView === 'cameras' && s.activeView !== 'cameras') {
+    camerasView.unmount(mainContent);
+  }
+
   if (s.activeView === 'home') {
     const prevScroll = mainContent.scrollTop;
     mountedView = 'home';
@@ -390,6 +408,20 @@ function render(): void {
     } else {
       antigravityView.update(store);
     }
+  } else if (s.activeView === 'cameras') {
+    if (mountedView !== 'cameras') {
+      mountedView = 'cameras';
+      camerasView.mount(mainContent, store);
+    } else {
+      camerasView.update(store);
+    }
+  } else if (s.activeView === 'macros') {
+    if (mountedView !== 'macros') {
+      mountedView = 'macros';
+      macrosView.mount(mainContent, store);
+    } else {
+      macrosView.update(store);
+    }
   }
 }
 
@@ -425,7 +457,9 @@ testWolRelayBtn.addEventListener('click', () => {
 });
 
 agAlertOpenBtn.addEventListener('click', () => {
-  const targetModule = store.getState().activeAlert?.conversationId === 'steam' ? 'steam' : 'antigravity';
+  const kind = store.getState().activeAlert?.conversationId;
+  const targetModule =
+    kind === 'steam' ? 'steam' : kind === 'cameras' ? 'cameras' : 'antigravity';
   store.dismissAlert();
   void store.openModule(targetModule);
 });

@@ -1,5 +1,7 @@
 import {
   INITIAL_ANTIGRAVITY_STATE,
+  INITIAL_CAMERAS_STATE,
+  INITIAL_MACROS_STATE,
   INITIAL_RECOMP_STATE,
   INITIAL_STEAM_STATE,
   INITIAL_SYSTEM_STATE,
@@ -9,6 +11,11 @@ import {
   type AntigravityPendingPrompt,
   type AntigravityPromptOption,
   type AntigravityState,
+  type CameraItem,
+  type CameraMotionEvent,
+  type CameraMotionNotification,
+  type CamerasState,
+  type MacrosState,
   type ModuleDescriptor,
   type RecompState,
   type SteamState,
@@ -50,15 +57,18 @@ export interface WolNeighbor {
   state: string;
 }
 
-interface ArtagNativeBridge {
+export interface ArtagNativeBridge {
   notifyTaskDone?: (title: string, body: string) => void;
   syncBackgroundService?: (wsUrl: string, token: string, enabled: boolean) => void;
+  syncRelayBackgroundService?: (relayUrl: string, relayToken: string, enabled: boolean) => void;
   requestNotificationPermission?: () => void;
   openAndroidApp?: (packageName: string) => boolean;
   sendLocalWol?: (mac: string) => boolean;
+  shareText?: (title: string, text: string) => boolean;
+  openExternalUrl?: (url: string) => boolean;
 }
 
-function getNativeBridge(): ArtagNativeBridge | null {
+export function getNativeBridge(): ArtagNativeBridge | null {
   if (typeof window === 'undefined') return null;
   const w = window as unknown as { ArtagNative?: ArtagNativeBridge };
   return w.ArtagNative ?? null;
@@ -179,6 +189,8 @@ export class AppStore {
   private lastSeenNotifId: string | null = null;
   private lastSeenPromptId: string | null = null;
   private lastSeenSteamDlId: string | null = null;
+  private lastSeenMotionId: string | null = null;
+  private relayPollTimer: ReturnType<typeof setInterval> | null = null;
   private readonly handledPromptIds = new Set<string>();
   private flushingOutbox = false;
   private outboxRetryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -207,6 +219,16 @@ export class AppStore {
           available: true,
         },
         {
+          id: 'steam',
+          name: 'Steam',
+          subtitle: 'Biblioteca, lanzar y cerrar juegos',
+          icon: 'steam',
+          accentColor: '#1b9fff',
+          category: 'streaming',
+          capabilities: [],
+          available: true,
+        },
+        {
           id: 'system',
           name: 'Utilidades PC',
           subtitle: 'Control Windows, Specs y Gaming HUD',
@@ -216,6 +238,32 @@ export class AppStore {
           capabilities: [],
           available: true,
         },
+        {
+          id: 'cameras',
+          name: 'Cámaras & Sensor',
+          subtitle: 'Cámaras IP/Proxmox en vivo y alertas de movimiento',
+          icon: 'camera',
+          accentColor: '#10b981',
+          category: 'streaming',
+          capabilities: ['live_view', 'add_camera', 'motion_sensor', 'alerts'],
+          available: true,
+        },
+        {
+          id: 'macros',
+          name: 'Macros & Lanzador',
+          subtitle: 'Botones rápidos: apps, URLs, carpetas y atajos',
+          icon: 'macros',
+          accentColor: '#f59e0b',
+          category: 'productivity',
+          capabilities: [
+            'refresh',
+            'run_macro',
+            'save_macro',
+            'delete_macro',
+            'reorder_macros',
+          ],
+          available: true,
+        },
       ],
       moduleStates: {
         youtube: { ...INITIAL_YOUTUBE_STATE },
@@ -223,6 +271,8 @@ export class AppStore {
         recomp: { ...INITIAL_RECOMP_STATE },
         system: { ...INITIAL_SYSTEM_STATE },
         antigravity: { ...INITIAL_ANTIGRAVITY_STATE },
+        cameras: { ...INITIAL_CAMERAS_STATE },
+        macros: { ...INITIAL_MACROS_STATE },
       },
       telemetry: null,
       toast: null,
@@ -247,13 +297,34 @@ export class AppStore {
 
     this.client.onMessage((msg) => {
       if (msg.type === 'hello') {
+        const incomingModules = msg.modules.some((m) => m.id === 'cameras')
+          ? msg.modules
+          : [
+              ...msg.modules,
+              {
+                id: 'cameras',
+                name: 'Cámaras & Sensor',
+                subtitle: 'Cámaras IP/Proxmox en vivo y alertas de movimiento',
+                icon: 'camera',
+                accentColor: '#10b981',
+                category: 'streaming' as const,
+                capabilities: ['live_view', 'add_camera', 'motion_sensor', 'alerts'],
+                available: true,
+              },
+            ];
+
         // Dynamically adapt visible modules to what the connected PC supports
         const activeViewValid =
           this.state.activeView === 'home' ||
-          msg.modules.some((m) => m.id === this.state.activeView);
+          incomingModules.some((m) => m.id === this.state.activeView);
+
+        const incomingCamState = (msg.states?.cameras as CamerasState | undefined) || undefined;
+        if (incomingCamState?.lastMotionNotification?.id && !this.lastSeenMotionId) {
+          this.lastSeenMotionId = incomingCamState.lastMotionNotification.id;
+        }
 
         this.patch({
-          modules: msg.modules,
+          modules: incomingModules,
           activeView: activeViewValid ? this.state.activeView : 'home',
           moduleStates: {
             youtube: { ...INITIAL_YOUTUBE_STATE },
@@ -261,10 +332,19 @@ export class AppStore {
             recomp: { ...INITIAL_RECOMP_STATE },
             system: { ...INITIAL_SYSTEM_STATE },
             antigravity: { ...INITIAL_ANTIGRAVITY_STATE },
+            cameras: { ...INITIAL_CAMERAS_STATE },
+            macros: { ...INITIAL_MACROS_STATE },
             ...msg.states,
           },
           telemetry: msg.telemetry,
         });
+
+        if (this.state.wolRelay.url && this.state.wolRelay.token) {
+          void this.client.executeAction('cameras', 'configure_relay', {
+            url: this.state.wolRelay.url,
+            token: this.state.wolRelay.token,
+          });
+        }
       } else if (msg.type === 'telemetry') {
         this.patch({ telemetry: msg.telemetry });
       } else if (msg.type === 'module:state') {
@@ -306,6 +386,26 @@ export class AppStore {
               'Ya está instalado en Steam y listo para jugar.'
             );
           }
+        } else if (msg.moduleId === 'cameras') {
+          const camSt = msg.state as CamerasState;
+          const mNotif = camSt?.lastMotionNotification;
+          if (mNotif?.id) {
+            if (!this.lastSeenMotionId) {
+              this.lastSeenMotionId = mNotif.id;
+            } else if (mNotif.id !== this.lastSeenMotionId) {
+              this.lastSeenMotionId = mNotif.id;
+              nextAlert = {
+                id: mNotif.id,
+                conversationId: 'cameras',
+                title: `Movimiento en ${mNotif.cameraName} (${mNotif.score}%)`,
+                finishedAt: mNotif.detectedAt,
+              };
+              this.triggerCompletionAlert(
+                `🚨 Movimiento detectado: ${mNotif.cameraName}`,
+                `Cambio en escena: ${mNotif.score}% — Toca para ver cámara en vivo`
+              );
+            }
+          }
         }
         this.patch({
           moduleStates: nextStates,
@@ -323,6 +423,8 @@ export class AppStore {
     if (active) {
       this.connectProfile(active);
     }
+    this.syncNativeRelayService();
+    this.startDirectRelayPolling();
     getNativeBridge()?.requestNotificationPermission?.();
   }
 
@@ -398,6 +500,14 @@ export class AppStore {
 
   getAntigravityState(): AntigravityState {
     return (this.state.moduleStates.antigravity as AntigravityState) || INITIAL_ANTIGRAVITY_STATE;
+  }
+
+  getCamerasState(): CamerasState {
+    return (this.state.moduleStates.cameras as CamerasState) || INITIAL_CAMERAS_STATE;
+  }
+
+  getMacrosState(): MacrosState {
+    return (this.state.moduleStates.macros as MacrosState) || INITIAL_MACROS_STATE;
   }
 
   private loadPromptOutbox(): QueuedPrompt[] {
@@ -775,9 +885,174 @@ export class AppStore {
     const next: WolRelayConfig = { url: cleanUrl, token: cleanToken };
     localStorage.setItem(STORAGE_WOL_RELAY_KEY, JSON.stringify(next));
     this.patch({ wolRelay: next });
+    this.syncNativeRelayService();
+    if (this.state.connectionStatus === 'connected') {
+      void this.client.executeAction('cameras', 'configure_relay', {
+        url: cleanUrl,
+        token: cleanToken,
+      });
+    } else if (cleanUrl && cleanToken) {
+      void this.pollDirectRelayCameras();
+    }
     this.showToast(
-      cleanUrl ? '⚡ Puente Wake-on-LAN (Proxmox) guardado' : 'Puente Wake-on-LAN desactivado'
+      cleanUrl ? '⚡ Puente Proxmox 24/7 (WoL + Cámaras) guardado' : 'Puente Proxmox desactivado'
     );
+  }
+
+  private syncNativeRelayService(): void {
+    const relayBase = buildWolRelayBaseUrl(this.state.wolRelay.url);
+    const relayTok = this.state.wolRelay.token.trim();
+    getNativeBridge()?.syncRelayBackgroundService?.(
+      relayBase,
+      relayTok,
+      Boolean(relayBase && relayTok)
+    );
+  }
+
+  private startDirectRelayPolling(): void {
+    if (this.relayPollTimer) clearInterval(this.relayPollTimer);
+    void this.pollDirectRelayCameras();
+    this.relayPollTimer = setInterval(() => {
+      void this.pollDirectRelayCameras();
+    }, 4500);
+  }
+
+  async pollDirectRelayCameras(): Promise<void> {
+    const base = buildWolRelayBaseUrl(this.state.wolRelay.url);
+    const token = this.state.wolRelay.token.trim();
+    if (!base || !token) return;
+    // Also poll directly when PC is disconnected OR PC doesn't have cameras module synced yet
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3500);
+    try {
+      const res = await fetch(`${base}/api/cameras/state`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        ok?: boolean;
+        cameras?: CameraItem[];
+        events?: CameraMotionEvent[];
+        lastMotionNotification?: CameraMotionNotification | null;
+      };
+      if (!data.ok || !Array.isArray(data.cameras)) return;
+
+      const camSt: CamerasState = {
+        cameras: data.cameras,
+        events: Array.isArray(data.events) ? data.events : [],
+        lastMotionNotification: data.lastMotionNotification || null,
+        armedCount: data.cameras.filter((c) => c.motionArmed).length,
+        relayConnected: true,
+        relayUrl: base,
+        updatedAt: Date.now(),
+      };
+
+      let nextAlert = this.state.activeAlert;
+      const mNotif = camSt.lastMotionNotification;
+      if (mNotif?.id) {
+        if (!this.lastSeenMotionId) {
+          this.lastSeenMotionId = mNotif.id;
+        } else if (mNotif.id !== this.lastSeenMotionId) {
+          this.lastSeenMotionId = mNotif.id;
+          nextAlert = {
+            id: mNotif.id,
+            conversationId: 'cameras',
+            title: `Movimiento en ${mNotif.cameraName} (${mNotif.score}%)`,
+            finishedAt: mNotif.detectedAt,
+          };
+          this.triggerCompletionAlert(
+            `🚨 Movimiento detectado: ${mNotif.cameraName}`,
+            `Cambio en escena: ${mNotif.score}% — Toca para ver cámara en vivo`
+          );
+        }
+      }
+
+      this.patch({
+        moduleStates: {
+          ...this.state.moduleStates,
+          cameras: camSt,
+        },
+        activeAlert: nextAlert,
+      });
+    } catch {
+      // Relay temporarily unreachable
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async executeDirectRelayCameraAction(
+    action: string,
+    payload?: Record<string, unknown>
+  ): Promise<ActionResult | null> {
+    const base = buildWolRelayBaseUrl(this.state.wolRelay.url);
+    const token = this.state.wolRelay.token.trim();
+    if (!base || !token) return null;
+
+    const endpointMap: Record<string, { path: string; method: 'GET' | 'POST'; body?: unknown; msg?: string }> = {
+      refresh: { path: '/api/cameras/state', method: 'GET' },
+      upsert_camera: {
+        path: '/api/cameras/upsert',
+        method: 'POST',
+        body: payload || {},
+        msg: `Cámara "${String(payload?.name || 'Cámara')}" guardada en Proxmox 24/7`,
+      },
+      delete_camera: {
+        path: '/api/cameras/delete',
+        method: 'POST',
+        body: { id: payload?.id },
+        msg: 'Cámara eliminada',
+      },
+      set_armed: {
+        path: '/api/cameras/arm',
+        method: 'POST',
+        body: { id: payload?.id, armed: Boolean(payload?.armed) },
+        msg: payload?.armed ? '🛡️ Sensor 24/7 armado en Proxmox' : 'Sensor desarmado',
+      },
+      set_all_armed: {
+        path: '/api/cameras/arm',
+        method: 'POST',
+        body: { all: true, armed: Boolean(payload?.armed) },
+        msg: payload?.armed ? '🛡️ Todas las cámaras armadas 24/7' : 'Cámaras desarmadas',
+      },
+      clear_events: {
+        path: '/api/cameras/clear-events',
+        method: 'POST',
+        body: {},
+        msg: 'Historial de movimiento limpiado',
+      },
+    };
+
+    const spec = endpointMap[action];
+    if (!spec) return null;
+
+    try {
+      const res = await fetch(`${base}${spec.path}`, {
+        method: spec.method,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(spec.body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(spec.body ? { body: JSON.stringify(spec.body) } : {}),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        return { ok: false, error: data.error || `HTTP ${res.status}` };
+      }
+      await this.pollDirectRelayCameras();
+      return { ok: true, message: spec.msg };
+    } catch {
+      return { ok: false, error: 'No se pudo conectar con el servidor Proxmox 24/7' };
+    }
+  }
+
+  buildMotionSnapshotUrl(snapshotId: string): string {
+    const base =
+      buildWolRelayBaseUrl(this.state.wolRelay.url) || this.getCamerasState().relayUrl;
+    const token = this.state.wolRelay.token.trim();
+    if (!base || !token || !snapshotId) return '';
+    return `${base}/api/cameras/snapshot?id=${encodeURIComponent(snapshotId)}&token=${encodeURIComponent(token)}`;
   }
 
   async testWolRelayConnection(): Promise<void> {
@@ -1019,6 +1294,13 @@ export class AppStore {
     this.haptic();
     this.patch({ activeView: moduleId });
 
+    if (moduleId === 'cameras' && this.state.wolRelay.url && this.state.wolRelay.token) {
+      void this.pollDirectRelayCameras();
+      if (this.state.connectionStatus !== 'connected') {
+        return;
+      }
+    }
+
     if (this.state.connectionStatus !== 'connected') {
       this.showToast('PC desconectado. Revisa el perfil en Ajustes.', true);
       return;
@@ -1035,7 +1317,7 @@ export class AppStore {
     }
     if (result.ok) {
       if (result.message) this.showToast(result.message);
-    } else {
+    } else if (moduleId !== 'cameras') {
       this.showToast(result.error || 'Error abriendo módulo', true);
     }
   }
@@ -1047,6 +1329,26 @@ export class AppStore {
     silent = false
   ): Promise<ActionResult> {
     this.haptic();
+    if (
+      moduleId === 'cameras' &&
+      action !== 'open_in_pc_browser' &&
+      this.state.wolRelay.url &&
+      this.state.wolRelay.token
+    ) {
+      const directRes = await this.executeDirectRelayCameraAction(action, payload);
+      if (directRes) {
+        // Also keep connected PC synced if online
+        if (this.state.connectionStatus === 'connected') {
+          void this.client.executeAction('cameras', 'refresh').catch(() => {});
+        }
+        if (!silent) {
+          if (directRes.ok && directRes.message) this.showToast(directRes.message);
+          else if (!directRes.ok) this.showToast(directRes.error || 'Error en cámara', true);
+        }
+        return directRes;
+      }
+    }
+
     if (this.state.connectionStatus !== 'connected') {
       const err: ActionResult = { ok: false, error: 'Sin conexión con el PC' };
       this.showToast(err.error!, true);

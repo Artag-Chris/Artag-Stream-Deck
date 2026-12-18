@@ -1,3 +1,5 @@
+import type { ModsState } from './mods.js';
+
 export type SteamActionType =
   | 'focus'
   | 'refresh_library'
@@ -15,7 +17,10 @@ export type SteamActionType =
   | 'open_friends'
   | 'open_screenshots'
   | 'shutdown_steam'
-  | 'dismiss_download_notification';
+  | 'dismiss_download_notification'
+  | 'search_mods'
+  | 'install_mods'
+  | 'uninstall_mod';
 
 export interface SteamAccount {
   steamId64: string;
@@ -82,6 +87,7 @@ export interface SteamState {
   runningGames: RunningSteamGame[];
   libraryFolders?: SteamLibraryFolder[];
   lastDownloadNotification?: SteamDownloadNotification | null;
+  mods?: ModsState | null;
   updatedAt: number;
 }
 
@@ -94,5 +100,6 @@ export const INITIAL_STEAM_STATE: SteamState = {
   runningGames: [],
   libraryFolders: [],
   lastDownloadNotification: null,
+  mods: null,
   updatedAt: 0,
 };

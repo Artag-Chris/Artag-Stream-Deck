@@ -10,6 +10,8 @@ import type { TelemetryPort } from '../src/domain/ports/out/TelemetryPort.js';
 
 function createMocks(bridgeConnected = true) {
   const calls: string[] = [];
+  const eventHandlers = new Map<string, Set<(event: string, payload: unknown) => void>>();
+  const connectionHandlers = new Set<(connected: boolean) => void>();
 
   const windowControl: WindowControlPort = {
     async focusWindowByTitle(hints) {
@@ -39,13 +41,45 @@ function createMocks(bridgeConnected = true) {
           data: { created: false, state: { title: 'Video Demo', playing: true, volume: 80 } },
         } as never;
       }
+      if (command === 'switch_tab') {
+        const tabId = Number(payload?.tabId);
+        return {
+          ok: true,
+          data: {
+            message: 'Cambiado a pestaña de YouTube',
+            state: {
+              tabOpen: true,
+              title: 'Video B',
+              playing: true,
+              videoId: 'videoB12345',
+              currentTime: 42,
+            },
+            tabs: [
+              { tabId, windowId: 1, title: 'Video B', active: true, audible: true },
+              { tabId: 111, windowId: 2, title: 'Video A', active: false, audible: false },
+            ],
+            activeTabId: tabId,
+          },
+        } as never;
+      }
       return { ok: true, data: { message: `${command} ok` } } as never;
     },
-    onEvent() {
-      return () => {};
+    onEvent(channel, handler) {
+      let set = eventHandlers.get(channel);
+      if (!set) {
+        set = new Set();
+        eventHandlers.set(channel, set);
+      }
+      set.add(handler);
+      return () => {
+        set?.delete(handler);
+      };
     },
-    onConnectionChange() {
-      return () => {};
+    onConnectionChange(handler) {
+      connectionHandlers.add(handler);
+      return () => {
+        connectionHandlers.delete(handler);
+      };
     },
   };
 
@@ -83,10 +117,22 @@ function createMocks(bridgeConnected = true) {
     dispose() {},
   };
 
-  return { calls, windowControl, browserBridge, youtubeSearch, telemetry };
+  return {
+    calls,
+    windowControl,
+    browserBridge,
+    youtubeSearch,
+    telemetry,
+    emitYouTubeState(payload: unknown) {
+      for (const handler of eventHandlers.get('youtube') || []) handler('state', payload);
+    },
+    emitConnection(connected: boolean) {
+      for (const handler of connectionHandlers) handler(connected);
+    },
+  };
 }
 
-test('DeckOrchestratorService opens YouTube module and focuses window via bridge', async () => {
+test('DeckOrchestratorService opens YouTube module and focuses tab via bridge', async () => {
   const { calls, windowControl, browserBridge, youtubeSearch, telemetry } = createMocks(true);
   const yt = new YouTubeModule(windowControl, browserBridge, youtubeSearch);
   const orchestrator = new DeckOrchestratorService([yt], telemetry, browserBridge);
@@ -98,7 +144,85 @@ test('DeckOrchestratorService opens YouTube module and focuses window via bridge
   const { result } = await orchestrator.openModule('youtube');
   assert.equal(result.ok, true);
   assert.ok(calls.some((c) => c.startsWith('bridge:youtube:ensure_tab')));
-  assert.ok(calls.some((c) => c.startsWith('focusTitle:YouTube')));
+  assert.ok(!calls.some((c) => c.startsWith('focusTitle:')));
+});
+
+test('YouTubeModule switches selected tab via bridge and updates state', async () => {
+  const { calls, windowControl, browserBridge, youtubeSearch, emitYouTubeState } = createMocks(true);
+  const yt = new YouTubeModule(windowControl, browserBridge, youtubeSearch);
+
+  emitYouTubeState({
+    tabOpen: true,
+    playing: true,
+    title: 'Video A',
+    channel: 'Canal A',
+    videoId: 'dQw4w9WgXcQ',
+    url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    currentTime: 30,
+    duration: 200,
+    tabs: [
+      { tabId: 111, windowId: 1, title: 'Video A', active: false, audible: true },
+      { tabId: 222, windowId: 2, title: 'Video B', active: true, audible: false },
+    ],
+    activeTabId: 111,
+  });
+  assert.equal(yt.getState().activeTabId, 111);
+
+  const res = await yt.executeAction('switch_tab', { tabId: 222 });
+  assert.equal(res.ok, true);
+  assert.ok(calls.some((c) => c.startsWith('bridge:youtube:switch_tab')));
+  assert.ok(!calls.some((c) => c.startsWith('focusTitle:')));
+  assert.equal(yt.getState().activeTabId, 222);
+  assert.equal(yt.getState().title, 'Video B');
+  assert.equal(yt.getState().currentTime, 42);
+  assert.equal(yt.getState().tabs?.length, 2);
+  assert.equal(yt.getState().tabs?.[0].audible, true);
+});
+
+test('YouTubeModule clears stale playback state when no tabs remain or bridge disconnects', async () => {
+  const { windowControl, browserBridge, youtubeSearch, emitYouTubeState, emitConnection } = createMocks(true);
+  const yt = new YouTubeModule(windowControl, browserBridge, youtubeSearch);
+
+  emitYouTubeState({
+    tabOpen: true,
+    playing: true,
+    title: 'Video A',
+    channel: 'Canal A',
+    videoId: 'dQw4w9WgXcQ',
+    url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    thumbnail: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg',
+    currentTime: 30,
+    duration: 200,
+    tabs: [{ tabId: 111, windowId: 1, title: 'Video A', active: true, audible: true }],
+    activeTabId: 111,
+  });
+  assert.equal(yt.getState().playing, true);
+
+  emitYouTubeState({ tabOpen: false, tabs: [], activeTabId: null });
+  assert.equal(yt.getState().tabOpen, false);
+  assert.equal(yt.getState().playing, false);
+  assert.equal(yt.getState().title, 'Sin reproducción activa');
+  assert.equal(yt.getState().videoId, null);
+  assert.equal(yt.getState().thumbnail, '');
+  assert.deepEqual(yt.getState().tabs, []);
+  assert.equal(yt.getState().activeTabId, null);
+
+  emitYouTubeState({
+    tabOpen: true,
+    playing: true,
+    title: 'Video C',
+    videoId: 'abc12345678',
+    currentTime: 12,
+    tabs: [{ tabId: 333, windowId: 1, title: 'Video C', active: true, audible: true }],
+    activeTabId: 333,
+  });
+  emitConnection(false);
+  assert.equal(yt.getState().connected, false);
+  assert.equal(yt.getState().playing, false);
+  assert.equal(yt.getState().tabOpen, false);
+  assert.equal(yt.getState().videoId, null);
+  assert.deepEqual(yt.getState().tabs, []);
+  assert.equal(yt.getState().activeTabId, null);
 });
 
 test('YouTubeModule searches videos and plays selected video', async () => {

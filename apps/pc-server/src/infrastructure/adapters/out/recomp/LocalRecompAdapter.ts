@@ -388,6 +388,13 @@ Write-Output $count
   }
 
   async openFolder(folderPath: string): Promise<void> {
+    try {
+      if (folderPath && !fs.existsSync(folderPath)) {
+        fs.mkdirSync(folderPath, { recursive: true });
+      }
+    } catch {
+      // Si no se puede crear, Explorer mostrará el error correspondiente
+    }
     const safe = folderPath.replace(/'/g, "''");
     await runPs(`Start-Process -FilePath 'explorer.exe' -ArgumentList '${safe}'`);
   }

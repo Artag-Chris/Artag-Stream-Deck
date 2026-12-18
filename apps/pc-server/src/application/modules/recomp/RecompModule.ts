@@ -8,6 +8,9 @@ import {
 import type { DeckModulePort, StateChangeCallback } from '../../../domain/ports/out/DeckModulePort.js';
 import type { WindowControlPort } from '../../../domain/ports/out/WindowControlPort.js';
 import type { RecompLauncherPort } from '../../../domain/ports/out/RecompLauncherPort.js';
+import type { ModGameContext } from '../../../domain/ports/out/ModsPort.js';
+import { joinWindowsPath, type GameModsService } from '../../services/GameModsService.js';
+import { ModuleModsCoordinator } from '../../services/ModuleModsCoordinator.js';
 
 export class RecompModule implements DeckModulePort {
   readonly descriptor: ModuleDescriptor = {
@@ -27,6 +30,9 @@ export class RecompModule implements DeckModulePort {
       'open_games_folder',
       'open_catalog_game',
       'shutdown_launcher',
+      'search_mods',
+      'install_mods',
+      'uninstall_mod',
     ],
     available: true,
   };
@@ -35,12 +41,21 @@ export class RecompModule implements DeckModulePort {
   private readonly listeners = new Set<StateChangeCallback>();
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private refreshing = false;
+  private readonly mods: ModuleModsCoordinator | null = null;
 
   constructor(
     private readonly windowControl: WindowControlPort,
     private readonly recompPort: RecompLauncherPort,
-    enableAutoPoll = true
+    enableAutoPoll = true,
+    modsService?: GameModsService
   ) {
+    if (modsService) {
+      this.mods = new ModuleModsCoordinator(
+        modsService,
+        (gameKey) => this.resolveModsGame(gameKey),
+        (mods) => this.patchState({ mods, updatedAt: Date.now() })
+      );
+    }
     if (enableAutoPoll) {
       this.refreshState(true).catch(() => {});
       this.pollTimer = setInterval(() => {
@@ -227,8 +242,59 @@ export class RecompModule implements DeckModulePort {
         return { ok: true, message: 'Cerrando RecompLauncher...' };
       }
 
+      case 'search_mods':
+      case 'install_mods':
+      case 'uninstall_mod': {
+        if (!this.mods) {
+          return { ok: false, error: 'Sistema de mods no disponible en este equipo' };
+        }
+        const gameKey = this.resolveModsGameKey(payload);
+        if (!gameKey) {
+          return { ok: false, error: 'Falta el juego para gestionar sus mods' };
+        }
+        const modsPayload = { ...payload, gameKey };
+        if (recompAction === 'search_mods') return this.mods.search(modsPayload);
+        if (recompAction === 'install_mods') return this.mods.install(modsPayload);
+        return this.mods.uninstall(modsPayload);
+      }
+
       default:
         return { ok: false, error: `Acción no soportada en RecompLauncher: ${action}` };
     }
+  }
+
+  private resolveModsGameKey(payload: Record<string, unknown>): string {
+    const rawKey = typeof payload.gameKey === 'string' ? payload.gameKey.trim() : '';
+    let id = '';
+    if (rawKey.startsWith('recomp:')) {
+      id = rawKey.slice('recomp:'.length).trim();
+    } else if (rawKey && !rawKey.includes(':')) {
+      id = rawKey;
+    }
+    if (!id && typeof payload.id === 'string') {
+      id = payload.id.trim();
+    }
+    return id ? `recomp:${id}` : '';
+  }
+
+  private resolveModsGame(gameKey: string): ModGameContext | null {
+    if (!gameKey.startsWith('recomp:')) return null;
+    const id = gameKey.slice('recomp:'.length);
+    const game = this.state.installedGames.find((g) => g.id === id);
+    if (!game || !game.installed || !game.installPath) return null;
+    const gameDir = game.installPath;
+    return {
+      gameKey,
+      gameId: game.id,
+      gameName: game.gameTitle || game.name,
+      gameDir,
+      modsDir: joinWindowsPath(gameDir, 'mods'),
+      platform: 'recomp',
+      // Primero el nombre del port (p. ej. "Dusklight"): suele existir como juego propio en GameBanana.
+      // Después el título original, útil cuando el port no tiene ficha (XC3 Recomp, ZA Recomp...).
+      searchAliases: Array.from(
+        new Set([game.name, game.gameTitle].filter((n): n is string => Boolean(n && n.trim())))
+      ),
+    };
   }
 }

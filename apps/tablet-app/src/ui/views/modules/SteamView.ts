@@ -1,5 +1,6 @@
 import type { SteamFriend, SteamGame } from '@artag/contracts';
 import type { AppStore } from '../../../application/AppStore';
+import { ModsModalController } from '../../components/ModsModal';
 import { ICONS } from '../../icons';
 
 type LibraryTab = 'all' | 'installed' | 'download';
@@ -38,8 +39,11 @@ export class SteamViewController {
   private lastGridSig = '';
   private lastAccountsSig = '';
   private lastFriendsSig = '';
+  private lastFrCarouselSig = '';
+  private readonly modsModal = new ModsModalController();
 
   mount(container: HTMLElement, store: AppStore): void {
+    this.modsModal.close();
     this.subView = 'main';
     this.lastGridSig = '';
     this.lastAccountsSig = '';
@@ -49,6 +53,7 @@ export class SteamViewController {
     this.activeTab = 'all';
     this.friendsFilter = 'all';
     this.selectedFriendId = null;
+    this.lastFrCarouselSig = '';
 
     container.innerHTML = `
       <div class="steam-view">
@@ -176,6 +181,10 @@ export class SteamViewController {
               placeholder="Buscar amigo..."
               autocomplete="off"
             />
+            <div class="st-fr-carousel" id="stFrCarousel">
+              <span class="st-fr-carousel-label">Amigos</span>
+              <div class="st-fr-carousel-track" id="stFrCarouselTrack"></div>
+            </div>
             <div class="st-friends-scroll" id="stFriendsScroll"></div>
           </aside>
 
@@ -211,6 +220,7 @@ export class SteamViewController {
     this.root = container;
 
     container.querySelector('#stBackBtn')?.addEventListener('click', () => {
+      this.modsModal.close();
       if (this.subView === 'friends') {
         this.subView = 'main';
         this.syncSubView();
@@ -371,6 +381,11 @@ export class SteamViewController {
 
   update(store: AppStore): void {
     if (!this.root) return;
+    if (store.getState().activeView === 'steam') {
+      this.modsModal.update(store);
+    } else if (this.modsModal.isOpen()) {
+      this.modsModal.close();
+    }
     const st = store.getSteamState();
 
     const statusPill = this.root.querySelector<HTMLElement>('#stStatusPill');
@@ -516,7 +531,7 @@ export class SteamViewController {
               : game.downloading
                 ? `<button class="sg-btn download" data-open-dl="1" style="background:#0284c7;">⏳ ${game.downloadPercent ?? 0}%</button>`
                 : game.installed
-                  ? `<button class="sg-btn play" data-play="${escapeHtml(game.appId)}">Jugar</button>`
+                  ? `<button class="sg-btn mods" data-mods="${escapeHtml(game.appId)}">Mods</button><button class="sg-btn play" data-play="${escapeHtml(game.appId)}">Jugar</button>`
                   : `<button class="sg-btn download" data-install="${escapeHtml(game.appId)}">Descargar</button>`;
 
             card.innerHTML = `
@@ -533,6 +548,9 @@ export class SteamViewController {
 
             card.querySelector<HTMLButtonElement>('[data-play]')?.addEventListener('click', () => {
               store.triggerAction('steam', 'launch_game', { appId: game.appId });
+            });
+            card.querySelector<HTMLButtonElement>('[data-mods]')?.addEventListener('click', () => {
+              this.openModsModal(store, game);
             });
             card.querySelector<HTMLButtonElement>('[data-close]')?.addEventListener('click', () => {
               store.triggerAction('steam', 'close_game', { appId: game.appId });
@@ -557,6 +575,16 @@ export class SteamViewController {
 
     // Update Friends submenu
     this.updateFriendsSubmenu(st.friends || []);
+  }
+
+  private openModsModal(store: AppStore, game: SteamGame): void {
+    this.modsModal.open(store, {
+      moduleId: 'steam',
+      gameKey: `steam:${game.appId}`,
+      gameName: game.name,
+      gameId: game.appId,
+      defaultTargetMode: 'auto',
+    });
   }
 
   private updateFriendsSubmenu(friends: SteamFriend[]): void {
@@ -614,6 +642,40 @@ export class SteamViewController {
         `;
       } else {
         headEl.innerHTML = `<div class="yt-results-empty">Selecciona un amigo para escribirle</div>`;
+      }
+    }
+
+    // Carrusel horizontal de amigos (visible en móvil vertical)
+    const carouselEl = this.root?.querySelector<HTMLElement>('#stFrCarousel');
+    const carouselTrack = this.root?.querySelector<HTMLElement>('#stFrCarouselTrack');
+    if (carouselTrack) {
+      const cSig = `${this.selectedFriendId}|${list.map((f) => `${f.steamId64}:${f.status}`).join('|')}`;
+      if (cSig !== this.lastFrCarouselSig) {
+        this.lastFrCarouselSig = cSig;
+        carouselTrack.innerHTML = '';
+        for (const friend of list) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className =
+            'st-fr-chip' + (friend.steamId64 === this.selectedFriendId ? ' st-fr-chip-selected' : '');
+          btn.dataset.frId = friend.steamId64;
+          btn.title = friend.name;
+          btn.innerHTML = `
+            <img class="st-fr-chip-avatar ${friend.status}" src="${escapeHtml(friend.avatar)}" alt="" loading="lazy" />
+            <span class="st-fr-chip-name">${escapeHtml(friend.name)}</span>
+            <span class="st-fr-chip-dot ${friend.status}"></span>
+          `;
+          btn.addEventListener('click', () => {
+            this.selectedFriendId = friend.steamId64;
+            this.lastFriendsSig = '';
+            this.lastFrCarouselSig = '';
+            this.updateFriendsSubmenu(friends);
+          });
+          carouselTrack.appendChild(btn);
+        }
+      }
+      if (carouselEl) {
+        carouselEl.style.display = list.length > 0 ? 'flex' : 'none';
       }
     }
 

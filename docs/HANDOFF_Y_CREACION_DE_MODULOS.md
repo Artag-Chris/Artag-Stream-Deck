@@ -28,11 +28,12 @@ Lee docs/HANDOFF_Y_CREACION_DE_MODULOS.md completo antes de empezar. Vamos a con
 ### Módulos actualmente implementados
 | ID | Módulo | Capacidades principales | Auto-detección por PC |
 |---|---|---|---|
-| `youtube` | YouTube | Play/Pause, búsqueda, selección de video, volumen, **selector multi-pestaña**, fallback a teclas multimedia Windows | Siempre activo |
+| `youtube` | YouTube | Play/Pause, búsqueda, selección de video, volumen, **carrusel manual de pestañas/ventanas**, apertura externa del video en el navegador del dispositivo (Comet preferido) desde el segundo actual, fallback a teclas multimedia Windows | Siempre activo |
 | `steam` | Steam | Cambio dinámico de perfiles (`loginusers.vdf`), amigos online/chat, biblioteca con scroll, **selector visual de disco al instalar (`SteamModalInstaller` DPI/multi-monitor)**, progreso `.acf` en vivo + alerta al terminar, botón **`📱 Jugar aquí` (Moonlight)** | `steamLibrary.isInstalled()` |
 | `recomp` | RecompLauncher | Perfiles, juegos instalados, catálogo, carpeta mods, lanzar/cerrar juego, botón **`📱 Stream aquí` (Moonlight)** | `recompAdapter.isInstalled()` |
 | `system` | Utilidades PC | Volumen/mute, energía/apagar/reiniciar, privacidad/navegador, Specs/temperaturas CPU/GPU, Gaming HUD (FPS), **Explorador de Archivos Remoto** (discos, carpetas, mover, copiar, renombrar, papelera, abrir en PC) | Siempre activo |
 | `antigravity` | Antigravity | Lista/pin de conversaciones, **cola resiliente FIFO `promptOutbox` con ACK y deduplicación `clientMsgId`**, alertas nativas al terminar tarea, pop-up + tarjeta de un solo uso para prompts pendientes | Siempre activo |
+| `macros` | Macros & Lanzador | Botones configurables (app, URL, carpeta, atajo de teclado, texto), iconos/colores, reordenación, historial de ejecuciones y persistencia local en `%APPDATA%\ArtagStreamDeck\macros.json` | Siempre activo en PC Windows (no en bootMode) |
 
 ---
 

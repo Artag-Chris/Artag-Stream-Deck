@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Artag Stream Deck Bridge",
-  "version": "2.0.1",
+  "version": "2.0.3",
   "description": "Conecta el navegador (YouTube y futuros módulos web) con Artag Stream Deck en tiempo real.",
-  "permissions": ["tabs", "alarms"],
+  "permissions": ["tabs", "alarms", "storage"],
   "host_permissions": [
     "*://*.youtube.com/*",
     "http://127.0.0.1:3030/*",

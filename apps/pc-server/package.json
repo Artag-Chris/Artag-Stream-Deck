@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@artag/contracts": "*",
+    "adm-zip": "^0.6.1",
     "ws": "^8.18.0"
   },
   "devDependencies": {

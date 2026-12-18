@@ -1,6 +1,13 @@
 import type { YouTubeVideoResult } from '@artag/contracts';
-import type { AppStore } from '../../../application/AppStore';
+import { getNativeBridge, type AppStore } from '../../../application/AppStore';
 import { ICONS } from '../../icons';
+
+const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{6,20}$/;
+
+function cleanVideoId(candidate: string | null | undefined): string | null {
+  const value = (candidate || '').trim();
+  return YOUTUBE_ID_RE.test(value) ? value : null;
+}
 
 function formatTime(secs: number): string {
   if (!Number.isFinite(secs) || secs <= 0) return '0:00';
@@ -17,10 +24,73 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function normalizeStartSeconds(seconds: unknown): number {
+  const n = Number(seconds);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
+export function extractYouTubeVideoId(
+  videoId: string | null | undefined,
+  url: string | null | undefined
+): string | null {
+  const direct = cleanVideoId(videoId);
+  if (direct) return direct;
+
+  const rawUrl = (url || '').trim();
+  if (!rawUrl) return null;
+
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.pathname === '/watch') {
+      return cleanVideoId(parsed.searchParams.get('v'));
+    }
+    const shorts = parsed.pathname.match(/^\/shorts\/([A-Za-z0-9_-]+)/);
+    if (shorts) return cleanVideoId(shorts[1]);
+    const embed = parsed.pathname.match(/^\/embed\/([A-Za-z0-9_-]+)/);
+    if (embed) return cleanVideoId(embed[1]);
+    if (/(^|\.)youtu\.be$/i.test(parsed.hostname)) {
+      return cleanVideoId(parsed.pathname.replace(/^\//, ''));
+    }
+    return cleanVideoId(parsed.searchParams.get('v'));
+  } catch {
+    return null;
+  }
+}
+
+export function buildYouTubeShareUrl(
+  videoId: string,
+  startSeconds: number,
+  originalUrl?: string | null
+): string {
+  const start = normalizeStartSeconds(startSeconds);
+  let isShorts = false;
+  try {
+    if (originalUrl) isShorts = new URL(originalUrl).pathname.startsWith('/shorts/');
+  } catch {
+    // ignore invalid original url
+  }
+
+  const base = isShorts
+    ? `https://www.youtube.com/shorts/${encodeURIComponent(videoId)}`
+    : `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+  return start > 0 ? `${base}${base.includes('?') ? '&' : '?'}t=${start}s` : base;
+}
+
+export function buildYouTubeOpenUrl(
+  videoId: string,
+  startSeconds: number,
+  originalUrl?: string | null
+): string {
+  const base = buildYouTubeShareUrl(videoId, startSeconds, originalUrl);
+  return `${base}${base.includes('?') ? '&' : '?'}autoplay=1`;
+}
+
 export class YouTubeViewController {
   private root: HTMLElement | null = null;
   private searching = false;
   private isDraggingVolume = false;
+  private switchingTab = false;
+  private lastActiveTabId: number | null = null;
 
   mount(container: HTMLElement, store: AppStore): void {
     const yt = store.getYouTubeState();
@@ -48,10 +118,21 @@ export class YouTubeViewController {
           </div>
         </div>
 
+        <!-- Carrusel de ventanas/pestañas de YouTube -->
+        <div class="yt-window-carousel" id="ytWindowCarousel" style="display:none;">
+          <button type="button" class="yt-window-nav" id="ytWindowPrev" aria-label="Ventana anterior" title="Ventana anterior">
+            ${ICONS.prev}
+          </button>
+          <div class="yt-window-track" id="ytWindowTrack" role="tablist" aria-label="Ventanas de YouTube en el PC"></div>
+          <button type="button" class="yt-window-nav" id="ytWindowNext" aria-label="Ventana siguiente" title="Ventana siguiente">
+            ${ICONS.next}
+          </button>
+          <span class="yt-window-counter" id="ytWindowCounter"></span>
+        </div>
+
         <div class="yt-body">
-          <!-- Columna izquierda: Pestañas + Now Playing + Buscador -->
+          <!-- Columna izquierda: Now Playing + Buscador -->
           <section class="yt-left">
-            <div class="yt-tabs-bar" id="ytTabsBar" style="display:none;"></div>
             <div class="now-playing-card" id="ytNowPlaying">
               <div class="np-thumb" id="ytThumb">
                 <div class="np-thumb-fallback">${ICONS.youtube}</div>
@@ -66,6 +147,16 @@ export class YouTubeViewController {
                     <div class="np-progress-fill" id="ytProgressFill"></div>
                   </div>
                   <span id="ytDurTime">0:00</span>
+                </div>
+                <div class="np-actions">
+                  <button type="button" class="np-action-btn primary" id="ytWatchHereBtn" disabled>
+                    ${ICONS.external}
+                    <span>Ver aquí</span>
+                  </button>
+                  <button type="button" class="np-action-btn" id="ytShareBtn" disabled>
+                    ${ICONS.share}
+                    <span>Compartir</span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -158,9 +249,12 @@ export class YouTubeViewController {
     `;
 
     this.root = container;
+    this.lastActiveTabId = null;
 
     // Bind events once
-    container.querySelector('#ytBackBtn')?.addEventListener('click', () => store.goHome());
+    container.querySelector('#ytBackBtn')?.addEventListener('click', () => {
+      store.goHome();
+    });
     container.querySelector('#ytFocusBtn')?.addEventListener('click', () => {
       store.triggerAction('youtube', 'focus');
     });
@@ -208,6 +302,29 @@ export class YouTubeViewController {
       });
     }
 
+    const track = container.querySelector<HTMLElement>('#ytWindowTrack');
+    track?.addEventListener('click', (event) => {
+      const target = event.target as HTMLElement | null;
+      const card = target?.closest<HTMLButtonElement>('[data-yt-tab]');
+      if (!card) return;
+      const tabId = Number(card.dataset.ytTab);
+      if (!Number.isFinite(tabId)) return;
+      void this.switchToTab(store, tabId);
+    });
+    container.querySelector('#ytWindowPrev')?.addEventListener('click', () => {
+      this.stepTab(store, -1);
+    });
+    container.querySelector('#ytWindowNext')?.addEventListener('click', () => {
+      this.stepTab(store, 1);
+    });
+
+    container.querySelector('#ytWatchHereBtn')?.addEventListener('click', () => {
+      this.openHere(store);
+    });
+    container.querySelector('#ytShareBtn')?.addEventListener('click', () => {
+      void this.shareCurrentVideo(store);
+    });
+
     this.update(store);
   }
 
@@ -215,35 +332,7 @@ export class YouTubeViewController {
     if (!this.root) return;
     const yt = store.getYouTubeState();
 
-    const tabsBar = this.root.querySelector<HTMLElement>('#ytTabsBar');
-    if (tabsBar) {
-      const tabs = yt.tabs || [];
-      if (tabs.length > 1) {
-        const sig = `${yt.activeTabId}|` + tabs.map((t) => `${t.tabId}:${t.title}:${t.audible}`).join('|');
-        if (tabsBar.dataset.sig !== sig) {
-          tabsBar.dataset.sig = sig;
-          tabsBar.innerHTML =
-            `<span class="yt-tabs-label">📺 ${tabs.length} ventanas:</span>` +
-            tabs
-              .map(
-                (t) =>
-                  `<button type="button" class="yt-tab-pill ${t.tabId === yt.activeTabId ? 'active' : ''}" data-yt-tab="${t.tabId}">${t.audible ? '🔊 ' : ''}${escapeHtml(t.title)}</button>`
-              )
-              .join('');
-          tabsBar.querySelectorAll<HTMLButtonElement>('[data-yt-tab]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-              const tabId = Number(btn.dataset.ytTab);
-              if (Number.isFinite(tabId)) {
-                store.triggerAction('youtube', 'switch_tab', { tabId });
-              }
-            });
-          });
-        }
-        tabsBar.style.display = 'flex';
-      } else {
-        tabsBar.style.display = 'none';
-      }
-    }
+    this.renderWindowCarousel(store);
 
     const thumbEl = this.root.querySelector<HTMLElement>('#ytThumb');
     const statusEl = this.root.querySelector<HTMLElement>('#ytStatusBadge');
@@ -260,6 +349,23 @@ export class YouTubeViewController {
     const captionsBtn = this.root.querySelector<HTMLElement>('#ytCaptionsBtn');
     const volSlider = this.root.querySelector<HTMLInputElement>('#ytVolSlider');
     const volValue = this.root.querySelector<HTMLElement>('#ytVolValue');
+    const watchHereBtn = this.root.querySelector<HTMLButtonElement>('#ytWatchHereBtn');
+    const shareBtn = this.root.querySelector<HTMLButtonElement>('#ytShareBtn');
+
+    const activeVideoId = extractYouTubeVideoId(yt.videoId, yt.url);
+    const canUseVideo = Boolean(activeVideoId);
+    if (watchHereBtn) {
+      watchHereBtn.disabled = !canUseVideo;
+      watchHereBtn.title = canUseVideo
+        ? 'Abrir en Comet o en el navegador del dispositivo en el minuto actual'
+        : 'No hay un video activo en el PC';
+    }
+    if (shareBtn) {
+      shareBtn.disabled = !canUseVideo;
+      shareBtn.title = canUseVideo
+        ? 'Compartir este video con su minuto actual'
+        : 'No hay un video activo para compartir';
+    }
 
     if (thumbEl) {
       const currentThumb = thumbEl.dataset.src || '';
@@ -283,7 +389,7 @@ export class YouTubeViewController {
         statusEl.textContent = 'En pausa';
         statusEl.className = 'np-status paused';
       } else {
-        statusEl.textContent = 'Listo';
+        statusEl.textContent = 'Sin pestañas de YouTube';
         statusEl.className = 'np-status';
       }
     }
@@ -317,16 +423,221 @@ export class YouTubeViewController {
     }
   }
 
+  private renderWindowCarousel(store: AppStore): void {
+    const carousel = this.root?.querySelector<HTMLElement>('#ytWindowCarousel');
+    const track = this.root?.querySelector<HTMLElement>('#ytWindowTrack');
+    const counter = this.root?.querySelector<HTMLElement>('#ytWindowCounter');
+    const prevBtn = this.root?.querySelector<HTMLButtonElement>('#ytWindowPrev');
+    const nextBtn = this.root?.querySelector<HTMLButtonElement>('#ytWindowNext');
+    if (!carousel || !track) return;
+
+    const yt = store.getYouTubeState();
+    const tabs = yt.tabs || [];
+
+    if (tabs.length <= 1) {
+      carousel.style.display = 'none';
+      carousel.classList.remove('is-switching');
+      if (track.dataset.sig !== 'hidden') {
+        track.dataset.sig = 'hidden';
+        track.innerHTML = '';
+      }
+      if (counter) counter.textContent = '';
+      if (prevBtn) prevBtn.disabled = true;
+      if (nextBtn) nextBtn.disabled = true;
+      this.lastActiveTabId = null;
+      return;
+    }
+
+    carousel.style.display = 'flex';
+
+    const signature =
+      `${yt.activeTabId}|` +
+      tabs
+        .map((t) => `${t.tabId}:${t.title}:${t.active ? 1 : 0}:${t.audible ? 1 : 0}`)
+        .join('|');
+
+    let rendered = false;
+    if (track.dataset.sig !== signature) {
+      track.dataset.sig = signature;
+      rendered = true;
+      track.innerHTML = tabs
+        .map((tab, index) => {
+          const selected = tab.tabId === yt.activeTabId;
+          return `
+            <button
+              type="button"
+              class="yt-window-card${selected ? ' active' : ''}"
+              data-yt-tab="${tab.tabId}"
+              role="tab"
+              aria-selected="${selected ? 'true' : 'false'}"
+              aria-pressed="${selected ? 'true' : 'false'}"
+              title="${escapeHtml(tab.title)}"
+            >
+              <span class="yt-window-top">
+                <span class="yt-window-index">Ventana ${index + 1}</span>
+                ${tab.audible ? `<span class="yt-window-audio" aria-label="Con audio">${ICONS.volumeUp}</span>` : ''}
+                ${tab.active ? '<span class="yt-window-dot" aria-label="Pestaña en foco"></span>' : ''}
+              </span>
+              <span class="yt-window-title">${escapeHtml(tab.title)}</span>
+            </button>
+          `;
+        })
+        .join('');
+    }
+
+    const activeIndex = tabs.findIndex((tab) => tab.tabId === yt.activeTabId);
+    const safeIndex = activeIndex >= 0 ? activeIndex : 0;
+    if (counter) counter.textContent = `${safeIndex + 1} / ${tabs.length}`;
+    if (prevBtn) prevBtn.disabled = false;
+    if (nextBtn) nextBtn.disabled = false;
+
+    if (rendered || this.lastActiveTabId !== yt.activeTabId) {
+      this.lastActiveTabId = yt.activeTabId ?? null;
+      this.centerActiveWindowCard();
+    }
+  }
+
+  private centerActiveWindowCard(): void {
+    requestAnimationFrame(() => {
+      const track = this.root?.querySelector<HTMLElement>('#ytWindowTrack');
+      const card = track?.querySelector<HTMLElement>('.yt-window-card.active');
+      if (!track || !card) return;
+      const trackRect = track.getBoundingClientRect();
+      const cardRect = card.getBoundingClientRect();
+      const targetLeft =
+        track.scrollLeft + (cardRect.left - trackRect.left) - (trackRect.width - cardRect.width) / 2;
+      const left = Math.max(0, targetLeft);
+      if (typeof track.scrollTo === 'function') {
+        track.scrollTo({ left, behavior: 'smooth' });
+      } else {
+        track.scrollLeft = left;
+      }
+    });
+  }
+
+  private stepTab(store: AppStore, delta: number): void {
+    const yt = store.getYouTubeState();
+    const tabs = yt.tabs || [];
+    if (tabs.length < 2 || this.switchingTab) return;
+    const currentIndex = tabs.findIndex((tab) => tab.tabId === yt.activeTabId);
+    const baseIndex = currentIndex >= 0 ? currentIndex : 0;
+    const nextIndex = (baseIndex + delta + tabs.length) % tabs.length;
+    const target = tabs[nextIndex];
+    if (!target || target.tabId === yt.activeTabId) return;
+    void this.switchToTab(store, target.tabId);
+  }
+
+  private async switchToTab(store: AppStore, tabId: number): Promise<void> {
+    if (this.switchingTab) return;
+    if (tabId === store.getYouTubeState().activeTabId) return;
+    this.switchingTab = true;
+    const carousel = this.root?.querySelector<HTMLElement>('#ytWindowCarousel');
+    carousel?.classList.add('is-switching');
+    try {
+      await store.triggerAction('youtube', 'switch_tab', { tabId });
+    } finally {
+      this.switchingTab = false;
+      carousel?.classList.remove('is-switching');
+      this.update(store);
+    }
+  }
+
+  private openHere(store: AppStore): void {
+    const yt = store.getYouTubeState();
+    const videoId = extractYouTubeVideoId(yt.videoId, yt.url);
+    if (!videoId) {
+      store.showToast('No hay un video activo en el PC', true);
+      return;
+    }
+
+    const startSec = normalizeStartSeconds(yt.currentTime);
+    const url = buildYouTubeOpenUrl(videoId, startSec, yt.url);
+    if (!this.openExternal(url)) {
+      store.showToast('No se pudo abrir el navegador del dispositivo', true);
+      return;
+    }
+    store.showToast(
+      startSec > 0 ? `Abriendo en Comet desde ${formatTime(startSec)}...` : 'Abriendo video en Comet...'
+    );
+  }
+
+  private openExternal(url: string): boolean {
+    const native = getNativeBridge();
+    if (native?.openExternalUrl) {
+      try {
+        if (native.openExternalUrl(url)) return true;
+      } catch {
+        // fall through to window.open
+      }
+    }
+    try {
+      window.open(url, '_blank', 'noopener,noreferrer');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async shareCurrentVideo(store: AppStore): Promise<void> {
+    const yt = store.getYouTubeState();
+    const videoId = extractYouTubeVideoId(yt.videoId, yt.url);
+    if (!videoId) {
+      store.showToast('No hay un video activo para compartir', true);
+      return;
+    }
+
+    const startSec = normalizeStartSeconds(yt.currentTime);
+    const rawTitle = (yt.title || 'Video de YouTube').trim();
+    const title = rawTitle && rawTitle !== 'Sin reproducción activa' ? rawTitle : 'Video de YouTube';
+    const url = buildYouTubeShareUrl(videoId, startSec, yt.url);
+    const text = `${title}\n${url}`;
+
+    const native = getNativeBridge();
+    if (native?.shareText) {
+      try {
+        if (native.shareText(title, text)) return;
+      } catch {
+        // fall through to web share/clipboard
+      }
+    }
+
+    const nav = navigator as Navigator & {
+      share?: (data: { title?: string; text?: string; url?: string }) => Promise<void>;
+    };
+    if (typeof nav.share === 'function') {
+      try {
+        await nav.share({ title, text, url });
+        return;
+      } catch (err) {
+        if ((err as { name?: string } | null)?.name === 'AbortError') return;
+      }
+    }
+
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        store.showToast('Enlace copiado al portapapeles');
+        return;
+      }
+    } catch {
+      // fall through to error toast
+    }
+
+    store.showToast('No se pudo compartir el enlace', true);
+  }
+
   private renderResults(store: AppStore, results: YouTubeVideoResult[], loading: boolean): void {
     const container = this.root?.querySelector<HTMLElement>('#ytResults');
     if (!container) return;
 
     if (loading) {
+      container.dataset.sig = '';
       container.innerHTML = `<div class="yt-results-empty">Buscando en YouTube...</div>`;
       return;
     }
 
     if (results.length === 0) {
+      container.dataset.sig = '';
       container.innerHTML = `<div class="yt-results-empty">Busca cualquier video arriba y tócalo para reproducirlo en tu PC</div>`;
       return;
     }

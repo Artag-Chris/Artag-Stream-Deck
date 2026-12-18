@@ -39,6 +39,7 @@ export class YouTubeModule implements DeckModulePort {
       'go_home',
       'search',
       'play_video',
+      'switch_tab',
     ],
     available: true,
   };
@@ -53,21 +54,71 @@ export class YouTubeModule implements DeckModulePort {
   ) {
     this.browserBridge.onEvent('youtube', (event, payload) => {
       if (event === 'state' && payload && typeof payload === 'object') {
-        this.patchState({
-          ...(payload as Partial<YouTubeState>),
-          connected: true,
-          updatedAt: Date.now(),
-        });
+        this.applyYouTubeState(payload as Partial<YouTubeState>);
       }
     });
 
     this.browserBridge.onConnectionChange((connected) => {
+      if (connected) {
+        this.patchState({
+          connected: true,
+          updatedAt: Date.now(),
+        });
+        return;
+      }
+
       this.patchState({
-        connected,
-        tabOpen: connected ? this.state.tabOpen : false,
+        connected: false,
+        tabOpen: false,
+        playing: false,
+        title: 'Sin reproducción activa',
+        channel: 'YouTube',
+        thumbnail: '',
+        videoId: null,
+        url: null,
+        currentTime: 0,
+        duration: 0,
+        volume: 100,
+        muted: false,
+        isFullscreen: false,
+        isTheater: false,
+        captionsEnabled: false,
+        tabs: [],
+        activeTabId: null,
         updatedAt: Date.now(),
       });
     });
+  }
+
+  private applyYouTubeState(partial: Partial<YouTubeState>): void {
+    const next: Partial<YouTubeState> = {
+      ...partial,
+      connected: true,
+      updatedAt: Date.now(),
+    };
+
+    if (partial.tabOpen === false) {
+      Object.assign(next, {
+        tabOpen: false,
+        playing: false,
+        title: 'Sin reproducción activa',
+        channel: 'YouTube',
+        thumbnail: '',
+        videoId: null,
+        url: null,
+        currentTime: 0,
+        duration: 0,
+        volume: 100,
+        muted: false,
+        isFullscreen: false,
+        isTheater: false,
+        captionsEnabled: false,
+        tabs: Array.isArray(partial.tabs) ? partial.tabs : [],
+        activeTabId: partial.activeTabId ?? null,
+      });
+    }
+
+    this.patchState(next);
   }
 
   getState(): YouTubeState {
@@ -110,11 +161,34 @@ export class YouTubeModule implements DeckModulePort {
         if (!this.browserBridge.isConnected()) {
           return { ok: false, error: 'Extensión del navegador offline' };
         }
-        const res = await this.browserBridge.sendCommand('youtube', 'switch_tab', { tabId });
-        await this.focusBrowserWindow();
-        return res.ok
-          ? { ok: true, message: 'Pestaña de YouTube cambiada' }
-          : { ok: false, error: res.error || 'No se pudo cambiar de pestaña' };
+        const res = await this.browserBridge.sendCommand<{
+          state?: Partial<YouTubeState>;
+          tabs?: YouTubeState['tabs'];
+          activeTabId?: number | null;
+          message?: string;
+        }>('youtube', 'switch_tab', { tabId });
+        if (!res.ok) {
+          return { ok: false, error: res.error || 'No se pudo cambiar de pestaña' };
+        }
+        if (res.data?.state) {
+          this.applyYouTubeState({
+            ...res.data.state,
+            tabOpen: true,
+            tabs: res.data.tabs ?? this.state.tabs,
+            activeTabId: res.data.activeTabId ?? tabId,
+          });
+        } else {
+          this.patchState({
+            connected: true,
+            activeTabId: res.data?.activeTabId ?? tabId,
+            tabs: res.data?.tabs ?? this.state.tabs,
+            updatedAt: Date.now(),
+          });
+        }
+        return {
+          ok: true,
+          message: res.data?.message || 'Pestaña de YouTube cambiada',
+        };
       }
 
       case 'search': {
@@ -157,7 +231,6 @@ export class YouTubeModule implements DeckModulePort {
             videoId,
             url: targetUrl,
           });
-          await this.focusBrowserWindow();
           if (res.ok) {
             return { ok: true, message: 'Reproduciendo video en YouTube' };
           }
@@ -171,7 +244,6 @@ export class YouTubeModule implements DeckModulePort {
       case 'go_home':
         if (this.browserBridge.isConnected()) {
           const res = await this.browserBridge.sendCommand('youtube', 'go_home');
-          await this.focusBrowserWindow();
           return res.ok
             ? { ok: true, message: 'Inicio de YouTube' }
             : { ok: false, error: res.error || 'No se pudo ir al inicio' };
@@ -200,22 +272,29 @@ export class YouTubeModule implements DeckModulePort {
 
   private async ensureYouTubeFocused(): Promise<ActionResult> {
     if (this.browserBridge.isConnected()) {
-      const res = await this.browserBridge.sendCommand<{ created?: boolean; state?: Partial<YouTubeState> }>(
-        'youtube',
-        'ensure_tab'
-      );
-      await this.focusBrowserWindow();
+      const res = await this.browserBridge.sendCommand<{
+        created?: boolean;
+        state?: Partial<YouTubeState>;
+        tabs?: YouTubeState['tabs'];
+        activeTabId?: number | null;
+      }>('youtube', 'ensure_tab');
 
       if (res.ok) {
         if (res.data?.state) {
-          this.patchState({
+          this.applyYouTubeState({
             ...res.data.state,
-            connected: true,
             tabOpen: true,
-            updatedAt: Date.now(),
+            tabs: res.data.tabs ?? this.state.tabs,
+            activeTabId: res.data.activeTabId ?? this.state.activeTabId,
           });
         } else {
-          this.patchState({ connected: true, tabOpen: true, updatedAt: Date.now() });
+          this.patchState({
+            connected: true,
+            tabOpen: true,
+            tabs: res.data?.tabs ?? this.state.tabs,
+            activeTabId: res.data?.activeTabId ?? this.state.activeTabId,
+            updatedAt: Date.now(),
+          });
         }
 
         return {
@@ -259,11 +338,9 @@ export class YouTubeModule implements DeckModulePort {
       );
       if (res.ok) {
         if (res.data?.state) {
-          this.patchState({
+          this.applyYouTubeState({
             ...res.data.state,
-            connected: true,
             tabOpen: true,
-            updatedAt: Date.now(),
           });
         }
         return { ok: true, message: res.data?.message || this.labelForAction(action) };

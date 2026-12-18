@@ -6,15 +6,21 @@ import { SteamModule } from './application/modules/steam/SteamModule.js';
 import { RecompModule } from './application/modules/recomp/RecompModule.js';
 import { SystemModule } from './application/modules/system/SystemModule.js';
 import { AntigravityModule } from './application/modules/antigravity/AntigravityModule.js';
+import { CamerasModule } from './application/modules/cameras/CamerasModule.js';
+import { MacrosModule } from './application/modules/macros/MacrosModule.js';
 import { WindowsNativeAdapter } from './infrastructure/adapters/out/windows/WindowsNativeAdapter.js';
 import { BrowserBridgeAdapter } from './infrastructure/adapters/out/browser/BrowserBridgeAdapter.js';
 import { YouTubeSearchAdapter } from './infrastructure/adapters/out/youtube/YouTubeSearchAdapter.js';
 import { LocalSteamAdapter } from './infrastructure/adapters/out/steam/LocalSteamAdapter.js';
 import { LocalRecompAdapter } from './infrastructure/adapters/out/recomp/LocalRecompAdapter.js';
+import { LocalModsAdapter } from './infrastructure/adapters/out/mods/LocalModsAdapter.js';
+import { GameModsService } from './application/services/GameModsService.js';
 import { WindowsSystemAdapter } from './infrastructure/adapters/out/system/WindowsSystemAdapter.js';
 import { WindowsHardwareAdapter } from './infrastructure/adapters/out/system/WindowsHardwareAdapter.js';
 import { WindowsFileSystemAdapter } from './infrastructure/adapters/out/system/WindowsFileSystemAdapter.js';
 import { LocalAntigravityAdapter } from './infrastructure/adapters/out/antigravity/LocalAntigravityAdapter.js';
+import { LocalCamerasAdapter } from './infrastructure/adapters/out/cameras/LocalCamerasAdapter.js';
+import { LocalMacrosAdapter } from './infrastructure/adapters/out/macros/LocalMacrosAdapter.js';
 import { NodeTelemetryAdapter } from './infrastructure/adapters/out/telemetry/NodeTelemetryAdapter.js';
 import { LocalAuthAdapter } from './infrastructure/adapters/out/auth/LocalAuthAdapter.js';
 import { WebSocketGateway } from './infrastructure/adapters/in/ws/WebSocketGateway.js';
@@ -49,10 +55,13 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
     process.env.ARTAG_RECOMP_EXE,
     process.env.ARTAG_RECOMP_DATA
   );
+  const modsService = new GameModsService(new LocalModsAdapter());
   const systemControl = new WindowsSystemAdapter();
   const hardwareMonitor = new WindowsHardwareAdapter();
   const fileSystem = new WindowsFileSystemAdapter();
   const antigravityAdapter = new LocalAntigravityAdapter();
+  const camerasAdapter = new LocalCamerasAdapter();
+  const macrosAdapter = new LocalMacrosAdapter();
   const telemetry = new NodeTelemetryAdapter();
 
   // Pluggable Modules — auto-detected per PC (en bootMode / Pre-Login solo se carga SystemModule)
@@ -60,17 +69,19 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
   let steamModule: SteamModule | null = null;
   let recompModule: RecompModule | null = null;
   let antigravityModule: AntigravityModule | null = null;
+  let camerasModule: CamerasModule | null = null;
+  let macrosModule: MacrosModule | null = null;
 
   if (!bootMode) {
     modules.push(new YouTubeModule(windowControl, browserBridge, youtubeSearch));
 
     if (steamLibrary.isInstalled()) {
-      steamModule = new SteamModule(windowControl, steamLibrary);
+      steamModule = new SteamModule(windowControl, steamLibrary, true, modsService);
       modules.push(steamModule);
     }
 
     if (recompAdapter.isInstalled()) {
-      recompModule = new RecompModule(windowControl, recompAdapter);
+      recompModule = new RecompModule(windowControl, recompAdapter, true, modsService);
       modules.push(recompModule);
     }
   }
@@ -95,6 +106,10 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
   if (!bootMode) {
     antigravityModule = new AntigravityModule(windowControl, antigravityAdapter);
     modules.push(antigravityModule);
+    camerasModule = new CamerasModule(camerasAdapter, windowControl);
+    modules.push(camerasModule);
+    macrosModule = new MacrosModule(macrosAdapter);
+    modules.push(macrosModule);
   }
 
   // Application Orchestrator
@@ -121,6 +136,8 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
       recompModule?.dispose();
       systemModule.dispose();
       antigravityModule?.dispose();
+      camerasModule?.dispose();
+      macrosModule?.dispose();
       windowControl.dispose();
       telemetry.dispose();
     },

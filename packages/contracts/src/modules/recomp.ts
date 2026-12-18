@@ -1,3 +1,5 @@
+import type { ModsState } from './mods.js';
+
 export interface LauncherProfile {
   loggedIn: boolean;
   username: string;
@@ -14,7 +16,10 @@ export type RecompActionType =
   | 'open_saves'
   | 'open_games_folder'
   | 'open_catalog_game'
-  | 'shutdown_launcher';
+  | 'shutdown_launcher'
+  | 'search_mods'
+  | 'install_mods'
+  | 'uninstall_mod';
 
 export interface RecompGame {
   id: string;
@@ -48,6 +53,7 @@ export interface RecompState {
   installedGames: RecompGame[];
   catalogGames: RecompGame[];
   runningGames: RunningRecompGame[];
+  mods?: ModsState | null;
   updatedAt: number;
 }
 
@@ -60,5 +66,6 @@ export const INITIAL_RECOMP_STATE: RecompState = {
   installedGames: [],
   catalogGames: [],
   runningGames: [],
+  mods: null,
   updatedAt: 0,
 };

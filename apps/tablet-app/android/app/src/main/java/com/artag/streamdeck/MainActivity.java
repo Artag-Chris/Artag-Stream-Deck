@@ -46,6 +46,76 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public boolean shareText(String title, String text) {
+            final String shareText = text == null ? "" : text;
+            final String shareTitle = title == null ? "" : title;
+            if (shareText.isEmpty()) return false;
+            try {
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("text/plain");
+                if (!shareTitle.isEmpty()) send.putExtra(Intent.EXTRA_SUBJECT, shareTitle);
+                send.putExtra(Intent.EXTRA_TEXT, shareText);
+                final Intent chooser = Intent.createChooser(send, "Compartir video");
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                runOnUiThread(() -> {
+                    try {
+                        startActivity(chooser);
+                    } catch (Exception ignored) {}
+                });
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean openExternalUrl(String url) {
+            if (url == null || url.trim().isEmpty()) return false;
+            final String cleanUrl = url.trim();
+            try {
+                final Intent viewIntent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(cleanUrl));
+                viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                PackageManager pm = getPackageManager();
+                Intent launchIntent = null;
+                java.util.List<android.content.pm.ResolveInfo> handlers = pm.queryIntentActivities(viewIntent, 0);
+                if (handlers != null) {
+                    for (android.content.pm.ResolveInfo ri : handlers) {
+                        if (ri.activityInfo == null) continue;
+                        String pkg = ri.activityInfo.packageName == null ? "" : ri.activityInfo.packageName.toLowerCase();
+                        String appName = "";
+                        try {
+                            CharSequence label = ri.activityInfo.applicationInfo != null
+                                ? ri.activityInfo.applicationInfo.loadLabel(pm) : null;
+                            appName = label == null ? "" : label.toString().toLowerCase();
+                        } catch (Exception ignored) {}
+                        if (pkg.contains("comet") || pkg.contains("perplexity") || appName.contains("comet") || appName.contains("perplexity")) {
+                            launchIntent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(cleanUrl));
+                            launchIntent.setClassName(ri.activityInfo.packageName, ri.activityInfo.name);
+                            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            break;
+                        }
+                    }
+                }
+                if (launchIntent == null) launchIntent = viewIntent;
+                final Intent finalIntent = launchIntent;
+                runOnUiThread(() -> {
+                    try {
+                        startActivity(finalIntent);
+                    } catch (Exception e) {
+                        try {
+                            Intent chooser = Intent.createChooser(viewIntent, "Abrir video");
+                            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            startActivity(chooser);
+                        } catch (Exception ignored) {}
+                    }
+                });
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
         public boolean openAndroidApp(String packageName) {
             if (packageName == null || packageName.isEmpty()) return false;
             try {
@@ -128,6 +198,30 @@ public class MainActivity extends BridgeActivity {
             Intent serviceIntent = new Intent(MainActivity.this, DeckAlertService.class);
             serviceIntent.putExtra(DeckAlertService.EXTRA_HTTP_BASE, httpBase);
             serviceIntent.putExtra(DeckAlertService.EXTRA_TOKEN, token);
+
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(serviceIntent);
+                } else {
+                    startService(serviceIntent);
+                }
+            } catch (Exception ignored) {
+                // Background start restriction on some OEMs
+            }
+        }
+
+        @JavascriptInterface
+        public void syncRelayBackgroundService(String relayUrl, String relayToken, boolean enabled) {
+            Intent serviceIntent = new Intent(MainActivity.this, DeckAlertService.class);
+            serviceIntent.putExtra(DeckAlertService.EXTRA_RELAY_BASE, enabled && relayUrl != null ? relayUrl : "");
+            serviceIntent.putExtra(DeckAlertService.EXTRA_RELAY_TOKEN, enabled && relayToken != null ? relayToken : "");
+
+            if (!enabled && (relayUrl == null || relayUrl.isEmpty())) {
+                try {
+                    startService(serviceIntent);
+                } catch (Exception ignored) {}
+                return;
+            }
 
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

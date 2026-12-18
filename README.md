@@ -19,11 +19,12 @@ Panel táctil nativo para Android (**Acer Iconia Tab A10**) con servidor Windows
 
 ## Módulos Incluidos (auto-detectados por PC)
 
-1. **YouTube (`youtube`):** abrir/enfocar pestaña, reproducción, volumen propio del player, estado en vivo y buscador directo.
+1. **YouTube (`youtube`):** abrir/enfocar pestaña, reproducción, volumen propio del player, estado en vivo, buscador directo y **carrusel manual de pestañas/ventanas** con apertura del video en el navegador externo del dispositivo (Comet preferido) desde el segundo actual.
 2. **Steam (`steam`):** se activa automáticamente si Steam está instalado; lista instalados + biblioteca completa, lanzar, descargar (`steam://install/`) y cerrar juegos en vivo.
 3. **RecompLauncher (`recomp`):** se activa automáticamente si RecompLauncher está instalado; perfil de usuario, juegos instalados, catálogo, carpeta de mods/saves, lanzar y cerrar juegos.
 4. **Utilidades PC (`system`):** volumen maestro CoreAudio + mute micrófono, cerrar/traer navegador Comet, energía y temporizador de apagado, **Estado del PC** (specs, temperaturas CPU/GPU, discos) y **Gaming HUD** con gráficas en vivo.
 5. **Antigravity (`antigravity`):** chat en vivo de conversaciones (`transcript.jsonl`), envío directo de prompts, creación de nuevos hilos y alertas globales (vibración + sonido) al terminar tareas.
+6. **Macros & Lanzador (`macros`):** botones configurables desde la tablet para abrir aplicaciones, sitios web y carpetas, enviar atajos de teclado o escribir texto en el PC, con iconos, colores, reordenación y actividad reciente.
 
 ---
 

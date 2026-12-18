@@ -8,6 +8,9 @@ import {
 import type { DeckModulePort, StateChangeCallback } from '../../../domain/ports/out/DeckModulePort.js';
 import type { WindowControlPort } from '../../../domain/ports/out/WindowControlPort.js';
 import type { SteamLibraryPort } from '../../../domain/ports/out/SteamLibraryPort.js';
+import type { ModGameContext } from '../../../domain/ports/out/ModsPort.js';
+import { joinWindowsPath, type GameModsService } from '../../services/GameModsService.js';
+import { ModuleModsCoordinator } from '../../services/ModuleModsCoordinator.js';
 
 export class SteamModule implements DeckModulePort {
   readonly descriptor: ModuleDescriptor = {
@@ -35,6 +38,9 @@ export class SteamModule implements DeckModulePort {
       'open_screenshots',
       'shutdown_steam',
       'dismiss_download_notification',
+      'search_mods',
+      'install_mods',
+      'uninstall_mod',
     ],
     available: true,
   };
@@ -45,12 +51,21 @@ export class SteamModule implements DeckModulePort {
   private initialScanDone = false;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private refreshing = false;
+  private readonly mods: ModuleModsCoordinator | null = null;
 
   constructor(
     private readonly windowControl: WindowControlPort,
     private readonly steamLibrary: SteamLibraryPort,
-    enableAutoPoll = true
+    enableAutoPoll = true,
+    modsService?: GameModsService
   ) {
+    if (modsService) {
+      this.mods = new ModuleModsCoordinator(
+        modsService,
+        (gameKey) => this.resolveModsGame(gameKey),
+        (mods) => this.patchState({ mods, updatedAt: Date.now() })
+      );
+    }
     if (enableAutoPoll) {
       // Carga inicial de biblioteca y estado en segundo plano
       this.refreshState(true).catch(() => {});
@@ -356,8 +371,54 @@ export class SteamModule implements DeckModulePort {
         this.patchState({ lastDownloadNotification: null, updatedAt: Date.now() });
         return { ok: true, message: 'Notificación de descarga cerrada' };
 
+      case 'search_mods':
+      case 'install_mods':
+      case 'uninstall_mod': {
+        if (!this.mods) {
+          return { ok: false, error: 'Sistema de mods no disponible en este equipo' };
+        }
+        const gameKey = this.resolveModsGameKey(payload);
+        if (!gameKey) {
+          return { ok: false, error: 'Falta el juego para gestionar sus mods' };
+        }
+        const modsPayload = { ...payload, gameKey };
+        if (steamAction === 'search_mods') return this.mods.search(modsPayload);
+        if (steamAction === 'install_mods') return this.mods.install(modsPayload);
+        return this.mods.uninstall(modsPayload);
+      }
+
       default:
         return { ok: false, error: `Acción no soportada en Steam: ${action}` };
     }
+  }
+
+  private resolveModsGameKey(payload: Record<string, unknown>): string {
+    const rawKey = typeof payload.gameKey === 'string' ? payload.gameKey.trim() : '';
+    let appId = '';
+    if (rawKey.startsWith('steam:')) {
+      appId = rawKey.slice('steam:'.length).trim();
+    } else if (/^\d+$/.test(rawKey)) {
+      appId = rawKey;
+    }
+    if (!appId && typeof payload.appId === 'string') {
+      appId = payload.appId.trim();
+    }
+    return appId ? `steam:${appId}` : '';
+  }
+
+  private resolveModsGame(gameKey: string): ModGameContext | null {
+    if (!gameKey.startsWith('steam:')) return null;
+    const appId = gameKey.slice('steam:'.length);
+    const game = this.state.games.find((g) => g.appId === appId);
+    if (!game || !game.installed || !game.installDir || !game.libraryPath) return null;
+    const gameDir = joinWindowsPath(game.libraryPath, 'steamapps', 'common', game.installDir);
+    return {
+      gameKey,
+      gameId: game.appId,
+      gameName: game.name,
+      gameDir,
+      modsDir: joinWindowsPath(gameDir, 'mods'),
+      platform: 'steam',
+    };
   }
 }
