@@ -18,6 +18,7 @@ import { GameModsService } from './application/services/GameModsService.js';
 import { WindowsSystemAdapter } from './infrastructure/adapters/out/system/WindowsSystemAdapter.js';
 import { WindowsHardwareAdapter } from './infrastructure/adapters/out/system/WindowsHardwareAdapter.js';
 import { WindowsFileSystemAdapter } from './infrastructure/adapters/out/system/WindowsFileSystemAdapter.js';
+import { LocalScreenshotAdapter } from './infrastructure/adapters/out/system/LocalScreenshotAdapter.js';
 import { LocalAntigravityAdapter } from './infrastructure/adapters/out/antigravity/LocalAntigravityAdapter.js';
 import { LocalCamerasAdapter } from './infrastructure/adapters/out/cameras/LocalCamerasAdapter.js';
 import { LocalMacrosAdapter } from './infrastructure/adapters/out/macros/LocalMacrosAdapter.js';
@@ -59,6 +60,7 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
   const systemControl = new WindowsSystemAdapter();
   const hardwareMonitor = new WindowsHardwareAdapter();
   const fileSystem = new WindowsFileSystemAdapter();
+  const screenshotPort = new LocalScreenshotAdapter();
   const antigravityAdapter = new LocalAntigravityAdapter();
   const camerasAdapter = new LocalCamerasAdapter();
   const macrosAdapter = new LocalMacrosAdapter();
@@ -99,7 +101,8 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
     },
     true,
     windowControl,
-    fileSystem
+    fileSystem,
+    screenshotPort
   );
   modules.push(systemModule);
 
@@ -123,7 +126,8 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
     auth,
     '2.2.0',
     bootMode,
-    options.onHandoffRequest
+    options.onHandoffRequest,
+    screenshotPort
   );
 
   return {

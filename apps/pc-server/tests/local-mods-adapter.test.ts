@@ -487,9 +487,6 @@ test('LocalModsAdapter resolves aliases in order and avoids prefix false positiv
             _aRecords: [{ _idRow: 3, _sName: 'Scarlet Mod', _aSubmitter: { _sName: 'C' } }],
           });
         }
-        if (parsed.searchParams.get('_sModelName') === 'Mod') {
-          return jsonResponse({ _aRecords: [] });
-        }
         throw new Error(`URL inesperada: ${url}`);
       },
       async () => {
@@ -521,7 +518,9 @@ test('LocalModsAdapter resolves aliases in order and avoids prefix false positiv
     assert.equal(outcome.longTitle.resolvedGameId, '17220');
     assert.equal(outcome.longTitle.results[0]?.id, '3');
     assert.equal(outcome.noFalsePositive.resolvedGameId, undefined);
-    assert.equal(outcome.noFalsePositive.globalSearch, true);
+    assert.equal(outcome.noFalsePositive.results.length, 0);
+    assert.equal(outcome.noFalsePositive.gameUnmatched, true);
+    assert.equal(outcome.noFalsePositive.globalSearch, false);
   } finally {
     cleanup(env);
   }
@@ -597,6 +596,99 @@ test('LocalModsAdapter resolveDownload picks the newest active file and blocks u
         ),
       /Dominio de descarga no permitido/
     );
+  } finally {
+    cleanup(env);
+  }
+});
+
+test('LocalModsAdapter never falls back to global mod search when no exact game profile exists (FFVIII vs FFX)', async () => {
+  const env = createEnv('steam');
+  try {
+    const urls: string[] = [];
+    const outcome = await withMockFetch(
+      (url) => {
+        urls.push(url);
+        const parsed = new URL(url);
+        if (parsed.searchParams.get('_sModelName') === 'Game') {
+          return jsonResponse({
+            _aRecords: [
+              { _idRow: 3174, _sName: 'Final Fantasy X', _nSubscriberCount: 900 },
+              { _idRow: 6768, _sName: 'Final Fantasy VII', _nSubscriberCount: 700 },
+            ],
+          });
+        }
+        // Buscar mods (global o por _idGameRow) sin una ficha exacta sería un falso positivo
+        throw new Error(`No debería buscar mods sin ficha exacta: ${url}`);
+      },
+      () =>
+        env.adapter.search('gamebanana', {
+          gameName: 'FINAL FANTASY VIII',
+          query: 'cloud',
+        })
+    );
+
+    assert.equal(outcome.results.length, 0);
+    assert.equal(outcome.resolvedGameId, undefined);
+    assert.equal(outcome.gameUnmatched, true);
+    assert.equal(outcome.globalSearch, false);
+    assert.ok(urls.length >= 1);
+    assert.ok(urls.every((u) => new URL(u).searchParams.get('_sModelName') === 'Game'));
+  } finally {
+    cleanup(env);
+  }
+});
+
+test('LocalModsAdapter never returns mods from another GameBanana game id', async () => {
+  const env = createEnv('steam');
+  try {
+    const outcome = await withMockFetch(
+      (url) => {
+        const parsed = new URL(url);
+        if (parsed.searchParams.get('_sModelName') === 'Game') {
+          return jsonResponse({
+            _aRecords: [
+              { _idRow: 15536, _sName: 'Final Fantasy VII REMAKE', _nSubscriberCount: 500 },
+              { _idRow: 8182, _sName: 'Final Fantasy VI' },
+            ],
+          });
+        }
+        if (parsed.searchParams.get('_sModelName') === 'Mod') {
+          assert.equal(parsed.searchParams.get('_idGameRow'), '15536');
+          return jsonResponse({
+            _aRecords: [
+              {
+                _idRow: 1,
+                _sName: 'Correct Game Mod',
+                _aGame: { _idRow: 15536, _sName: 'Final Fantasy VII REMAKE' },
+              },
+              {
+                _idRow: 2,
+                _sName: 'Wrong Game Mod',
+                _aGame: { _idRow: 8182, _sName: 'Final Fantasy VI' },
+              },
+              {
+                _idRow: 3,
+                _sName: 'Mod Without Game Id',
+              },
+            ],
+          });
+        }
+        throw new Error(`URL inesperada: ${url}`);
+      },
+      () =>
+        env.adapter.search('gamebanana', {
+          gameName: 'Final Fantasy VII Remake',
+          query: 'cloud',
+        })
+    );
+
+    assert.equal(outcome.resolvedGameId, '15536');
+    assert.equal(outcome.gameUnmatched, false);
+    assert.deepEqual(
+      outcome.results.map((r) => r.id),
+      ['1']
+    );
+    assert.equal(outcome.results[0].gameName, 'Final Fantasy VII REMAKE');
   } finally {
     cleanup(env);
   }

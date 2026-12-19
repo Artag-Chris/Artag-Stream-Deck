@@ -31,6 +31,8 @@ export interface ModSearchOutcome {
   resolvedGameId?: string;
   resolvedGameName?: string;
   globalSearch?: boolean;
+  /** true cuando el juego no tiene ficha exacta en la fuente (no se buscan mods globales) */
+  gameUnmatched?: boolean;
 }
 
 export type { ModTargetMode };

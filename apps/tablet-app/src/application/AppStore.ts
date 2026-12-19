@@ -482,6 +482,25 @@ export class AppStore {
     return this.state.profiles.find((p) => p.id === this.state.activeProfileId);
   }
 
+  /**
+   * Construye una URL http(s) autenticada del servidor PC para recursos que se cargan
+   * fuera de fetch (p. ej. <img src> de capturas). El token viaja como query porque
+   * una etiqueta <img> no puede enviar cabeceras Authorization.
+   */
+  getServerMediaUrl(relativePath: string): string | null {
+    const profile = this.getActiveProfile();
+    if (!profile) return null;
+    const path = relativePath.startsWith('/') ? relativePath : `/${relativePath}`;
+    try {
+      const base = buildHttpBaseUrl(resolveProfileAddress(profile));
+      const url = new URL(`${base}${path}`);
+      if (profile.token) url.searchParams.set('token', profile.token);
+      return url.toString();
+    } catch {
+      return null;
+    }
+  }
+
   getYouTubeState(): YouTubeState {
     return (this.state.moduleStates.youtube as YouTubeState) || INITIAL_YOUTUBE_STATE;
   }

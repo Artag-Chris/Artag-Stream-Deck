@@ -139,28 +139,90 @@ function normalizeName(value: string): string {
     .trim();
 }
 
+function coreGameName(value: string): string {
+  const withoutBundleNoise = normalizeName(value)
+    .replace(/\bdouble\s+pack\b/g, ' ')
+    .replace(/\bbundle\b/g, ' ');
+  const seen = new Set<string>();
+  const tokens: string[] = [];
+  for (const token of withoutBundleNoise.split(' ').filter(Boolean)) {
+    if (seen.has(token)) continue;
+    seen.add(token);
+    tokens.push(token);
+  }
+  return tokens.join(' ');
+}
+
+const PORT_DESCRIPTOR_TOKENS = new Set([
+  'pc',
+  'port',
+  'recomp',
+  'recompiled',
+  'switch',
+  'wii',
+  'u',
+  'gamecube',
+  'windows',
+  'ps2',
+  'ps3',
+  'ps4',
+  'ps5',
+  'xbox',
+  '360',
+  'one',
+  'series',
+]);
+
+function extractParenthetical(value: string): string | null {
+  const match = value.trim().match(/^(.+?)\s*\(([^()]+)\)\s*$/);
+  return match ? match[2] : null;
+}
+
+/**
+ * Acepta una ficha de GameBanana cuyo paréntesis describe el mismo título base
+ * seguido solo de plataforma/port (p. ej. "Dusklight (The Legend of Zelda:
+ * Twilight Princess PC Port)"), pero rechaza secuelas/remakes como
+ * "Final Fantasy VII Remake" al buscar "Final Fantasy VII".
+ */
+function parentheticalMatchesTitle(input: string, candidate: string): boolean {
+  const parenthetical = extractParenthetical(candidate);
+  if (!parenthetical) return false;
+  const base = normalizeName(input);
+  const inside = normalizeName(parenthetical);
+  if (!base || !inside) return false;
+  if (inside === base) return true;
+  if (!inside.startsWith(`${base} `)) return false;
+  const rest = inside.slice(base.length).trim().split(' ').filter(Boolean);
+  return rest.length > 0 && rest.every((token) => PORT_DESCRIPTOR_TOKENS.has(token));
+}
+
+function hasParentheticalPortSuffix(alias: string, candidate: string): boolean {
+  const a = alias.trim().toLowerCase().replace(/\s+/g, ' ');
+  const c = candidate.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (a.length < 3 || !c.startsWith(`${a} `)) return false;
+  const rest = c.slice(a.length).trim();
+  return rest.length >= 4 && rest.startsWith('(') && rest.endsWith(')');
+}
+
+/**
+ * Resolución deliberadamente estricta: solo acepta coincidencia exacta del nombre
+ * normalizado, un alias de port con sufijo entre paréntesis (p. ej.
+ * "Dusklight (The Legend of Zelda: Twilight Princess PC Port)"), el título base
+ * dentro de un paréntesis de port/plataforma, o variantes de bundle con palabras
+ * duplicadas ("Double Pack"). Nunca acepta coincidencias parciales como
+ * "Final Fantasy VIII" -> "Final Fantasy X".
+ */
 function scoreGameName(input: string, candidate: string): number {
   const a = normalizeName(input);
   const b = normalizeName(candidate);
   if (!a || !b) return 0;
   if (a === b) return 100;
-  if (b.startsWith(a + ' ') || b.startsWith(a + '(')) return 86;
-  if (a.startsWith(b + ' ') || a.startsWith(b + '(')) return 78;
-  const aTokens = a.split(' ').filter(Boolean);
-  const bTokens = b.split(' ').filter(Boolean);
-  if (aTokens.length === 0 || bTokens.length === 0) return 0;
-  const bSet = new Set(bTokens);
-  const aSet = new Set(aTokens);
-  // Comparación por palabras completas: evita falsos positivos como "Final Fantasy VIII" -> "Final Fantasy VII".
-  if (aTokens.length >= 2 && aTokens.every((t) => bSet.has(t))) return 72;
-  if (bTokens.length >= 2 && bTokens.every((t) => aSet.has(t))) {
-    // Título del juego contenido en un nombre más largo (p. ej. "Pokémon Scarlet & Violet").
-    return 60 + Math.min(8, (bTokens.length / aTokens.length) * 8);
-  }
-  const matched = aTokens.filter((t) => bSet.has(t)).length;
-  const ratio = matched / aTokens.length;
-  if (matched === aTokens.length && aTokens.length >= 2) return 58 + ratio * 6;
-  return ratio >= 0.75 && aTokens.length >= 3 ? 46 + ratio * 8 : 0;
+  if (hasParentheticalPortSuffix(input, candidate)) return 95;
+  if (parentheticalMatchesTitle(input, candidate)) return 93;
+  const coreA = coreGameName(input);
+  const coreB = coreGameName(candidate);
+  if (coreA && coreA === coreB && coreA.split(' ').length >= 2) return 92;
+  return 0;
 }
 
 function mapGameBananaImage(media: unknown): string {
@@ -184,6 +246,13 @@ function mapGameBananaImage(media: unknown): string {
 
 function numOrUndefined(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function gameIdOf(record: Record<string, unknown>): string {
+  const game = record._aGame;
+  if (!game || typeof game !== 'object') return '';
+  const id = (game as Record<string, unknown>)._idRow;
+  return id != null && /^\d+$/.test(String(id)) ? String(id) : '';
 }
 
 function mapGameBananaResult(raw: unknown, fallbackGameName?: string): ModSearchResult | null {
@@ -530,35 +599,33 @@ export class LocalModsAdapter implements ModsPort {
       if (resolved) break;
     }
 
+    if (!resolved) {
+      return {
+        results: [],
+        globalSearch: false,
+        gameUnmatched: true,
+      };
+    }
+
     let records: unknown[] = [];
+    let fromSubfeed = false;
     if (query) {
-      const searchString = resolved ? query : `${gameName} ${query}`.trim();
       const qs = new URLSearchParams({
-        _sSearchString: searchString,
+        _sSearchString: query,
         _sModelName: 'Mod',
         _nPerpage: String(perPage),
         _nPage: String(page),
+        _idGameRow: resolved.id,
       });
-      if (resolved) qs.set('_idGameRow', resolved.id);
       const data = await this.fetchJson(`${GAME_BANANA_API}/Util/Search/Results?${qs.toString()}`);
-      records = Array.isArray((data as { _aRecords?: unknown[] })._aRecords)
-        ? (data as { _aRecords: unknown[] })._aRecords
-        : [];
-    } else if (resolved) {
-      const data = await this.fetchJson(
-        `${GAME_BANANA_API}/Game/${resolved.id}/Subfeed?_nPage=${page}&_sSort=default`
-      );
       records = Array.isArray((data as { _aRecords?: unknown[] })._aRecords)
         ? (data as { _aRecords: unknown[] })._aRecords
         : [];
     } else {
-      const qs = new URLSearchParams({
-        _sSearchString: gameName,
-        _sModelName: 'Mod',
-        _nPerpage: String(perPage),
-        _nPage: String(page),
-      });
-      const data = await this.fetchJson(`${GAME_BANANA_API}/Util/Search/Results?${qs.toString()}`);
+      fromSubfeed = true;
+      const data = await this.fetchJson(
+        `${GAME_BANANA_API}/Game/${resolved.id}/Subfeed?_nPage=${page}&_sSort=default`
+      );
       records = Array.isArray((data as { _aRecords?: unknown[] })._aRecords)
         ? (data as { _aRecords: unknown[] })._aRecords
         : [];
@@ -568,8 +635,16 @@ export class LocalModsAdapter implements ModsPort {
     const results: ModSearchResult[] = [];
     for (const raw of records) {
       const rec = raw as Record<string, unknown>;
-      if (rec && rec._bHasFiles === false) continue;
-      const mapped = mapGameBananaResult(raw, resolved?.name || gameName || undefined);
+      if (!rec || rec._bHasFiles === false) continue;
+      const recordGameId = gameIdOf(rec);
+      if (recordGameId) {
+        // Verificación estricta: el mod debe pertenecer exactamente a la ficha resuelta.
+        if (recordGameId !== resolved.id) continue;
+      } else if (!fromSubfeed) {
+        // En búsquedas por texto GameBanana siempre incluye _aGame; si falta, no lo aceptamos.
+        continue;
+      }
+      const mapped = mapGameBananaResult(raw, resolved.name);
       if (!mapped || seen.has(mapped.id)) continue;
       seen.add(mapped.id);
       results.push(mapped);
@@ -578,9 +653,10 @@ export class LocalModsAdapter implements ModsPort {
 
     return {
       results,
-      resolvedGameId: resolved?.id,
-      resolvedGameName: resolved?.name,
-      globalSearch: !resolved,
+      resolvedGameId: resolved.id,
+      resolvedGameName: resolved.name,
+      globalSearch: false,
+      gameUnmatched: false,
     };
   }
 
@@ -609,7 +685,7 @@ export class LocalModsAdapter implements ModsPort {
         if (!/^\d+$/.test(id) || !name) continue;
         const score = scoreGameName(gameName, name);
         const subs = numOrUndefined(rec._nSubscriberCount) ?? 0;
-        if (score < 45) continue;
+        if (score < 92) continue;
         if (!best || score > best.score || (score === best.score && subs > best.subs)) {
           best = { id, name, score, subs };
         }

@@ -171,6 +171,23 @@ export class WindowsSystemAdapter implements SystemControlPort {
     await runPs(`Start-Process -FilePath '${safe}'`);
   }
 
+  async monitorsOff(): Promise<void> {
+    const ps = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class ArtagMonitors {
+  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+  public static void Off() {
+    SendMessage(new IntPtr(0xffff), 0x0112, new IntPtr(0xF170), new IntPtr(2));
+  }
+}
+"@
+[ArtagMonitors]::Off()
+`;
+    await runPs(ps);
+  }
+
   async minimizeAll(): Promise<void> {
     await runPs(`(New-Object -ComObject Shell.Application).MinimizeAll()`);
   }

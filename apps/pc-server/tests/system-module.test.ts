@@ -4,6 +4,8 @@ import { SystemModule } from '../src/application/modules/system/SystemModule.js'
 import type { SystemControlPort } from '../src/domain/ports/out/SystemControlPort.js';
 import type { HardwareMonitorPort } from '../src/domain/ports/out/HardwareMonitorPort.js';
 import type { BrowserBridgePort } from '../src/domain/ports/out/BrowserBridgePort.js';
+import type { ScreenshotFile, ScreenshotPort } from '../src/domain/ports/out/ScreenshotPort.js';
+import type { ScreenshotInfo } from '@artag/contracts';
 
 function createSystemMocks() {
   const calls: string[] = [];
@@ -35,6 +37,9 @@ function createSystemMocks() {
     },
     async openTarget(t) {
       calls.push(`open:${t}`);
+    },
+    async monitorsOff() {
+      calls.push('monitorsOff');
     },
     async minimizeAll() {
       calls.push('minimizeAll');
@@ -115,7 +120,38 @@ function createSystemMocks() {
     onConnectionChange: () => () => {},
   };
 
-  return { calls, systemControl, hardwareMonitor, browserBridge };
+  const screenshots: ScreenshotInfo[] = [];
+  let captureCounter = 0;
+  let folderOpened = 0;
+  const screenshotPort: ScreenshotPort = {
+    async capture() {
+      captureCounter += 1;
+      const shot: ScreenshotInfo = {
+        id: `shot_${captureCounter}.png`,
+        thumbId: `shot_${captureCounter}.thumb.jpg`,
+        capturedAt: 1_700_000_000_000 + captureCounter,
+        width: 1920,
+        height: 1080,
+        sizeBytes: 1024,
+      };
+      screenshots.unshift(shot);
+      return shot;
+    },
+    async list(limit = 24) {
+      return screenshots.slice(0, limit);
+    },
+    async read(id: string): Promise<ScreenshotFile | null> {
+      if (id === 'shot_1.png') {
+        return { data: new Uint8Array([1, 2, 3]), contentType: 'image/png' };
+      }
+      return null;
+    },
+    async openFolder() {
+      folderOpened += 1;
+    },
+  };
+
+  return { calls, systemControl, hardwareMonitor, browserBridge, screenshotPort, folderOpened: () => folderOpened };
 }
 
 test('SystemModule loads specs, hardware metrics, gaming HUD, and controls audio/privacy/shutdown', async () => {
@@ -154,4 +190,55 @@ test('SystemModule loads specs, hardware metrics, gaming HUD, and controls audio
   const cancelRes = await mod.executeAction('cancel_shutdown');
   assert.equal(cancelRes.ok, true);
   assert.equal(mod.getState().shutdownScheduledAt, null);
+});
+
+test('SystemModule captures screenshots, keeps a gallery, exposes list and opens folder', async () => {
+  const { calls, systemControl, hardwareMonitor, browserBridge, screenshotPort, folderOpened } =
+    createSystemMocks();
+  const mod = new SystemModule(
+    systemControl,
+    hardwareMonitor,
+    browserBridge,
+    () => null,
+    false,
+    undefined,
+    undefined,
+    screenshotPort
+  );
+
+  const first = await mod.executeAction('screenshot');
+  assert.equal(first.ok, true);
+  assert.equal(mod.getState().screenshots.length, 1);
+  assert.equal(mod.getState().screenshots[0].id, 'shot_1.png');
+  assert.equal(mod.getState().screenshots[0].width, 1920);
+  assert.equal((first.data as { screenshot?: ScreenshotInfo }).screenshot?.thumbId, 'shot_1.thumb.jpg');
+
+  // Refrescar el listado devuelve las capturas del disco en el estado
+  const second = await mod.executeAction('screenshot');
+  assert.equal(second.ok, true);
+  const listRes = await mod.executeAction('screenshots_list');
+  assert.equal(listRes.ok, true);
+  assert.deepEqual(
+    mod.getState().screenshots.map((s) => s.id),
+    ['shot_2.png', 'shot_1.png']
+  );
+
+  const offRes = await mod.executeAction('monitors_off');
+  assert.equal(offRes.ok, true);
+  assert.ok(calls.includes('monitorsOff'));
+
+  const folderRes = await mod.executeAction('open_screenshots_folder');
+  assert.equal(folderRes.ok, true);
+  assert.equal(folderOpened(), 1);
+});
+
+test('SystemModule reports a clear error when screenshot support is missing', async () => {
+  const { systemControl, hardwareMonitor, browserBridge } = createSystemMocks();
+  const mod = new SystemModule(systemControl, hardwareMonitor, browserBridge, () => null, false);
+
+  const res = await mod.executeAction('screenshot');
+  assert.equal(res.ok, false);
+  assert.match(res.error || '', /captura/i);
+  const listRes = await mod.executeAction('screenshots_list');
+  assert.equal(listRes.ok, false);
 });

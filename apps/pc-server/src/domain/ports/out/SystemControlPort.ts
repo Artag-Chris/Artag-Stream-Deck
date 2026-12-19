@@ -11,6 +11,8 @@ export interface SystemControlPort {
   toggleMasterMute(): Promise<AudioStateSnapshot>;
   toggleMicMute(): Promise<AudioStateSnapshot>;
   openTarget(target: string): Promise<void>;
+  /** Apaga las pantallas del PC (se encienden al mover/teclear). */
+  monitorsOff(): Promise<void>;
   minimizeAll(): Promise<void>;
   closeActiveWindow(): Promise<void>;
   emptyRecycleBin(): Promise<void>;

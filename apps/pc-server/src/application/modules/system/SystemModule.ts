@@ -2,6 +2,7 @@ import {
   INITIAL_SYSTEM_STATE,
   type ActionResult,
   type ModuleDescriptor,
+  type ScreenshotInfo,
   type SystemActionType,
   type SystemState,
 } from '@artag/contracts';
@@ -11,6 +12,7 @@ import type { HardwareMonitorPort } from '../../../domain/ports/out/HardwareMoni
 import type { BrowserBridgePort } from '../../../domain/ports/out/BrowserBridgePort.js';
 import type { WindowControlPort } from '../../../domain/ports/out/WindowControlPort.js';
 import type { FileSystemPort } from '../../../domain/ports/out/FileSystemPort.js';
+import type { ScreenshotPort } from '../../../domain/ports/out/ScreenshotPort.js';
 
 export type ActiveGameResolver = () => { name: string; source: 'steam' | 'recomp' } | null;
 
@@ -18,7 +20,7 @@ export class SystemModule implements DeckModulePort {
   readonly descriptor: ModuleDescriptor = {
     id: 'system',
     name: 'Utilidades PC',
-    subtitle: 'Control Windows, Specs y Gaming HUD',
+    subtitle: 'Control Windows, Capturas, Archivos y Gaming HUD',
     icon: 'system',
     accentColor: '#10b981',
     category: 'system',
@@ -30,10 +32,13 @@ export class SystemModule implements DeckModulePort {
       'mic_mute_toggle',
       'open_sound_settings',
       'open_display_settings',
+      'monitors_off',
       'open_taskmgr',
       'open_explorer',
       'open_terminal',
       'screenshot',
+      'screenshots_list',
+      'open_screenshots_folder',
       'minimize_all',
       'close_active_window',
       'privacy_mode',
@@ -77,7 +82,8 @@ export class SystemModule implements DeckModulePort {
     private readonly getActiveGame: ActiveGameResolver = () => null,
     enableAutoPoll = true,
     private readonly windowControl?: WindowControlPort,
-    private readonly fileSystem?: FileSystemPort
+    private readonly fileSystem?: FileSystemPort,
+    private readonly screenshotPort?: ScreenshotPort
   ) {
     if (enableAutoPoll) {
       this.refreshAll().catch(() => {});
@@ -114,12 +120,14 @@ export class SystemModule implements DeckModulePort {
   }
 
   private async refreshAll(): Promise<void> {
-    const [specs, audio] = await Promise.all([
+    const [specs, audio, screenshots] = await Promise.all([
       this.hardwareMonitor.getSpecs(),
       this.systemControl.getAudioState().catch(() => this.state.audio),
+      this.screenshotPort?.list().catch(() => this.state.screenshots) ??
+        Promise.resolve(this.state.screenshots),
     ]);
     this.specsLoaded = true;
-    this.patchState({ specs, audio, updatedAt: Date.now() });
+    this.patchState({ specs, audio, screenshots, updatedAt: Date.now() });
     await this.sampleLive();
   }
 
@@ -227,6 +235,10 @@ export class SystemModule implements DeckModulePort {
         await this.systemControl.openTarget('ms-settings:display');
         return { ok: true, message: 'Configuración de pantallas abierta' };
 
+      case 'monitors_off':
+        await this.systemControl.monitorsOff();
+        return { ok: true, message: 'Pantallas apagadas (mueve el ratón para encenderlas)' };
+
       case 'open_taskmgr':
         await this.systemControl.openTarget('taskmgr.exe');
         return { ok: true, message: 'Administrador de tareas abierto' };
@@ -239,9 +251,46 @@ export class SystemModule implements DeckModulePort {
         await this.systemControl.openTarget('powershell.exe');
         return { ok: true, message: 'Terminal abierta' };
 
-      case 'screenshot':
-        await this.systemControl.openTarget('ms-screenclip:');
-        return { ok: true, message: 'Herramienta de recorte abierta' };
+      case 'screenshot': {
+        if (!this.screenshotPort) {
+          return { ok: false, error: 'La captura de pantalla no está disponible en este PC' };
+        }
+        try {
+          const shot = await this.screenshotPort.capture();
+          const screenshots = [shot, ...this.state.screenshots.filter((s) => s.id !== shot.id)].slice(
+            0,
+            24
+          );
+          this.patchState({ screenshots, updatedAt: Date.now() });
+          return {
+            ok: true,
+            message: `Captura guardada (${shot.width}×${shot.height}) y disponible en el dispositivo`,
+            data: { screenshot: shot },
+          };
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : 'No se pudo capturar la pantalla',
+          };
+        }
+      }
+
+      case 'screenshots_list': {
+        if (!this.screenshotPort) {
+          return { ok: false, error: 'La captura de pantalla no está disponible en este PC' };
+        }
+        const screenshots = await this.screenshotPort.list().catch(() => this.state.screenshots);
+        this.patchState({ screenshots, updatedAt: Date.now() });
+        return { ok: true, data: { screenshots } };
+      }
+
+      case 'open_screenshots_folder': {
+        if (!this.screenshotPort) {
+          return { ok: false, error: 'La captura de pantalla no está disponible en este PC' };
+        }
+        await this.screenshotPort.openFolder();
+        return { ok: true, message: 'Carpeta de capturas abierta en el PC' };
+      }
 
       case 'minimize_all':
         await this.systemControl.minimizeAll();

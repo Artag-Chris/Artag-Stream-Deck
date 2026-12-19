@@ -6,10 +6,13 @@ export type SystemActionType =
   | 'mic_mute_toggle'
   | 'open_sound_settings'
   | 'open_display_settings'
+  | 'monitors_off'
   | 'open_taskmgr'
   | 'open_explorer'
   | 'open_terminal'
   | 'screenshot'
+  | 'screenshots_list'
+  | 'open_screenshots_folder'
   | 'minimize_all'
   | 'close_active_window'
   | 'privacy_mode'
@@ -98,6 +101,17 @@ export interface GamingHudState {
   }>;
 }
 
+export interface ScreenshotInfo {
+  /** Nombre del archivo PNG original (también sirve como id para /api/screenshots/:id) */
+  id: string;
+  /** Nombre de la miniatura JPEG (normalmente el mismo id con .thumb.jpg) */
+  thumbId: string;
+  capturedAt: number;
+  width: number;
+  height: number;
+  sizeBytes: number;
+}
+
 export interface SystemState {
   specs: PcSpecs;
   metrics: HardwareMetrics;
@@ -108,6 +122,8 @@ export interface SystemState {
   };
   shutdownScheduledAt: number | null;
   gamingHud: GamingHudState;
+  /** Capturas recientes del PC, de la más nueva a la más antigua */
+  screenshots: ScreenshotInfo[];
   updatedAt: number;
 }
 
@@ -150,5 +166,6 @@ export const INITIAL_SYSTEM_STATE: SystemState = {
     fpsAvailable: false,
     history: [],
   },
+  screenshots: [],
   updatedAt: 0,
 };

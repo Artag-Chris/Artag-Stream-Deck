@@ -27,6 +27,8 @@ export interface ModSearchState {
   resolvedGameId?: string;
   resolvedGameName?: string;
   globalSearch?: boolean;
+  /** true cuando no existe una ficha exacta del juego en la fuente y se evita buscar mods de otros juegos */
+  gameUnmatched?: boolean;
   error?: string;
   updatedAt: number;
 }

@@ -367,6 +367,9 @@ function render(): void {
   if (mountedView === 'cameras' && s.activeView !== 'cameras') {
     camerasView.unmount(mainContent);
   }
+  if (mountedView === 'system' && s.activeView !== 'system') {
+    systemView.unmount();
+  }
 
   if (s.activeView === 'home') {
     const prevScroll = mainContent.scrollTop;

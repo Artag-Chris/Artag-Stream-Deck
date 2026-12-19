@@ -142,6 +142,7 @@ export class ModuleModsCoordinator {
         resolvedGameId: outcome.resolvedGameId,
         resolvedGameName: outcome.resolvedGameName,
         globalSearch: outcome.globalSearch,
+        gameUnmatched: outcome.gameUnmatched,
         updatedAt: Date.now(),
       };
       // Recargar instalados: puede haber cambiado desde fuera (p. ej. carpeta del juego)

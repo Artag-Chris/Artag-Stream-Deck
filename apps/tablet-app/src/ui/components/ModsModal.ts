@@ -582,10 +582,18 @@ export class ModsModalController {
       this.setStatus(`Error al buscar: ${search.error || 'desconocido'}`, 'is-error', false);
       return;
     }
+    if (search.gameUnmatched) {
+      this.setStatus(
+        `No hay una ficha exacta de "${this.gameName}" en GameBanana. Para evitar mods de otros juegos, no se muestran resultados globales.`,
+        'is-empty',
+        false
+      );
+      return;
+    }
     const count = search.results.length;
     const base = search.resolvedGameName
       ? `Juego en GameBanana: ${search.resolvedGameName}`
-      : `Sin ficha exacta del juego en GameBanana; resultados globales`;
+      : 'Juego verificado en GameBanana';
     if (count === 0) {
       const q = search.query ? ` para "${search.query}"` : '';
       this.setStatus(`No se encontraron mods${q}. ${base}`, 'is-empty', false);

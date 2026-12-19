@@ -3,6 +3,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import type { ClientToServerMessage, ServerToClientMessage } from '@artag/contracts';
 import type { DeckUseCases } from '../../../../domain/ports/in/DeckUseCases.js';
 import type { AuthPort, PairedDevice } from '../../../../domain/ports/out/AuthPort.js';
+import type { ScreenshotPort } from '../../../../domain/ports/out/ScreenshotPort.js';
 import type { BrowserBridgeAdapter } from '../../out/browser/BrowserBridgeAdapter.js';
 
 const ALLOWED_ORIGINS = new Set([
@@ -79,7 +80,8 @@ export class WebSocketGateway {
     private readonly auth: AuthPort,
     private readonly serverVersion = '2.2.0',
     private readonly bootMode = false,
-    private readonly onHandoffRequest?: () => void
+    private readonly onHandoffRequest?: () => void,
+    private readonly screenshotPort?: ScreenshotPort
   ) {
     this.httpServer = http.createServer((req, res) => {
       void this.handleHttp(req, res);
@@ -311,6 +313,52 @@ export class WebSocketGateway {
         modules: this.useCases.listModules(),
         states: this.useCases.getAllStates(),
       });
+      return;
+    }
+
+    // Capturas de pantalla del PC: lista y descarga autenticada para vista previa en el dispositivo
+    if (req.method === 'GET' && urlPath === '/api/screenshots') {
+      if (!this.isHttpAuthorized(req, parsedUrl)) {
+        this.sendJson(res, 401, { ok: false, error: 'No autorizado' });
+        return;
+      }
+      if (!this.screenshotPort) {
+        this.sendJson(res, 404, { ok: false, error: 'Capturas no disponibles' });
+        return;
+      }
+      const screenshots = await this.screenshotPort.list().catch(() => []);
+      this.sendJson(res, 200, { ok: true, screenshots });
+      return;
+    }
+
+    if (req.method === 'GET' && urlPath.startsWith('/api/screenshots/')) {
+      if (!this.isHttpAuthorized(req, parsedUrl)) {
+        this.sendJson(res, 401, { ok: false, error: 'No autorizado' });
+        return;
+      }
+      if (!this.screenshotPort) {
+        this.sendJson(res, 404, { ok: false, error: 'Capturas no disponibles' });
+        return;
+      }
+      let id = '';
+      try {
+        id = decodeURIComponent(urlPath.slice('/api/screenshots/'.length));
+      } catch {
+        id = '';
+      }
+      const file = id ? await this.screenshotPort.read(id).catch(() => null) : null;
+      if (!file) {
+        this.sendJson(res, 404, { ok: false, error: 'Captura no encontrada' });
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': file.contentType,
+        'Content-Length': file.data.byteLength,
+        'Cache-Control': 'private, max-age=30',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Disposition': `inline; filename="${id.replace(/[^A-Za-z0-9._-]/g, '_')}"`,
+      });
+      res.end(Buffer.from(file.data));
       return;
     }
 
