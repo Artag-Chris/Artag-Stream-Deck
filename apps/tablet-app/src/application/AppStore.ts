@@ -1385,6 +1385,22 @@ export class AppStore {
     return res;
   }
 
+  /**
+   * Ejecuta una acción sin toast ni vibración (p. ej. eventos continuos de
+   * arrastre del escritorio remoto). Devuelve el resultado para poder mostrar
+   * el error en la vista que lo solicitó.
+   */
+  async triggerActionQuiet(
+    moduleId: string,
+    action: string,
+    payload?: Record<string, unknown>
+  ): Promise<ActionResult> {
+    if (this.state.connectionStatus !== 'connected') {
+      return { ok: false, error: 'Sin conexión con el PC' };
+    }
+    return this.client.executeAction(moduleId, action, payload);
+  }
+
   showToast(message: string, isError = false): void {
     if (this.toastTimer) clearTimeout(this.toastTimer);
     this.patch({

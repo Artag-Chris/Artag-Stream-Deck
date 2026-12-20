@@ -6703,3 +6703,314 @@ label.mods-result:has(input:checked) {
     padding: 5px 8px;
   }
 }
+
+/* ============================================================
+   REMOTE DESKTOP (System Utilities -> Escritorio)
+   ============================================================ */
+.desk-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10010;
+  background: rgba(2, 6, 23, 0.94);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  overscroll-behavior: contain;
+}
+
+.desk-shell {
+  width: min(1360px, 98vw, calc((96dvh - 150px) * 16 / 9));
+  height: auto;
+  max-height: 96dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 10px 12px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
+}
+
+.desk-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.desk-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.desk-title strong {
+  font-size: 0.95rem;
+}
+
+.desk-status {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.desk-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #f59e0b;
+  flex-shrink: 0;
+}
+
+.desk-dot.live {
+  background: #10b981;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.75);
+}
+
+.desk-dot.error {
+  background: #ef4444;
+}
+
+.desk-head-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.desk-head-actions .modal-btn {
+  padding: 7px 12px;
+  font-size: 0.8rem;
+}
+
+.desk-stage {
+  position: relative;
+  flex: 0 1 auto;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: calc(96dvh - 150px);
+  min-height: 0;
+  background: #020617;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+}
+
+.desk-frame {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
+  touch-action: none;
+  cursor: crosshair;
+  background: #020617;
+}
+
+.desk-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 20px;
+  font-size: 0.85rem;
+  color: #cbd5e1;
+  background: rgba(2, 6, 23, 0.82);
+  pointer-events: none;
+}
+
+.desk-placeholder.hidden {
+  display: none;
+}
+
+.desk-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.desk-hint {
+  font-size: 0.74rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.desk-tools {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.desk-tool-btn {
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 0.76rem;
+  line-height: 1.1;
+  cursor: pointer;
+  min-height: 34px;
+  touch-action: manipulation;
+}
+
+.desk-tool-btn:hover {
+  border-color: rgba(20, 184, 166, 0.6);
+}
+
+.desk-tool-btn:active {
+  transform: scale(0.97);
+  background: rgba(20, 184, 166, 0.18);
+}
+
+@media (max-width: 820px) {
+  .desk-overlay {
+    padding: 6px;
+  }
+
+  .desk-shell {
+    width: 100%;
+    max-width: 100%;
+    height: auto;
+    max-height: 96dvh;
+    padding: 8px;
+    gap: 6px;
+    border-radius: 14px;
+  }
+
+  .desk-head {
+    gap: 5px;
+  }
+
+  .desk-title strong {
+    font-size: 0.86rem;
+  }
+
+  .desk-status {
+    width: 100%;
+    order: 3;
+    font-size: 0.7rem;
+  }
+
+  .desk-head-actions .modal-btn {
+    padding: 6px 9px;
+    font-size: 0.74rem;
+  }
+
+  .desk-hint {
+    font-size: 0.68rem;
+  }
+
+  .desk-tools {
+    gap: 5px;
+  }
+
+  .desk-tool-btn {
+    padding: 6px 8px;
+    font-size: 0.72rem;
+    min-height: 36px;
+  }
+
+  .desk-placeholder {
+    font-size: 0.78rem;
+    padding: 14px;
+  }
+}
+
+@media (max-width: 560px) {
+  .desk-head-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .desk-head-actions .modal-btn {
+    flex: 1 1 auto;
+    text-align: center;
+  }
+
+  .desk-tools {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .desk-tool-btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .desk-overlay {
+    padding: 4px;
+  }
+
+  .desk-shell {
+    width: min(98vw, calc((98dvh - 112px) * 16 / 9));
+    height: auto;
+    max-height: 98dvh;
+    padding: 6px 8px;
+    gap: 4px;
+    border-radius: 12px;
+  }
+
+  .desk-stage {
+    max-height: calc(98dvh - 112px);
+  }
+
+  .desk-head {
+    flex-wrap: nowrap;
+  }
+
+  .desk-status {
+    display: none;
+  }
+
+  .desk-title strong {
+    font-size: 0.8rem;
+  }
+
+  .desk-head-actions .modal-btn {
+    padding: 5px 8px;
+    font-size: 0.7rem;
+  }
+
+  .desk-hint {
+    display: none;
+  }
+
+  .desk-foot {
+    gap: 4px;
+  }
+
+  .desk-tools {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+
+  .desk-tool-btn {
+    padding: 4px 8px;
+    font-size: 0.68rem;
+    min-height: 28px;
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+}

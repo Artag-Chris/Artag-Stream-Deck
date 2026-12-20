@@ -31,7 +31,7 @@ function localAppDataDir(): string {
  * Busca ffmpeg en: opción explícita > variable ARTAG_FFMPEG_PATH > PATH ("ffmpeg")
  * > enlace de WinGet (donde suele instalarlo `winget install Gyan.FFmpeg`).
  */
-function resolveFfmpegBinary(explicit?: string): string {
+export function resolveFfmpegBinary(explicit?: string): string {
   const candidates = [
     explicit,
     process.env.ARTAG_FFMPEG_PATH,

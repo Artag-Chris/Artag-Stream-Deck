@@ -13,6 +13,7 @@ export type SystemActionType =
   | 'screenshot'
   | 'screenshots_list'
   | 'open_screenshots_folder'
+  | 'desktop_input'
   | 'minimize_all'
   | 'close_active_window'
   | 'privacy_mode'
@@ -110,6 +111,35 @@ export interface ScreenshotInfo {
   width: number;
   height: number;
   sizeBytes: number;
+}
+
+/**
+ * Acciones de entrada del escritorio remoto. Las coordenadas `x`/`y` son
+ * normalizadas (0..1) respecto a la pantalla del PC, de modo que el cliente
+ * no necesita conocer la resolución real ni el escalado.
+ */
+export type DesktopInputType =
+  | 'move'
+  | 'down'
+  | 'up'
+  | 'click'
+  | 'rightclick'
+  | 'doubleclick'
+  | 'scroll'
+  | 'key'
+  | 'text';
+
+export interface DesktopInputPayload {
+  type: DesktopInputType;
+  x?: number;
+  y?: number;
+  button?: 'left' | 'right';
+  /** Delta de rueda (120 = una muesca hacia arriba, -120 hacia abajo, etc.) */
+  delta?: number;
+  /** Tecla lógica soportada: enter, esc, tab, backspace, delete, f2, f5, ctrl_a... */
+  key?: string;
+  /** Texto a escribir en el PC */
+  text?: string;
 }
 
 export interface SystemState {

@@ -4,6 +4,7 @@ import type { ClientToServerMessage, ServerToClientMessage } from '@artag/contra
 import type { DeckUseCases } from '../../../../domain/ports/in/DeckUseCases.js';
 import type { AuthPort, PairedDevice } from '../../../../domain/ports/out/AuthPort.js';
 import type { ScreenshotPort } from '../../../../domain/ports/out/ScreenshotPort.js';
+import type { RemoteDesktopPort } from '../../../../domain/ports/out/RemoteDesktopPort.js';
 import type { BrowserBridgeAdapter } from '../../out/browser/BrowserBridgeAdapter.js';
 
 const ALLOWED_ORIGINS = new Set([
@@ -81,7 +82,8 @@ export class WebSocketGateway {
     private readonly serverVersion = '2.2.0',
     private readonly bootMode = false,
     private readonly onHandoffRequest?: () => void,
-    private readonly screenshotPort?: ScreenshotPort
+    private readonly screenshotPort?: ScreenshotPort,
+    private readonly remoteDesktopPort?: RemoteDesktopPort
   ) {
     this.httpServer = http.createServer((req, res) => {
       void this.handleHttp(req, res);
@@ -359,6 +361,36 @@ export class WebSocketGateway {
         'Content-Disposition': `inline; filename="${id.replace(/[^A-Za-z0-9._-]/g, '_')}"`,
       });
       res.end(Buffer.from(file.data));
+      return;
+    }
+
+    // Escritorio remoto: fotograma JPEG en vivo del escritorio del PC (requiere auth)
+    if (req.method === 'GET' && urlPath === '/api/desktop/frame') {
+      if (!this.isHttpAuthorized(req, parsedUrl)) {
+        this.sendJson(res, 401, { ok: false, error: 'No autorizado' });
+        return;
+      }
+      if (!this.remoteDesktopPort) {
+        this.sendJson(res, 404, { ok: false, error: 'Escritorio remoto no disponible' });
+        return;
+      }
+      try {
+        const frame = await this.remoteDesktopPort.getFrame();
+        res.writeHead(200, {
+          'Content-Type': frame.contentType,
+          'Content-Length': frame.data.byteLength,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Desktop-Width': String(frame.width),
+          'X-Desktop-Height': String(frame.height),
+        });
+        res.end(Buffer.from(frame.data));
+      } catch (err) {
+        this.sendJson(res, 503, {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Escritorio del PC no disponible',
+        });
+      }
       return;
     }
 

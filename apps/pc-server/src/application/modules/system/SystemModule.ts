@@ -13,6 +13,7 @@ import type { BrowserBridgePort } from '../../../domain/ports/out/BrowserBridgeP
 import type { WindowControlPort } from '../../../domain/ports/out/WindowControlPort.js';
 import type { FileSystemPort } from '../../../domain/ports/out/FileSystemPort.js';
 import type { ScreenshotPort } from '../../../domain/ports/out/ScreenshotPort.js';
+import type { RemoteDesktopPort } from '../../../domain/ports/out/RemoteDesktopPort.js';
 
 export type ActiveGameResolver = () => { name: string; source: 'steam' | 'recomp' } | null;
 
@@ -39,6 +40,7 @@ export class SystemModule implements DeckModulePort {
       'screenshot',
       'screenshots_list',
       'open_screenshots_folder',
+      'desktop_input',
       'minimize_all',
       'close_active_window',
       'privacy_mode',
@@ -83,7 +85,8 @@ export class SystemModule implements DeckModulePort {
     enableAutoPoll = true,
     private readonly windowControl?: WindowControlPort,
     private readonly fileSystem?: FileSystemPort,
-    private readonly screenshotPort?: ScreenshotPort
+    private readonly screenshotPort?: ScreenshotPort,
+    private readonly remoteDesktop?: RemoteDesktopPort
   ) {
     if (enableAutoPoll) {
       this.refreshAll().catch(() => {});
@@ -110,6 +113,7 @@ export class SystemModule implements DeckModulePort {
       this.pollTimer = null;
     }
     this.hardwareMonitor.dispose();
+    this.remoteDesktop?.dispose();
   }
 
   private patchState(partial: Partial<SystemState>): void {
@@ -290,6 +294,80 @@ export class SystemModule implements DeckModulePort {
         }
         await this.screenshotPort.openFolder();
         return { ok: true, message: 'Carpeta de capturas abierta en el PC' };
+      }
+
+      case 'desktop_input': {
+        if (!this.remoteDesktop) {
+          return { ok: false, error: 'El control del escritorio no está disponible en este PC' };
+        }
+        const type = typeof payload.type === 'string' ? payload.type : '';
+        const rawX = payload.x;
+        const rawY = payload.y;
+        const hasCoords =
+          typeof rawX === 'number' &&
+          typeof rawY === 'number' &&
+          Number.isFinite(rawX) &&
+          Number.isFinite(rawY);
+        const nx = hasCoords ? Math.max(0, Math.min(1, rawX)) : 0;
+        const ny = hasCoords ? Math.max(0, Math.min(1, rawY)) : 0;
+        try {
+          switch (type) {
+            case 'move':
+              if (!hasCoords) return { ok: false, error: 'Faltan coordenadas para mover el puntero' };
+              await this.remoteDesktop.movePointer(nx, ny);
+              return { ok: true };
+            case 'down':
+            case 'up': {
+              if (!hasCoords) return { ok: false, error: 'Faltan coordenadas del puntero' };
+              const button = payload.button === 'right' ? 'right' : 'left';
+              await this.remoteDesktop.pointerButton(button, type === 'down', nx, ny);
+              return { ok: true };
+            }
+            case 'click':
+            case 'rightclick': {
+              if (!hasCoords) return { ok: false, error: 'Faltan coordenadas para el clic' };
+              const button =
+                type === 'rightclick' || payload.button === 'right' ? 'right' : 'left';
+              await this.remoteDesktop.click(button, nx, ny);
+              return { ok: true };
+            }
+            case 'doubleclick':
+              if (!hasCoords) return { ok: false, error: 'Faltan coordenadas para el doble clic' };
+              await this.remoteDesktop.doubleClick(nx, ny);
+              return { ok: true };
+            case 'scroll': {
+              if (!hasCoords) return { ok: false, error: 'Faltan coordenadas para la rueda' };
+              const delta = Number(payload.delta);
+              if (!Number.isFinite(delta) || delta === 0) {
+                return { ok: false, error: 'Delta de rueda inválido' };
+              }
+              await this.remoteDesktop.scroll(nx, ny, delta);
+              return { ok: true };
+            }
+            case 'key': {
+              const key = typeof payload.key === 'string' ? payload.key : '';
+              if (!key) return { ok: false, error: 'Falta la tecla a pulsar' };
+              await this.remoteDesktop.pressKey(key);
+              return { ok: true };
+            }
+            case 'text': {
+              const text = typeof payload.text === 'string' ? payload.text : '';
+              if (!text) return { ok: false, error: 'Falta el texto a escribir' };
+              await this.remoteDesktop.typeText(text);
+              return { ok: true };
+            }
+            default:
+              return {
+                ok: false,
+                error: `Acción de escritorio no soportada: ${type || 'desconocida'}`,
+              };
+          }
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : 'No se pudo controlar el escritorio',
+          };
+        }
       }
 
       case 'minimize_all':

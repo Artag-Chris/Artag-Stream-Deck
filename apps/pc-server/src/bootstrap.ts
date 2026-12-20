@@ -19,6 +19,7 @@ import { WindowsSystemAdapter } from './infrastructure/adapters/out/system/Windo
 import { WindowsHardwareAdapter } from './infrastructure/adapters/out/system/WindowsHardwareAdapter.js';
 import { WindowsFileSystemAdapter } from './infrastructure/adapters/out/system/WindowsFileSystemAdapter.js';
 import { LocalScreenshotAdapter } from './infrastructure/adapters/out/system/LocalScreenshotAdapter.js';
+import { LocalRemoteDesktopAdapter } from './infrastructure/adapters/out/system/LocalRemoteDesktopAdapter.js';
 import { LocalAntigravityAdapter } from './infrastructure/adapters/out/antigravity/LocalAntigravityAdapter.js';
 import { LocalCamerasAdapter } from './infrastructure/adapters/out/cameras/LocalCamerasAdapter.js';
 import { LocalMacrosAdapter } from './infrastructure/adapters/out/macros/LocalMacrosAdapter.js';
@@ -61,6 +62,7 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
   const hardwareMonitor = new WindowsHardwareAdapter();
   const fileSystem = new WindowsFileSystemAdapter();
   const screenshotPort = new LocalScreenshotAdapter();
+  const remoteDesktopPort = new LocalRemoteDesktopAdapter();
   const antigravityAdapter = new LocalAntigravityAdapter();
   const camerasAdapter = new LocalCamerasAdapter();
   const macrosAdapter = new LocalMacrosAdapter();
@@ -102,7 +104,8 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
     true,
     windowControl,
     fileSystem,
-    screenshotPort
+    screenshotPort,
+    remoteDesktopPort
   );
   modules.push(systemModule);
 
@@ -127,7 +130,8 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
     '2.2.0',
     bootMode,
     options.onHandoffRequest,
-    screenshotPort
+    screenshotPort,
+    remoteDesktopPort
   );
 
   return {

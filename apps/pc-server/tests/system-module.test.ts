@@ -5,6 +5,7 @@ import type { SystemControlPort } from '../src/domain/ports/out/SystemControlPor
 import type { HardwareMonitorPort } from '../src/domain/ports/out/HardwareMonitorPort.js';
 import type { BrowserBridgePort } from '../src/domain/ports/out/BrowserBridgePort.js';
 import type { ScreenshotFile, ScreenshotPort } from '../src/domain/ports/out/ScreenshotPort.js';
+import type { RemoteDesktopPort } from '../src/domain/ports/out/RemoteDesktopPort.js';
 import type { ScreenshotInfo } from '@artag/contracts';
 
 function createSystemMocks() {
@@ -151,7 +152,56 @@ function createSystemMocks() {
     },
   };
 
-  return { calls, systemControl, hardwareMonitor, browserBridge, screenshotPort, folderOpened: () => folderOpened };
+  let remoteDesktopDisposed = 0;
+  const remoteDesktop: RemoteDesktopPort = {
+    async getFrame() {
+      return {
+        data: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+        contentType: 'image/jpeg',
+        width: 1024,
+        height: 576,
+        capturedAt: 1_700_000_000_000,
+      };
+    },
+    async movePointer(nx, ny) {
+      calls.push(`desktop:move:${nx}:${ny}`);
+    },
+    async pointerButton(button, down, nx, ny) {
+      calls.push(`desktop:button:${button}:${down}:${nx}:${ny}`);
+    },
+    async click(button, nx, ny) {
+      calls.push(`desktop:click:${button}:${nx}:${ny}`);
+    },
+    async doubleClick(nx, ny) {
+      calls.push(`desktop:double:${nx}:${ny}`);
+    },
+    async scroll(nx, ny, delta) {
+      calls.push(`desktop:scroll:${nx}:${ny}:${delta}`);
+    },
+    async typeText(text) {
+      calls.push(`desktop:text:${text}`);
+    },
+    async pressKey(key) {
+      if (!['enter', 'ctrl_a', 'ctrl_v'].includes(key)) {
+        throw new Error(`Tecla no soportada: ${key}`);
+      }
+      calls.push(`desktop:key:${key}`);
+    },
+    dispose() {
+      remoteDesktopDisposed += 1;
+    },
+  };
+
+  return {
+    calls,
+    systemControl,
+    hardwareMonitor,
+    browserBridge,
+    screenshotPort,
+    folderOpened: () => folderOpened,
+    remoteDesktop,
+    remoteDesktopDisposed: () => remoteDesktopDisposed,
+  };
 }
 
 test('SystemModule loads specs, hardware metrics, gaming HUD, and controls audio/privacy/shutdown', async () => {
@@ -241,4 +291,75 @@ test('SystemModule reports a clear error when screenshot support is missing', as
   assert.match(res.error || '', /captura/i);
   const listRes = await mod.executeAction('screenshots_list');
   assert.equal(listRes.ok, false);
+  const deskRes = await mod.executeAction('desktop_input', { type: 'click', x: 0.5, y: 0.5 });
+  assert.equal(deskRes.ok, false);
+  assert.match(deskRes.error || '', /escritorio/i);
+});
+
+test('SystemModule drives remote desktop pointer, scroll, keyboard and text input', async () => {
+  const { calls, systemControl, hardwareMonitor, browserBridge, remoteDesktop, remoteDesktopDisposed } =
+    createSystemMocks();
+  const mod = new SystemModule(
+    systemControl,
+    hardwareMonitor,
+    browserBridge,
+    () => null,
+    false,
+    undefined,
+    undefined,
+    undefined,
+    remoteDesktop
+  );
+
+  assert.ok(mod.descriptor.capabilities.includes('desktop_input'));
+
+  const frame = await remoteDesktop.getFrame();
+  assert.equal(frame.contentType, 'image/jpeg');
+  assert.equal(frame.width, 1024);
+
+  assert.equal((await mod.executeAction('desktop_input', { type: 'move', x: 0.25, y: 0.75 })).ok, true);
+  // Las coordenadas se limitan a 0..1
+  assert.equal((await mod.executeAction('desktop_input', { type: 'move', x: 2, y: -1 })).ok, true);
+  assert.ok(calls.includes('desktop:move:0.25:0.75'));
+  assert.ok(calls.includes('desktop:move:1:0'));
+
+  assert.equal((await mod.executeAction('desktop_input', { type: 'click', x: 0.1, y: 0.2 })).ok, true);
+  assert.equal(
+    (await mod.executeAction('desktop_input', { type: 'click', button: 'right', x: 0.1, y: 0.2 })).ok,
+    true
+  );
+  assert.equal((await mod.executeAction('desktop_input', { type: 'rightclick', x: 0.3, y: 0.4 })).ok, true);
+  assert.equal((await mod.executeAction('desktop_input', { type: 'doubleclick', x: 0.3, y: 0.4 })).ok, true);
+  assert.equal((await mod.executeAction('desktop_input', { type: 'down', x: 0.5, y: 0.5 })).ok, true);
+  assert.equal((await mod.executeAction('desktop_input', { type: 'up', x: 0.6, y: 0.6 })).ok, true);
+  assert.equal((await mod.executeAction('desktop_input', { type: 'scroll', x: 0.5, y: 0.5, delta: -120 })).ok, true);
+  assert.equal((await mod.executeAction('desktop_input', { type: 'key', key: 'enter' })).ok, true);
+  assert.equal((await mod.executeAction('desktop_input', { type: 'text', text: 'hola' })).ok, true);
+
+  assert.ok(calls.includes('desktop:click:left:0.1:0.2'));
+  assert.ok(calls.includes('desktop:click:right:0.1:0.2'));
+  assert.ok(calls.includes('desktop:click:right:0.3:0.4'));
+  assert.ok(calls.includes('desktop:double:0.3:0.4'));
+  assert.ok(calls.includes('desktop:button:left:true:0.5:0.5'));
+  assert.ok(calls.includes('desktop:button:left:false:0.6:0.6'));
+  assert.ok(calls.includes('desktop:scroll:0.5:0.5:-120'));
+  assert.ok(calls.includes('desktop:key:enter'));
+  assert.ok(calls.includes('desktop:text:hola'));
+
+  // Validaciones de payload
+  assert.equal((await mod.executeAction('desktop_input', { type: 'click', x: 'a', y: 0.5 })).ok, false);
+  assert.equal((await mod.executeAction('desktop_input', { type: 'move' })).ok, false);
+  assert.equal((await mod.executeAction('desktop_input', { type: 'scroll', x: 0.5, y: 0.5, delta: 0 })).ok, false);
+  assert.equal((await mod.executeAction('desktop_input', { type: 'key' })).ok, false);
+  assert.equal((await mod.executeAction('desktop_input', { type: 'key', key: 'nope' })).ok, false);
+  assert.equal((await mod.executeAction('desktop_input', { type: 'text' })).ok, false);
+  assert.equal((await mod.executeAction('desktop_input', { type: 'desconocida' })).ok, false);
+
+  // Minimizar todo sigue disponible para el botón Escritorio
+  const min = await mod.executeAction('minimize_all');
+  assert.equal(min.ok, true);
+  assert.ok(calls.includes('minimizeAll'));
+
+  mod.dispose();
+  assert.equal(remoteDesktopDisposed(), 1);
 });
