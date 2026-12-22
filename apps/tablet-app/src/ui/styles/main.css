@@ -8955,3 +8955,13 @@ label.mods-result:has(input:checked) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.share-storage-meta {
+  font-size: clamp(0.68rem, 1.3vw, 0.78rem);
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.share-card.warn {
+  border-color: rgba(245, 158, 11, 0.65);
+  background: rgba(120, 53, 15, 0.22);
+}

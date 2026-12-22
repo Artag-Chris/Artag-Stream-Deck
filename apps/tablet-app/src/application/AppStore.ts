@@ -72,6 +72,7 @@ export interface ArtagNativeBridge {
   sendLocalWol?: (mac: string) => boolean;
   shareText?: (title: string, text: string) => boolean;
   openExternalUrl?: (url: string) => boolean;
+  consumeSharedIntent?: () => string;
 }
 
 export function getNativeBridge(): ArtagNativeBridge | null {

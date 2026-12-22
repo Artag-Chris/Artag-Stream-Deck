@@ -137,6 +137,19 @@ export class ShareViewController {
             </div>
             <div class="share-devices-list" id="shareDevicesList"></div>
           </section>
+
+          <section class="share-card" id="shareStorageCard">
+            <div class="obs-card-head">
+              <h2>Almacenamiento Hub (RustFS)</h2>
+              <span class="obs-pill" id="shareStorageQuotaPill">0 / 120 GB</span>
+            </div>
+            <div class="share-progress-bar">
+              <div class="share-progress-fill" id="shareStorageBarFill" style="width:0%"></div>
+            </div>
+            <div class="share-storage-meta" id="shareStorageMeta">
+              TTL automático: 4 días • Máx por archivo: 10 GB
+            </div>
+          </section>
         </div>
 
         <div class="share-col">
@@ -477,10 +490,28 @@ export class ShareViewController {
     }
 
     const storagePill = this.root.querySelector('#shareStoragePill');
-    if (storagePill && sh.storage) {
-      const usedGb = (sh.storage.usedBytes / 1024 ** 3).toFixed(2);
-      const quotaGb = Math.round(sh.storage.quotaBytes / 1024 ** 3);
-      storagePill.textContent = `${usedGb}/${quotaGb} GB • ${sh.storage.ttlDays}d`;
+    const storageQuotaPill = this.root.querySelector('#shareStorageQuotaPill');
+    const storageBarFill = this.root.querySelector<HTMLElement>('#shareStorageBarFill');
+    const storageMeta = this.root.querySelector('#shareStorageMeta');
+    const storageCard = this.root.querySelector<HTMLElement>('#shareStorageCard');
+    if (sh.storage) {
+      const usedGb = sh.storage.usedBytes / 1024 ** 3;
+      const quotaGb = Math.max(1, sh.storage.quotaBytes / 1024 ** 3);
+      const pct = Math.min(100, Math.round((usedGb / quotaGb) * 100));
+      const label = `${usedGb.toFixed(2)} / ${Math.round(quotaGb)} GB`;
+      if (storagePill) storagePill.textContent = `${usedGb.toFixed(2)}/${Math.round(quotaGb)} GB • ${sh.storage.ttlDays}d`;
+      if (storageQuotaPill) storageQuotaPill.textContent = `${label} (${pct}%)`;
+      if (storageBarFill) {
+        storageBarFill.style.width = `${pct}%`;
+        storageBarFill.style.background = sh.storage.poolWarning
+          ? 'linear-gradient(90deg, #f59e0b, #ef4444)'
+          : 'linear-gradient(90deg, #38bdf8, #0ea5e9)';
+      }
+      if (storageMeta) {
+        const warn = sh.storage.poolWarning ? ' • ⚠️ Alerta: disco > 85%' : '';
+        storageMeta.textContent = `${sh.storage.objectCount} archivos • TTL ${sh.storage.ttlDays} días • Máx ${(sh.storage.maxFileBytes / 1024 ** 3).toFixed(0)} GB${warn}`;
+      }
+      if (storageCard) storageCard.classList.toggle('warn', Boolean(sh.storage.poolWarning));
     }
 
     const devicesPill = this.root.querySelector('#shareDevicesCountPill');

@@ -13,16 +13,48 @@ import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
     private static final int REQ_POST_NOTIF = 4201;
+    private String pendingSharedText = null;
+    private String pendingSharedTitle = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
         DeckAlertService.ensureChannels(this);
+        captureShareIntent(getIntent());
 
         if (getBridge() != null && getBridge().getWebView() != null) {
             getBridge().getWebView().addJavascriptInterface(new NativeBridge(), "ArtagNative");
         }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (captureShareIntent(intent) && getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().post(() ->
+                getBridge().getWebView().evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('artag-shared-intent'));", null
+                )
+            );
+        }
+    }
+
+    private boolean captureShareIntent(Intent intent) {
+        if (intent == null) return false;
+        String action = intent.getAction();
+        String type = intent.getType();
+        if (Intent.ACTION_SEND.equals(action) && type != null && type.startsWith("text/")) {
+            String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+            if (text != null && !text.trim().isEmpty()) {
+                pendingSharedText = text.trim();
+                String subj = intent.getStringExtra(Intent.EXTRA_SUBJECT);
+                pendingSharedTitle = subj != null ? subj.trim() : "";
+                return true;
+            }
+        }
+        return false;
     }
 
     private class NativeBridge {
@@ -43,6 +75,23 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void notifyTaskDone(String title, String body) {
             DeckAlertService.showTaskNotification(MainActivity.this, title, body);
+        }
+
+        @JavascriptInterface
+        public String consumeSharedIntent() {
+            if (pendingSharedText == null || pendingSharedText.isEmpty()) return "";
+            String text = pendingSharedText;
+            String title = pendingSharedTitle == null ? "" : pendingSharedTitle;
+            pendingSharedText = null;
+            pendingSharedTitle = null;
+            try {
+                org.json.JSONObject obj = new org.json.JSONObject();
+                obj.put("title", title);
+                obj.put("text", text);
+                return obj.toString();
+            } catch (Exception e) {
+                return "";
+            }
         }
 
         @JavascriptInterface

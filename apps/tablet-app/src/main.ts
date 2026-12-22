@@ -556,3 +556,29 @@ agPromptCloseBtn.addEventListener('click', () => {
 store.subscribe(render);
 render();
 store.start();
+
+// Android Share Intent ("Compartir → Artag Stream Deck")
+function checkAndroidSharedIntent(): void {
+  const native = (window as unknown as { ArtagNative?: { consumeSharedIntent?: () => string } }).ArtagNative;
+  if (!native?.consumeSharedIntent) return;
+  const raw = native.consumeSharedIntent();
+  if (!raw) return;
+  try {
+    const payload = JSON.parse(raw) as { title?: string; text?: string };
+    if (!payload.text) return;
+    void store.openModule('share').then(() => {
+      setTimeout(() => {
+        const titleEl = document.getElementById('shareTitleInput') as HTMLInputElement | null;
+        const textEl = document.getElementById('shareTextInput') as HTMLTextAreaElement | null;
+        if (titleEl && payload.title) titleEl.value = payload.title;
+        if (textEl && payload.text) textEl.value = payload.text;
+        textEl?.focus();
+      }, 200);
+    });
+  } catch {
+    // ignore malformed intent payload
+  }
+}
+
+window.addEventListener('artag-shared-intent', checkAndroidSharedIntent);
+setTimeout(checkAndroidSharedIntent, 600);
