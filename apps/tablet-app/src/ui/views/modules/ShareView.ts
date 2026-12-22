@@ -300,6 +300,10 @@ export class ShareViewController {
     this.update(store);
   }
 
+  uploadExternalFile(file: File): void {
+    this.uploadDeviceFile(file);
+  }
+
   private uploadDeviceFile(file: File): void {
     const ep = this.store?.getActiveHttpEndpoint();
     if (!ep?.baseUrl || !this.root) return;

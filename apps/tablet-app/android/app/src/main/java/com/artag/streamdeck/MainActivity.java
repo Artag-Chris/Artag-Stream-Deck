@@ -15,6 +15,9 @@ public class MainActivity extends BridgeActivity {
     private static final int REQ_POST_NOTIF = 4201;
     private String pendingSharedText = null;
     private String pendingSharedTitle = null;
+    private java.io.File pendingSharedFile = null;
+    private String pendingSharedFileName = null;
+    private String pendingSharedFileMime = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -45,7 +48,43 @@ public class MainActivity extends BridgeActivity {
         if (intent == null) return false;
         String action = intent.getAction();
         String type = intent.getType();
-        if (Intent.ACTION_SEND.equals(action) && type != null && type.startsWith("text/")) {
+        if (!Intent.ACTION_SEND.equals(action)) return false;
+
+        // 1. File / Image stream (Gallery, WhatsApp, Files)
+        android.net.Uri streamUri = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            ? intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri.class)
+            : intent.getParcelableExtra(Intent.EXTRA_STREAM);
+        if (streamUri != null) {
+            try {
+                String mime = type != null ? type : getContentResolver().getType(streamUri);
+                if (mime == null || mime.trim().isEmpty()) mime = "application/octet-stream";
+                String name = resolveDisplayName(streamUri);
+                if (name == null || name.trim().isEmpty()) {
+                    String ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime);
+                    name = "shared_" + System.currentTimeMillis() + (ext != null ? "." + ext : ".bin");
+                }
+                name = name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]+", "_").trim();
+                java.io.File outDir = new java.io.File(getCacheDir(), "shared_inbox");
+                if (!outDir.exists()) outDir.mkdirs();
+                java.io.File outFile = new java.io.File(outDir, name);
+                try (java.io.InputStream in = getContentResolver().openInputStream(streamUri);
+                     java.io.FileOutputStream out = new java.io.FileOutputStream(outFile)) {
+                    if (in == null) return false;
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                }
+                pendingSharedFile = outFile;
+                pendingSharedFileName = name;
+                pendingSharedFileMime = mime;
+                return true;
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+
+        // 2. Plain text / URL
+        if (type != null && type.startsWith("text/")) {
             String text = intent.getStringExtra(Intent.EXTRA_TEXT);
             if (text != null && !text.trim().isEmpty()) {
                 pendingSharedText = text.trim();
@@ -55,6 +94,18 @@ public class MainActivity extends BridgeActivity {
             }
         }
         return false;
+    }
+
+    private String resolveDisplayName(android.net.Uri uri) {
+        try (android.database.Cursor cursor = getContentResolver().query(
+            uri, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null
+        )) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) return cursor.getString(idx);
+            }
+        } catch (Exception ignored) {}
+        return uri.getLastPathSegment();
     }
 
     private class NativeBridge {
@@ -92,6 +143,47 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception e) {
                 return "";
             }
+        }
+
+        @JavascriptInterface
+        public String getPendingSharedFile() {
+            if (pendingSharedFile == null || !pendingSharedFile.exists()) return "";
+            try {
+                org.json.JSONObject obj = new org.json.JSONObject();
+                obj.put("name", pendingSharedFileName == null ? pendingSharedFile.getName() : pendingSharedFileName);
+                obj.put("mime", pendingSharedFileMime == null ? "application/octet-stream" : pendingSharedFileMime);
+                obj.put("size", pendingSharedFile.length());
+                return obj.toString();
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public String readPendingSharedFileChunk(int offset, int length) {
+            if (pendingSharedFile == null || !pendingSharedFile.exists()) return "";
+            try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(pendingSharedFile, "r")) {
+                if (offset < 0 || offset >= raf.length()) return "";
+                int toRead = (int) Math.min(length, raf.length() - offset);
+                byte[] buf = new byte[toRead];
+                raf.seek(offset);
+                raf.readFully(buf);
+                return android.util.Base64.encodeToString(buf, android.util.Base64.NO_WRAP);
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public void clearPendingSharedFile() {
+            try {
+                if (pendingSharedFile != null && pendingSharedFile.exists()) {
+                    pendingSharedFile.delete();
+                }
+            } catch (Exception ignored) {}
+            pendingSharedFile = null;
+            pendingSharedFileName = null;
+            pendingSharedFileMime = null;
         }
 
         @JavascriptInterface

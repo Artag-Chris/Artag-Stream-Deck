@@ -557,11 +557,52 @@ store.subscribe(render);
 render();
 store.start();
 
-// Android Share Intent ("Compartir → Artag Stream Deck")
+// Android Share Intent ("Compartir → Artag Stream Deck": texto, enlaces, fotos y archivos)
 function checkAndroidSharedIntent(): void {
-  const native = (window as unknown as { ArtagNative?: { consumeSharedIntent?: () => string } }).ArtagNative;
-  if (!native?.consumeSharedIntent) return;
-  const raw = native.consumeSharedIntent();
+  const native = (window as unknown as {
+    ArtagNative?: {
+      consumeSharedIntent?: () => string;
+      getPendingSharedFile?: () => string;
+      readPendingSharedFileChunk?: (offset: number, length: number) => string;
+      clearPendingSharedFile?: () => void;
+    };
+  }).ArtagNative;
+  if (!native) return;
+
+  // 1. Shared image / file
+  const rawFile = native.getPendingSharedFile?.() || '';
+  if (rawFile && native.readPendingSharedFileChunk) {
+    try {
+      const meta = JSON.parse(rawFile) as { name?: string; mime?: string; size?: number };
+      const size = Number(meta.size ?? 0);
+      if (size > 0 && size <= 64 * 1024 * 1024) {
+        const chunkSize = 512 * 1024;
+        const parts: BlobPart[] = [];
+        for (let offset = 0; offset < size; offset += chunkSize) {
+          const b64 = native.readPendingSharedFileChunk(offset, chunkSize);
+          if (!b64) break;
+          const bin = atob(b64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          parts.push(bytes);
+        }
+        native.clearPendingSharedFile?.();
+        const file = new File(parts, meta.name || 'archivo', {
+          type: meta.mime || 'application/octet-stream',
+        });
+        void store.openModule('share').then(() => {
+          setTimeout(() => shareView.uploadExternalFile(file), 250);
+        });
+        return;
+      }
+      native.clearPendingSharedFile?.();
+    } catch {
+      native.clearPendingSharedFile?.();
+    }
+  }
+
+  // 2. Shared plain text / URL
+  const raw = native.consumeSharedIntent?.() || '';
   if (!raw) return;
   try {
     const payload = JSON.parse(raw) as { title?: string; text?: string };

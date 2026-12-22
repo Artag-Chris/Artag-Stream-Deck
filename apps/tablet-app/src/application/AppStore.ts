@@ -73,6 +73,9 @@ export interface ArtagNativeBridge {
   shareText?: (title: string, text: string) => boolean;
   openExternalUrl?: (url: string) => boolean;
   consumeSharedIntent?: () => string;
+  getPendingSharedFile?: () => string;
+  readPendingSharedFileChunk?: (offset: number, length: number) => string;
+  clearPendingSharedFile?: () => void;
 }
 
 export function getNativeBridge(): ArtagNativeBridge | null {
