@@ -938,7 +938,7 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
       runState = 'running';
     } else if (!activeLookupOk) {
       const live = this.liveStatus.get(id);
-      if (live && live.state === 'running' && Date.now() - live.at < 5000) runState = 'running';
+      if (live && live.state === 'running' && Date.now() - live.at < 90_000) runState = 'running';
     }
 
     const outcome =

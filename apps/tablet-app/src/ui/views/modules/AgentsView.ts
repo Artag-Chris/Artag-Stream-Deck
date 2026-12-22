@@ -146,6 +146,17 @@ export class AgentsViewController {
           </div>
         </div>
 
+        <div class="ag-pane-tabs" id="agPaneTabs" role="tablist">
+          <button type="button" class="ag-pane-tab" data-ag-pane="list" role="tab">
+            <span>💬 Hilos</span>
+            <span class="ag-pane-badge" id="agPaneRunningBadge" style="display:none;">0</span>
+          </button>
+          <button type="button" class="ag-pane-tab active" data-ag-pane="chat" role="tab">
+            <span>🤖 Chat</span>
+            <span class="ag-pane-dot" id="agPaneChatDot"></span>
+          </button>
+        </div>
+
         <div class="ag-chat-layout">
           <aside class="ag-sidebar">
             <div class="ag-filter-tabs">
@@ -180,7 +191,17 @@ export class AgentsViewController {
               </div>
             </div>
 
+            <div class="ag-run-banner" id="agRunBanner" style="display:none;">
+              <div class="ag-run-banner-info">
+                <span class="ag-run-pulse"></span>
+                <span id="agRunBannerText">⚡ Ejecutando tarea en el PC…</span>
+              </div>
+              <button type="button" class="ag-run-stop-btn" id="agRunStopBtn">⏹ Detener</button>
+            </div>
+
             <div class="ag-messages-scroll" id="agMessagesScroll"></div>
+
+            <div class="ag-echo-pill" id="agEchoPill" style="display:none;"></div>
 
             <div class="ag-inline-pending" id="agInlinePending" style="display:none;"></div>
 
@@ -299,6 +320,28 @@ export class AgentsViewController {
       });
     });
 
+    container.querySelector('#agRunStopBtn')?.addEventListener('click', () => {
+      const harness = this.getActiveHarness(store);
+      const ag = store.getAgentsState();
+      if (!harness || !ag.selectedConversationId) return;
+      void store.triggerAction('agents', 'interrupt', {
+        harnessId: harness.id,
+        id: ag.selectedConversationId,
+      });
+    });
+
+    const agViewRoot = container.querySelector<HTMLElement>('.ag-view');
+    if (agViewRoot && !agViewRoot.dataset.agPane) agViewRoot.dataset.agPane = 'chat';
+    container.querySelectorAll<HTMLButtonElement>('[data-ag-pane]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.agPane === 'list' ? 'list' : 'chat';
+        if (agViewRoot) agViewRoot.dataset.agPane = next;
+        container.querySelectorAll<HTMLButtonElement>('[data-ag-pane]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.agPane === next);
+        });
+      });
+    });
+
     container.querySelectorAll<HTMLButtonElement>('[data-ag-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.activeTab = (btn.dataset.agTab as AgTab) || 'all';
@@ -329,6 +372,15 @@ export class AgentsViewController {
       if (!prompt) return;
       const selectedId = store.getAgentsState().selectedConversationId;
       store.enqueueAgentPrompt(prompt, harness.id, selectedId || undefined);
+      const echo = container.querySelector<HTMLElement>('#agEchoPill');
+      if (echo) {
+        const preview = prompt.length > 90 ? `${prompt.slice(0, 90)}…` : prompt;
+        echo.textContent = `✓ Enviado: "${preview}"`;
+        echo.style.display = 'block';
+        setTimeout(() => {
+          echo.style.display = 'none';
+        }, 6000);
+      }
       if (promptInput) promptInput.value = '';
     });
 
@@ -741,6 +793,13 @@ export class AgentsViewController {
           { harnessId: harness.id, id: conv.id },
           true
         );
+        const viewRoot = this.root?.querySelector<HTMLElement>('.ag-view') || this.root;
+        if (viewRoot && viewRoot.dataset.agPane === 'list') {
+          viewRoot.dataset.agPane = 'chat';
+          this.root?.querySelectorAll<HTMLButtonElement>('[data-ag-pane]').forEach((b) => {
+            b.classList.toggle('active', b.dataset.agPane === 'chat');
+          });
+        }
       });
       listEl.appendChild(item);
     }
@@ -832,6 +891,11 @@ export class AgentsViewController {
     if (!this.root) return;
     const chatTitle = this.root.querySelector<HTMLElement>('#agChatTitle');
     const chatDot = this.root.querySelector<HTMLElement>('#agChatDot');
+    const runBanner = this.root.querySelector<HTMLElement>('#agRunBanner');
+    const runBannerText = this.root.querySelector<HTMLElement>('#agRunBannerText');
+    const paneChatDot = this.root.querySelector<HTMLElement>('#agPaneChatDot');
+    const paneRunBadge = this.root.querySelector<HTMLElement>('#agPaneRunningBadge');
+    const sendActiveLabel = this.root.querySelector<HTMLElement>('#agSendActiveBtn span:last-child');
     const pinBtn = this.root.querySelector<HTMLElement>('#agPinSelected');
     const starBtn = this.root.querySelector<HTMLElement>('#agStarSelected');
     const archiveBtn = this.root.querySelector<HTMLElement>('#agArchiveSelected');
@@ -867,6 +931,31 @@ export class AgentsViewController {
         selectedConv && (selectedConv.runState === 'running' || selectedConv.runState === 'cancelling')
           ? ''
           : 'none';
+    }
+    const isRunning = selectedConv?.runState === 'running';
+    const isCancelling = selectedConv?.runState === 'cancelling';
+    if (runBanner && runBannerText) {
+      if (isRunning || isCancelling) {
+        runBanner.style.display = 'flex';
+        runBannerText.textContent = isCancelling
+          ? '⏹ Deteniendo tarea en curso…'
+          : '⚡ Ejecutando tarea — puedes encolar o detener';
+      } else {
+        runBanner.style.display = 'none';
+      }
+    }
+    if (paneChatDot) {
+      paneChatDot.className = `ag-pane-dot ${isRunning || isCancelling ? 'running' : ''}`;
+    }
+    if (paneRunBadge) {
+      const totalRunning = ag.conversations.filter(
+        (c) => !c.archived && (c.runState === 'running' || c.runState === 'cancelling'),
+      ).length;
+      paneRunBadge.style.display = totalRunning > 0 ? 'inline-flex' : 'none';
+      paneRunBadge.textContent = `${totalRunning} ⚡`;
+    }
+    if (sendActiveLabel) {
+      sendActiveLabel.textContent = isRunning ? 'Encolar' : 'Enviar al Chat';
     }
 
     if (!messagesEl) return;

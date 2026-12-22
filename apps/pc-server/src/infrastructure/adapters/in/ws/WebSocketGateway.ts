@@ -327,6 +327,13 @@ export class WebSocketGateway {
         this.sendJson(res, 401, { ok: false, error: 'No autorizado' });
         return;
       }
+      const maxUploadBytes = Number(process.env.ARTAG_SHARE_MAX_BYTES || 10 * 1024 * 1024 * 1024);
+      const declaredLen = Number(req.headers['content-length'] || 0);
+      if (declaredLen > maxUploadBytes) {
+        this.sendJson(res, 413, { ok: false, error: 'El archivo supera el límite máximo (10 GB)' });
+        req.resume();
+        return;
+      }
       const rawName = (parsedUrl.searchParams.get('name') || 'archivo.bin').trim();
       const safeName =
         path
@@ -344,6 +351,13 @@ export class WebSocketGateway {
 
       try {
         const outStream = fs.createWriteStream(savedPath);
+        let receivedBytes = 0;
+        req.on('data', (chunk: Buffer) => {
+          receivedBytes += chunk.length;
+          if (receivedBytes > maxUploadBytes) {
+            req.destroy(new Error('El archivo supera el límite máximo (10 GB)'));
+          }
+        });
         await pipeline(req, outStream);
         const result = await this.useCases.executeAction('share', 'send_file', {
           filePath: savedPath,
@@ -356,7 +370,14 @@ export class WebSocketGateway {
           fileName: safeName,
         });
       } catch (err) {
-        this.sendJson(res, 500, { ok: false, error: (err as Error).message });
+        try {
+          if (fs.existsSync(savedPath)) fs.unlinkSync(savedPath);
+        } catch {
+          // ignore cleanup errors
+        }
+        const msg = (err as Error).message;
+        const status = /límite máximo/.test(msg) ? 413 : 500;
+        this.sendJson(res, status, { ok: false, error: msg });
       }
       return;
     }

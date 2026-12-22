@@ -398,10 +398,18 @@ export class HttpWsShareHubAdapter implements ShareHubPort {
 
   async openUrl(url: string): Promise<void> {
     if (process.platform !== 'win32') return;
-    if (!/^https?:\/\//i.test(url)) {
+    let parsed: URL;
+    try {
+      parsed = new URL(url.trim());
+    } catch {
       throw new Error('URL inválida');
     }
-    await execFileAsync('cmd', ['/c', 'start', '', url], { timeout: 4000 });
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('Solo se permiten enlaces http/https');
+    }
+    await execFileAsync('rundll32.exe', ['url.dll,FileProtocolHandler', parsed.toString()], {
+      timeout: 4000,
+    });
   }
 
   dispose(): void {

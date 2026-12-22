@@ -57,6 +57,15 @@ export interface LocalAntigravityLegacyOptions {
 }
 
 const ANTIGRAVITY_MODELS: AgentModelOption[] = [
+  { id: 'helium_medium', label: 'Gemini Helium (Medium)' },
+  { id: 'helium_high', label: 'Gemini Helium (High)' },
+  { id: 'helium_low', label: 'Gemini Helium (Low)' },
+  { id: 'neon_medium', label: 'Gemini Neon (Medium)' },
+  { id: 'neon_high', label: 'Gemini Neon (High)' },
+  { id: 'carbon_medium', label: 'Gemini Carbon (Medium)' },
+  { id: 'carbon_high', label: 'Gemini Carbon (High)' },
+  { id: 'orchestrator_neon', label: 'Orchestrator (Neon)' },
+  { id: 'orchestrator_carbon', label: 'Orchestrator (Carbon)' },
   { id: 'flash', label: 'Flash' },
   { id: 'pro', label: 'Pro' },
   { id: 'flash_lite', label: 'Lite' },

@@ -22,6 +22,7 @@ export class HttpWsShareGateway {
   private server: http.Server | null = null;
   private wss: WebSocketServer | null = null;
   private readonly clients = new Set<AuthedSocket>();
+  private readonly pairAttempts = new Map<string, { count: number; windowStart: number }>();
 
   constructor(
     private readonly service: ShareHubService,
@@ -224,8 +225,16 @@ export class HttpWsShareGateway {
       }
 
       if (method === 'POST' && url.pathname === '/api/pair') {
+        if (!this.allowPairAttempt(remoteIp)) {
+          sendJson(res, 429, {
+            ok: false,
+            error: 'Demasiados intentos de vinculación. Espera 5 minutos.',
+          });
+          return;
+        }
         const body = (await readJsonBody(req)) as SharePairRequest;
         const result = await this.service.pairDevice(body, remoteIp);
+        this.pairAttempts.delete(remoteIp);
         sendJson(res, 200, { ok: true, ...result });
         void this.broadcastDevices();
         return;
@@ -408,6 +417,20 @@ export class HttpWsShareGateway {
       return this.options.allowLoopback !== false;
     }
     return isTailscaleCgnat(ip);
+  }
+
+  private allowPairAttempt(ip: string): boolean {
+    const windowMs = 5 * 60 * 1000;
+    const maxAttempts = 8;
+    const now = Date.now();
+    const rec = this.pairAttempts.get(ip);
+    if (!rec || now - rec.windowStart > windowMs) {
+      this.pairAttempts.set(ip, { count: 1, windowStart: now });
+      return true;
+    }
+    if (rec.count >= maxAttempts) return false;
+    rec.count += 1;
+    return true;
   }
 }
 
