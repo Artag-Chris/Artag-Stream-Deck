@@ -1,4 +1,8 @@
+import fs from 'fs';
 import http from 'http';
+import os from 'os';
+import path from 'path';
+import { pipeline } from 'stream/promises';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { ClientToServerMessage, ServerToClientMessage } from '@artag/contracts';
 import type { DeckUseCases } from '../../../../domain/ports/in/DeckUseCases.js';
@@ -315,6 +319,45 @@ export class WebSocketGateway {
         modules: this.useCases.listModules(),
         states: this.useCases.getAllStates(),
       });
+      return;
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/share/upload') {
+      if (!this.isHttpAuthorized(req, parsedUrl)) {
+        this.sendJson(res, 401, { ok: false, error: 'No autorizado' });
+        return;
+      }
+      const rawName = (parsedUrl.searchParams.get('name') || 'archivo.bin').trim();
+      const safeName =
+        path
+          .basename(rawName.replace(/\\/g, '/'))
+          .replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '_')
+          .replace(/^\.+/, '')
+          .trim()
+          .slice(0, 140) || 'archivo.bin';
+      const target = (parsedUrl.searchParams.get('target') || '').trim();
+      const targetDeviceIds = target && target !== 'all' ? [target] : [];
+
+      const uploadsDir = path.join(os.homedir(), 'Downloads', 'ArtagShare');
+      fs.mkdirSync(uploadsDir, { recursive: true });
+      const savedPath = path.join(uploadsDir, safeName);
+
+      try {
+        const outStream = fs.createWriteStream(savedPath);
+        await pipeline(req, outStream);
+        const result = await this.useCases.executeAction('share', 'send_file', {
+          filePath: savedPath,
+          targetDeviceIds,
+          title: safeName,
+        });
+        this.sendJson(res, result.ok ? 200 : 400, {
+          ...result,
+          savedPath,
+          fileName: safeName,
+        });
+      } catch (err) {
+        this.sendJson(res, 500, { ok: false, error: (err as Error).message });
+      }
       return;
     }
 

@@ -5,9 +5,11 @@ import { YouTubeModule } from './application/modules/youtube/YouTubeModule.js';
 import { SteamModule } from './application/modules/steam/SteamModule.js';
 import { RecompModule } from './application/modules/recomp/RecompModule.js';
 import { SystemModule } from './application/modules/system/SystemModule.js';
-import { AntigravityModule } from './application/modules/antigravity/AntigravityModule.js';
+import { HarnessModule } from './application/modules/agents/HarnessModule.js';
 import { CamerasModule } from './application/modules/cameras/CamerasModule.js';
 import { MacrosModule } from './application/modules/macros/MacrosModule.js';
+import { ObsModule } from './application/modules/obs/ObsModule.js';
+import { ShareModule } from './application/modules/share/ShareModule.js';
 import { WindowsNativeAdapter } from './infrastructure/adapters/out/windows/WindowsNativeAdapter.js';
 import { BrowserBridgeAdapter } from './infrastructure/adapters/out/browser/BrowserBridgeAdapter.js';
 import { YouTubeSearchAdapter } from './infrastructure/adapters/out/youtube/YouTubeSearchAdapter.js';
@@ -21,8 +23,13 @@ import { WindowsFileSystemAdapter } from './infrastructure/adapters/out/system/W
 import { LocalScreenshotAdapter } from './infrastructure/adapters/out/system/LocalScreenshotAdapter.js';
 import { LocalRemoteDesktopAdapter } from './infrastructure/adapters/out/system/LocalRemoteDesktopAdapter.js';
 import { LocalAntigravityAdapter } from './infrastructure/adapters/out/antigravity/LocalAntigravityAdapter.js';
+import { LocalOpenCodeAdapter } from './infrastructure/adapters/out/opencode/LocalOpenCodeAdapter.js';
+import { LocalHarnessConfigAdapter } from './infrastructure/adapters/out/agents/LocalHarnessConfigAdapter.js';
+import { LocalAgentAnnotationsAdapter } from './infrastructure/adapters/out/agents/LocalAgentAnnotationsAdapter.js';
 import { LocalCamerasAdapter } from './infrastructure/adapters/out/cameras/LocalCamerasAdapter.js';
 import { LocalMacrosAdapter } from './infrastructure/adapters/out/macros/LocalMacrosAdapter.js';
+import { ObsWebSocketAdapter } from './infrastructure/adapters/out/obs/ObsWebSocketAdapter.js';
+import { HttpWsShareHubAdapter } from './infrastructure/adapters/out/share/HttpWsShareHubAdapter.js';
 import { NodeTelemetryAdapter } from './infrastructure/adapters/out/telemetry/NodeTelemetryAdapter.js';
 import { LocalAuthAdapter } from './infrastructure/adapters/out/auth/LocalAuthAdapter.js';
 import { WebSocketGateway } from './infrastructure/adapters/in/ws/WebSocketGateway.js';
@@ -63,18 +70,25 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
   const fileSystem = new WindowsFileSystemAdapter();
   const screenshotPort = new LocalScreenshotAdapter();
   const remoteDesktopPort = new LocalRemoteDesktopAdapter();
-  const antigravityAdapter = new LocalAntigravityAdapter();
+  const harnessConfig = new LocalHarnessConfigAdapter();
+  const agentAnnotations = new LocalAgentAnnotationsAdapter();
+  const antigravityAdapter = new LocalAntigravityAdapter(harnessConfig);
+  const openCodeAdapter = new LocalOpenCodeAdapter(harnessConfig);
   const camerasAdapter = new LocalCamerasAdapter();
   const macrosAdapter = new LocalMacrosAdapter();
+  const obsAdapter = new ObsWebSocketAdapter();
+  const shareHubAdapter = new HttpWsShareHubAdapter();
   const telemetry = new NodeTelemetryAdapter();
 
   // Pluggable Modules — auto-detected per PC (en bootMode / Pre-Login solo se carga SystemModule)
   const modules: DeckModulePort[] = [];
   let steamModule: SteamModule | null = null;
   let recompModule: RecompModule | null = null;
-  let antigravityModule: AntigravityModule | null = null;
+  let agentsModule: HarnessModule | null = null;
   let camerasModule: CamerasModule | null = null;
   let macrosModule: MacrosModule | null = null;
+  let obsModule: ObsModule | null = null;
+  let shareModule: ShareModule | null = null;
 
   if (!bootMode) {
     modules.push(new YouTubeModule(windowControl, browserBridge, youtubeSearch));
@@ -110,12 +124,23 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
   modules.push(systemModule);
 
   if (!bootMode) {
-    antigravityModule = new AntigravityModule(windowControl, antigravityAdapter);
-    modules.push(antigravityModule);
+    agentsModule = new HarnessModule(
+      windowControl,
+      [antigravityAdapter, openCodeAdapter],
+      harnessConfig,
+      agentAnnotations
+    );
+    modules.push(agentsModule);
     camerasModule = new CamerasModule(camerasAdapter, windowControl);
     modules.push(camerasModule);
     macrosModule = new MacrosModule(macrosAdapter);
     modules.push(macrosModule);
+    if (obsAdapter.isInstalled()) {
+      obsModule = new ObsModule(obsAdapter);
+      modules.push(obsModule);
+    }
+    shareModule = new ShareModule(shareHubAdapter);
+    modules.push(shareModule);
   }
 
   // Application Orchestrator
@@ -143,9 +168,11 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
       steamModule?.dispose();
       recompModule?.dispose();
       systemModule.dispose();
-      antigravityModule?.dispose();
+      agentsModule?.dispose();
       camerasModule?.dispose();
       macrosModule?.dispose();
+      obsModule?.dispose();
+      shareModule?.dispose();
       windowControl.dispose();
       telemetry.dispose();
     },

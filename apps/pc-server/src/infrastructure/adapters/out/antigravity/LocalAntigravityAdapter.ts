@@ -3,17 +3,22 @@ import os from 'os';
 import path from 'path';
 import { execFile } from 'child_process';
 import type {
-  AntigravityConversation,
-  AntigravityMessage,
-  AntigravityPendingPrompt,
-  AntigravityPromptOption,
-  AntigravityRunState,
+  AgentConversation,
+  AgentMessage,
+  AgentModelOption,
+  AgentPendingRequest,
+  AgentRequestOption,
+  AgentRunState,
 } from '@artag/contracts';
 import type {
-  AntigravityPort,
-  CreatePromptInput,
-  UpdateConversationInput,
-} from '../../../../domain/ports/out/AntigravityPort.js';
+  AgentConversationAnnotations,
+  AgentHarnessPort,
+  AgentRequestAnswer,
+  AgentRuntimeStatus,
+  CreateAgentConversationInput,
+  SendAgentPromptInput,
+} from '../../../../domain/ports/out/AgentHarnessPort.js';
+import type { HarnessConfigPort } from '../../../../domain/ports/out/HarnessConfigPort.js';
 
 interface RawConversation {
   id?: string;
@@ -44,13 +49,27 @@ interface RawTranscriptLine {
   tool_calls?: unknown[];
 }
 
-function mapConversation(raw: RawConversation): AntigravityConversation {
-  const rs = raw.state?.runState;
-  const runState: AntigravityRunState =
-    rs === 'RUN_STATE_RUNNING' || rs === 'RUN_STATE_IDLE' || rs === 'RUN_STATE_CANCELLING'
-      ? rs
-      : 'UNKNOWN';
+export interface LocalAntigravityLegacyOptions {
+  lsAddress?: string;
+  csrfToken?: string;
+  projectId?: string;
+  brainDir?: string;
+}
 
+const ANTIGRAVITY_MODELS: AgentModelOption[] = [
+  { id: 'flash', label: 'Flash' },
+  { id: 'pro', label: 'Pro' },
+  { id: 'flash_lite', label: 'Lite' },
+];
+
+function toRunState(raw: string | undefined): AgentRunState {
+  if (raw === 'RUN_STATE_RUNNING') return 'running';
+  if (raw === 'RUN_STATE_IDLE') return 'idle';
+  if (raw === 'RUN_STATE_CANCELLING') return 'cancelling';
+  return 'unknown';
+}
+
+function mapConversation(raw: RawConversation): AgentConversation {
   const title = raw.annotations?.title?.trim() || raw.state?.summary?.trim() || 'Sin título';
   const tags = Array.from(
     new Set([...(raw.metadata?.tags ?? []), ...(raw.annotations?.tags ?? [])])
@@ -58,9 +77,10 @@ function mapConversation(raw: RawConversation): AntigravityConversation {
 
   return {
     id: raw.id || '',
+    harnessId: 'antigravity',
     title,
     summary: raw.state?.summary?.trim() || '',
-    runState,
+    runState: toRunState(raw.state?.runState),
     pinned: Boolean(raw.annotations?.pinned),
     starred: Boolean(raw.annotations?.starred),
     archived: Boolean(raw.annotations?.archived),
@@ -89,17 +109,60 @@ function runPs(script: string, timeout = 8000): Promise<string> {
   });
 }
 
-export class LocalAntigravityAdapter implements AntigravityPort {
-  private readonly lsAddress: string;
-  private readonly csrfToken: string;
-  private readonly projectId: string;
-  private readonly brainDir: string;
+export class LocalAntigravityAdapter implements AgentHarnessPort {
+  readonly id = 'antigravity';
+  readonly name = 'Antigravity';
+  readonly subtitle = 'Chat en vivo, prompts y alertas';
+  readonly icon = 'antigravity';
 
-  constructor(lsAddress?: string, csrfToken?: string, projectId?: string) {
-    this.lsAddress = (lsAddress || process.env.ANTIGRAVITY_LS_ADDRESS || '').trim();
-    this.csrfToken = (csrfToken || process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim();
-    this.projectId = (projectId || process.env.ANTIGRAVITY_PROJECT_ID || '').trim();
-    this.brainDir = path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
+  private readonly legacy: LocalAntigravityLegacyOptions;
+
+  constructor(config?: HarnessConfigPort, legacy: LocalAntigravityLegacyOptions = {}) {
+    this.config = config;
+    this.legacy = legacy;
+  }
+
+  private readonly config?: HarnessConfigPort;
+
+  private value(key: string): string {
+    const fromConfig = this.config?.get('antigravity').values[key];
+    return typeof fromConfig === 'string' ? fromConfig.trim() : '';
+  }
+
+  private get lsAddress(): string {
+    return (
+      this.value('remoteAddress') ||
+      this.legacy.lsAddress ||
+      (process.env.ANTIGRAVITY_LS_ADDRESS || '').trim()
+    );
+  }
+
+  private get csrfToken(): string {
+    return (
+      this.config?.getSecret('antigravity', 'csrfToken') ||
+      this.legacy.csrfToken ||
+      (process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim()
+    );
+  }
+
+  private get projectId(): string {
+    return (
+      this.value('projectId') ||
+      this.legacy.projectId ||
+      (process.env.ANTIGRAVITY_PROJECT_ID || '').trim()
+    );
+  }
+
+  private get brainDir(): string {
+    return (
+      this.value('brainDir') ||
+      this.legacy.brainDir ||
+      path.join(os.homedir(), '.gemini', 'antigravity', 'brain')
+    );
+  }
+
+  private get processName(): string {
+    return this.value('processName') || 'Antigravity';
   }
 
   private hasRemoteService(): boolean {
@@ -108,6 +171,49 @@ export class LocalAntigravityAdapter implements AntigravityPort {
 
   isApiConfigured(): boolean {
     return this.hasRemoteService() || fs.existsSync(this.brainDir);
+  }
+
+  getCapabilities(): string[] {
+    return [
+      'chat',
+      'send_prompt',
+      'create_session',
+      'focus',
+      'focus_before_prompt',
+      'pending_requests',
+      'models',
+      'local_transcripts',
+      'remote_api',
+    ];
+  }
+
+  async getRuntimeStatus(): Promise<AgentRuntimeStatus> {
+    if (this.hasRemoteService()) {
+      return {
+        available: true,
+        mode: this.lsAddress,
+        detail: `API remota (${this.lsAddress})`,
+      };
+    }
+    if (fs.existsSync(this.brainDir)) {
+      return {
+        available: true,
+        mode: 'local',
+        detail: 'Transcripciones locales (sin API remota)',
+      };
+    }
+    return {
+      available: false,
+      mode: 'offline',
+      detail: 'Antigravity no detectado en este PC',
+    };
+  }
+
+  getFocusHints(): { processes: string[]; titles: string[] } {
+    return {
+      processes: [this.processName, 'Antigravity'],
+      titles: ['Antigravity'],
+    };
   }
 
   private async callService<T>(method: string, body: Record<string, unknown>): Promise<T> {
@@ -133,16 +239,17 @@ export class LocalAntigravityAdapter implements AntigravityPort {
     return (await res.json()) as T;
   }
 
-  private listLocalConversations(pageSize = 30): AntigravityConversation[] {
-    if (!fs.existsSync(this.brainDir)) return [];
+  private listLocalConversations(pageSize = 30): AgentConversation[] {
+    const brainDir = this.brainDir;
+    if (!fs.existsSync(brainDir)) return [];
 
     try {
       const entries = fs
-        .readdirSync(this.brainDir, { withFileTypes: true })
+        .readdirSync(brainDir, { withFileTypes: true })
         .filter((d) => d.isDirectory())
         .map((d) => {
           const transcriptPath = path.join(
-            this.brainDir,
+            brainDir,
             d.name,
             '.system_generated',
             'logs',
@@ -157,12 +264,12 @@ export class LocalAntigravityAdapter implements AntigravityPort {
         .slice(0, pageSize);
 
       const now = Date.now();
-      const conversations: AntigravityConversation[] = [];
+      const conversations: AgentConversation[] = [];
 
       for (const entry of entries) {
         let title = `Conversación ${entry.id.slice(0, 8)}`;
         let summary = '';
-        let runState: AntigravityRunState = 'RUN_STATE_IDLE';
+        let runState: AgentRunState = 'idle';
 
         try {
           const raw = fs.readFileSync(entry.transcriptPath, 'utf8');
@@ -208,7 +315,7 @@ export class LocalAntigravityAdapter implements AntigravityPort {
               Boolean(lastLine.content?.trim()) &&
               (!Array.isArray(lastLine.tool_calls) || lastLine.tool_calls.length === 0);
             if (!isFinalReply) {
-              runState = 'RUN_STATE_RUNNING';
+              runState = 'running';
             }
           }
         } catch {
@@ -217,6 +324,7 @@ export class LocalAntigravityAdapter implements AntigravityPort {
 
         conversations.push({
           id: entry.id,
+          harnessId: 'antigravity',
           title,
           summary,
           runState,
@@ -234,7 +342,7 @@ export class LocalAntigravityAdapter implements AntigravityPort {
     }
   }
 
-  async listConversations(pageSize = 30): Promise<AntigravityConversation[]> {
+  async listConversations(pageSize = 30): Promise<AgentConversation[]> {
     if (this.hasRemoteService()) {
       try {
         const data = await this.callService<{ conversations?: RawConversation[] }>(
@@ -249,7 +357,7 @@ export class LocalAntigravityAdapter implements AntigravityPort {
     return this.listLocalConversations(pageSize);
   }
 
-  async getConversationMessages(conversationId: string, limit = 25): Promise<AntigravityMessage[]> {
+  async getConversationMessages(conversationId: string, limit = 25): Promise<AgentMessage[]> {
     const safeId = conversationId.replace(/[^a-zA-Z0-9_-]/g, '');
     if (!safeId) return [];
 
@@ -265,7 +373,7 @@ export class LocalAntigravityAdapter implements AntigravityPort {
     try {
       const raw = fs.readFileSync(transcriptPath, 'utf8');
       const lines = raw.split(/\r?\n/);
-      const messages: AntigravityMessage[] = [];
+      const messages: AgentMessage[] = [];
 
       for (const line of lines) {
         if (!line.trim()) continue;
@@ -300,7 +408,12 @@ export class LocalAntigravityAdapter implements AntigravityPort {
     }
   }
 
+  async getMessages(conversationId: string, limit = 25): Promise<AgentMessage[]> {
+    return this.getConversationMessages(conversationId, limit);
+  }
+
   async sendPromptToActiveWindow(prompt: string): Promise<void> {
+    const procName = this.processName.replace(/[^a-zA-Z0-9 _.-]/g, '') || 'Antigravity';
     const b64 = Buffer.from(prompt, 'utf8').toString('base64');
     const ps = `
 Add-Type -TypeDefinition @"
@@ -326,7 +439,7 @@ public class AgPromptSender {
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
 
   public static void ClickAndPasteSend() {
-    var procs = Process.GetProcessesByName("Antigravity");
+    var procs = Process.GetProcessesByName("${procName}");
     IntPtr hWnd = IntPtr.Zero;
     foreach (var p in procs) {
       if (p.MainWindowHandle != IntPtr.Zero) { hWnd = p.MainWindowHandle; break; }
@@ -377,9 +490,18 @@ Set-Clipboard -Value $text
     await runPs(ps);
   }
 
-  async createConversation(input: CreatePromptInput): Promise<AntigravityConversation> {
+  async sendPrompt(input: SendAgentPromptInput): Promise<void> {
+    await this.sendPromptToActiveWindow(input.prompt);
+  }
+
+  async createConversation(input: CreateAgentConversationInput): Promise<AgentConversation> {
+    const requestedModel = String(input.model || '').trim();
+    const fallbackModel = this.value('model') || 'flash';
+    const model = ANTIGRAVITY_MODELS.some((m) => m.id === requestedModel)
+      ? requestedModel
+      : fallbackModel;
     const body: Record<string, unknown> = {
-      model: input.model || 'flash',
+      model,
       tags: ['stream-deck'],
       prompt: [{ text: input.prompt }],
     };
@@ -395,19 +517,18 @@ Set-Clipboard -Value $text
 
   async updateConversation(
     conversationId: string,
-    annotations: UpdateConversationInput
-  ): Promise<AntigravityConversation> {
-    const data = await this.callService<RawConversation>('UpdateConversation', {
+    annotations: AgentConversationAnnotations
+  ): Promise<void> {
+    await this.callService<RawConversation>('UpdateConversation', {
       conversationId,
       annotations,
     });
-    return mapConversation(data);
   }
 
   async getPendingPrompt(
     conversationId: string,
     conversationTitle: string
-  ): Promise<AntigravityPendingPrompt | null> {
+  ): Promise<AgentPendingRequest | null> {
     if (!conversationId) return null;
     const transcriptPath = path.join(
       this.brainDir,
@@ -456,7 +577,7 @@ Set-Clipboard -Value $text
 
           if (name === 'ask_question' && Array.isArray(args.questions) && args.questions.length > 0) {
             const q = args.questions[0] as { question?: string; options?: string[] };
-            const opts: AntigravityPromptOption[] = (q.options || []).map((opt, idx) => ({
+            const opts: AgentRequestOption[] = (q.options || []).map((opt, idx) => ({
               id: `opt_${idx}`,
               label: opt,
               style: idx === 0 ? 'primary' : 'neutral',
@@ -466,6 +587,8 @@ Set-Clipboard -Value $text
             if (opts.length > 0) {
               return {
                 id: `prompt_${conversationId.slice(0, 8)}_${parsed.step_index ?? i}_${callId}`,
+                harnessId: 'antigravity',
+                harnessName: 'Antigravity',
                 conversationId,
                 conversationTitle,
                 kind: 'question',
@@ -484,6 +607,8 @@ Set-Clipboard -Value $text
               const cmdSig = Buffer.from(cmd).toString('base64').slice(0, 10);
               return {
                 id: `cmd_${conversationId.slice(0, 8)}_${parsed.step_index ?? i}_${callId}_${cmdSig}`,
+                harnessId: 'antigravity',
+                harnessName: 'Antigravity',
                 conversationId,
                 conversationTitle,
                 kind: 'command_approval',
@@ -509,25 +634,49 @@ Set-Clipboard -Value $text
     return null;
   }
 
-  async respondPendingPrompt(
-    kind: AntigravityPromptOption['kind'],
-    value?: string
-  ): Promise<void> {
-    if (kind === 'choice' && value) {
-      await this.sendPromptToActiveWindow(value);
-      return;
+  async listPendingRequests(conversations: AgentConversation[]): Promise<AgentPendingRequest[]> {
+    const found: AgentPendingRequest[] = [];
+    for (const conv of conversations.slice(0, 3)) {
+      const detected = await this.getPendingPrompt(conv.id, conv.title || 'Antigravity');
+      if (detected) {
+        found.push(detected);
+        break;
+      }
     }
+    return found;
+  }
 
-    if (kind === 'focus_pc' || kind === 'approve' || kind === 'deny') {
-      await runPs(`
-$p = Get-Process -Name "Antigravity" -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+  private async focusWindow(): Promise<void> {
+    const procName = this.processName.replace(/[^a-zA-Z0-9 _.-]/g, '') || 'Antigravity';
+    await runPs(`
+$p = Get-Process -Name "${procName}" -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
 if ($p) {
   Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class AgFoc { [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n); }'
   [AgFoc]::ShowWindow($p.MainWindowHandle, 9) | Out-Null
   [AgFoc]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
 }
 `);
+  }
+
+  async respondRequest(request: AgentPendingRequest, answer: AgentRequestAnswer): Promise<void> {
+    if (answer.kind === 'choice' && answer.value) {
+      await this.sendPromptToActiveWindow(answer.value);
       return;
     }
+    if (answer.kind === 'focus_pc' || answer.kind === 'approve' || answer.kind === 'deny') {
+      await this.focusWindow();
+    }
+  }
+
+  async listModels(): Promise<AgentModelOption[]> {
+    return ANTIGRAVITY_MODELS.map((m) => ({ ...m }));
+  }
+
+  async listAgents(): Promise<string[]> {
+    return [];
+  }
+
+  dispose(): void {
+    // sin recursos persistentes
   }
 }

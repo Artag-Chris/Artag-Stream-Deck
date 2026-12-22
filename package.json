@@ -10,8 +10,9 @@
   "scripts": {
     "build:contracts": "npm run build -w @artag/contracts",
     "build:server": "npm run build -w @artag/pc-server",
+    "build:share-hub": "npm run build -w @artag/share-hub",
     "build:tablet": "npm run build -w @artag/tablet-app",
-    "build": "npm run build:contracts && npm run build:server && npm run build:tablet",
+    "build": "npm run build:contracts && npm run build:server && npm run build:share-hub && npm run build:tablet",
     "dev:server": "npm run dev -w @artag/pc-server",
     "start:server": "npm run start -w @artag/pc-server",
     "dev:tablet": "npm run dev -w @artag/tablet-app",

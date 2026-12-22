@@ -1,23 +1,29 @@
 import {
-  INITIAL_ANTIGRAVITY_STATE,
+  INITIAL_AGENTS_STATE,
   INITIAL_CAMERAS_STATE,
   INITIAL_MACROS_STATE,
+  INITIAL_OBS_STATE,
   INITIAL_RECOMP_STATE,
+  INITIAL_SHARE_STATE,
   INITIAL_STEAM_STATE,
   INITIAL_SYSTEM_STATE,
   INITIAL_YOUTUBE_STATE,
   type ActionResult,
-  type AntigravityNotification,
-  type AntigravityPendingPrompt,
-  type AntigravityPromptOption,
-  type AntigravityState,
+  type AgentCompletionNotification,
+  type AgentHarnessConfigValue,
+  type AgentHarnessStatus,
+  type AgentPendingRequest,
+  type AgentRequestOption,
+  type AgentsState,
   type CameraItem,
   type CameraMotionEvent,
   type CameraMotionNotification,
   type CamerasState,
   type MacrosState,
   type ModuleDescriptor,
+  type ObsState,
   type RecompState,
+  type ShareState,
   type SteamState,
   type SystemState,
   type SystemTelemetry,
@@ -126,6 +132,19 @@ export interface QueuedPrompt {
   prompt: string;
   createdAt: number;
   attempts: number;
+  harnessId?: string;
+  conversationId?: string;
+}
+
+/** Alerta activa en el banner global (agentes, Steam o cámaras). */
+export interface ActiveAlert {
+  id: string;
+  conversationId: string;
+  title: string;
+  detail?: string;
+  finishedAt: number;
+  harnessId?: string;
+  harnessName?: string;
 }
 
 export interface AppState {
@@ -142,8 +161,8 @@ export interface AppState {
   toast: { message: string; isError: boolean; id: number } | null;
   settingsOpen: boolean;
   soundAlertsEnabled: boolean;
-  activeAlert: AntigravityNotification | null;
-  activePendingPrompt: AntigravityPendingPrompt | null;
+  activeAlert: ActiveAlert | null;
+  activePendingPrompt: AgentPendingRequest | null;
   promptOutbox: QueuedPrompt[];
   wolRelay: WolRelayConfig;
   authNeeded: boolean;
@@ -186,12 +205,15 @@ export class AppStore {
   private readonly listeners = new Set<Listener>();
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private toastCounter = 0;
-  private lastSeenNotifId: string | null = null;
-  private lastSeenPromptId: string | null = null;
+  private queuedAlerts: ActiveAlert[] = [];
   private lastSeenSteamDlId: string | null = null;
   private lastSeenMotionId: string | null = null;
   private relayPollTimer: ReturnType<typeof setInterval> | null = null;
   private readonly handledPromptIds = new Set<string>();
+  private readonly seenAgentNotifIds = new Set<string>();
+  private readonly seenAgentRequestKeys = new Set<string>();
+  private agentStateSeeded = false;
+  private agentsDirectOpen = false;
   private flushingOutbox = false;
   private outboxRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -270,9 +292,11 @@ export class AppStore {
         steam: { ...INITIAL_STEAM_STATE },
         recomp: { ...INITIAL_RECOMP_STATE },
         system: { ...INITIAL_SYSTEM_STATE },
-        antigravity: { ...INITIAL_ANTIGRAVITY_STATE },
+        agents: { ...INITIAL_AGENTS_STATE },
         cameras: { ...INITIAL_CAMERAS_STATE },
         macros: { ...INITIAL_MACROS_STATE },
+        obs: { ...INITIAL_OBS_STATE },
+        share: { ...INITIAL_SHARE_STATE },
       },
       telemetry: null,
       toast: null,
@@ -297,10 +321,21 @@ export class AppStore {
 
     this.client.onMessage((msg) => {
       if (msg.type === 'hello') {
-        const incomingModules = msg.modules.some((m) => m.id === 'cameras')
-          ? msg.modules
+        const normalizedModules = msg.modules.map((m) =>
+          m.id === 'antigravity'
+            ? {
+                ...m,
+                id: 'agents',
+                name: 'Agentes IA',
+                subtitle: 'Antigravity y OpenCode: chat, permisos y alertas',
+                icon: 'agents',
+              }
+            : m
+        );
+        const incomingModules = normalizedModules.some((m) => m.id === 'cameras')
+          ? normalizedModules
           : [
-              ...msg.modules,
+              ...normalizedModules,
               {
                 id: 'cameras',
                 name: 'Cámaras & Sensor',
@@ -314,27 +349,36 @@ export class AppStore {
             ];
 
         // Dynamically adapt visible modules to what the connected PC supports
+        const requestedView =
+          this.state.activeView === 'antigravity' ? 'agents' : this.state.activeView;
         const activeViewValid =
-          this.state.activeView === 'home' ||
-          incomingModules.some((m) => m.id === this.state.activeView);
+          requestedView === 'home' || incomingModules.some((m) => m.id === requestedView);
 
-        const incomingCamState = (msg.states?.cameras as CamerasState | undefined) || undefined;
+        const rawStates = (msg.states || {}) as Record<string, unknown>;
+        const initialAgentsState = (rawStates.agents ||
+          rawStates.antigravity ||
+          INITIAL_AGENTS_STATE) as AgentsState;
+        this.seedAgentTracking(initialAgentsState);
+
+        const incomingCamState = (rawStates.cameras as CamerasState | undefined) || undefined;
         if (incomingCamState?.lastMotionNotification?.id && !this.lastSeenMotionId) {
           this.lastSeenMotionId = incomingCamState.lastMotionNotification.id;
         }
 
         this.patch({
           modules: incomingModules,
-          activeView: activeViewValid ? this.state.activeView : 'home',
+          activeView: activeViewValid ? requestedView : 'home',
           moduleStates: {
             youtube: { ...INITIAL_YOUTUBE_STATE },
             steam: { ...INITIAL_STEAM_STATE },
             recomp: { ...INITIAL_RECOMP_STATE },
             system: { ...INITIAL_SYSTEM_STATE },
-            antigravity: { ...INITIAL_ANTIGRAVITY_STATE },
             cameras: { ...INITIAL_CAMERAS_STATE },
             macros: { ...INITIAL_MACROS_STATE },
-            ...msg.states,
+            obs: { ...INITIAL_OBS_STATE },
+            share: { ...INITIAL_SHARE_STATE },
+            ...rawStates,
+            agents: initialAgentsState,
           },
           telemetry: msg.telemetry,
         });
@@ -348,28 +392,65 @@ export class AppStore {
       } else if (msg.type === 'telemetry') {
         this.patch({ telemetry: msg.telemetry });
       } else if (msg.type === 'module:state') {
+        const canonicalId = msg.moduleId === 'antigravity' ? 'agents' : msg.moduleId;
         const nextStates = {
           ...this.state.moduleStates,
-          [msg.moduleId]: msg.state,
+          [canonicalId]: msg.state,
         };
         let nextAlert = this.state.activeAlert;
         let nextPrompt = this.state.activePendingPrompt;
-        if (msg.moduleId === 'antigravity') {
-          const ag = msg.state as AntigravityState;
-          if (ag?.lastNotification && ag.lastNotification.id !== this.lastSeenNotifId) {
-            this.lastSeenNotifId = ag.lastNotification.id;
-            nextAlert = ag.lastNotification;
-            this.triggerCompletionAlert(ag.lastNotification.title);
+        if (canonicalId === 'agents') {
+          const ag = (msg.state || INITIAL_AGENTS_STATE) as AgentsState;
+          if (!this.agentStateSeeded) {
+            this.seedAgentTracking(ag);
           }
-          if (ag?.pendingPrompt && ag.pendingPrompt.id !== this.lastSeenPromptId) {
-            this.lastSeenPromptId = ag.pendingPrompt.id;
-            nextPrompt = ag.pendingPrompt;
+
+          const notifications = Array.isArray(ag.notifications) ? ag.notifications : [];
+          for (const n of notifications) {
+            if (!n?.id || this.seenAgentNotifIds.has(n.id)) continue;
+            this.seenAgentNotifIds.add(n.id);
             this.triggerCompletionAlert(
-              `⚡ ${ag.pendingPrompt.title}`,
-              ag.pendingPrompt.detail || 'Toca para elegir una opción en Artag Stream Deck'
+              n.title,
+              n.detail || 'Toca para abrir Artag Stream Deck y ver el resultado.'
             );
-          } else if (!ag?.pendingPrompt && nextPrompt) {
-            nextPrompt = null;
+            const alert: ActiveAlert = {
+              id: n.id,
+              conversationId: n.conversationId,
+              harnessId: n.harnessId,
+              harnessName: n.harnessName,
+              title: n.title,
+              detail: n.detail,
+              finishedAt: n.finishedAt,
+            };
+            if (!nextAlert && this.queuedAlerts.length === 0) {
+              nextAlert = alert;
+            } else {
+              this.queuedAlerts.push(alert);
+            }
+          }
+
+          const requests = Array.isArray(ag.pendingRequests) ? ag.pendingRequests : [];
+          for (const req of requests) {
+            if (!req?.id) continue;
+            const key = this.promptKey(req);
+            if (this.seenAgentRequestKeys.has(key)) continue;
+            this.seenAgentRequestKeys.add(key);
+            if (this.handledPromptIds.has(key)) continue;
+            this.triggerCompletionAlert(
+              `⚡ ${req.title || `${req.harnessName || 'Agente'} necesita tu respuesta`}`,
+              req.detail || 'Toca para elegir una opción en Artag Stream Deck'
+            );
+          }
+
+          if (nextPrompt) {
+            const key = this.promptKey(nextPrompt);
+            const stillPending = requests.some((r) => this.promptKey(r) === key);
+            if (this.handledPromptIds.has(key) || !stillPending) {
+              nextPrompt = null;
+            }
+          }
+          if (!nextPrompt) {
+            nextPrompt = this.nextAvailablePending(ag);
           }
         } else if (msg.moduleId === 'steam') {
           const st = msg.state as SteamState;
@@ -413,7 +494,18 @@ export class AppStore {
           activePendingPrompt: nextPrompt,
         });
       } else if (msg.type === 'modules:list:result') {
-        this.patch({ modules: msg.modules });
+        const normalizedModules = msg.modules.map((m) =>
+          m.id === 'antigravity'
+            ? {
+                ...m,
+                id: 'agents',
+                name: 'Agentes IA',
+                subtitle: 'Antigravity y OpenCode: chat, permisos y alertas',
+                icon: 'agents',
+              }
+            : m
+        );
+        this.patch({ modules: normalizedModules });
       }
     });
   }
@@ -517,8 +609,53 @@ export class AppStore {
     return (this.state.moduleStates.system as SystemState) || INITIAL_SYSTEM_STATE;
   }
 
-  getAntigravityState(): AntigravityState {
-    return (this.state.moduleStates.antigravity as AntigravityState) || INITIAL_ANTIGRAVITY_STATE;
+  getAgentsState(): AgentsState {
+    return (
+      (this.state.moduleStates.agents as AgentsState) ||
+      (this.state.moduleStates.antigravity as AgentsState) ||
+      INITIAL_AGENTS_STATE
+    );
+  }
+
+  /** Compatibilidad con código existente: el módulo "Agentes IA" incluye Antigravity. */
+  getAntigravityState(): AgentsState {
+    return this.getAgentsState();
+  }
+
+  getHarnessStatus(harnessId: string): AgentHarnessStatus | undefined {
+    return this.getAgentsState().harnesses.find((h) => h.id === harnessId);
+  }
+
+  private promptKey(req: { id: string; harnessId?: string }): string {
+    return `${req.harnessId || 'unknown'}:${req.id}`;
+  }
+
+  private seedAgentTracking(ag: AgentsState): void {
+    this.agentStateSeeded = true;
+    this.seenAgentNotifIds.clear();
+    for (const n of ag.notifications || []) {
+      if (n?.id) this.seenAgentNotifIds.add(n.id);
+    }
+    this.seenAgentRequestKeys.clear();
+    for (const r of ag.pendingRequests || []) {
+      if (r?.id) this.seenAgentRequestKeys.add(this.promptKey(r));
+    }
+  }
+
+  private nextAvailablePending(ag: AgentsState | undefined): AgentPendingRequest | null {
+    if (!ag) return null;
+    for (const req of ag.pendingRequests || []) {
+      if (!req?.id) continue;
+      if (!this.handledPromptIds.has(this.promptKey(req))) return req;
+    }
+    return null;
+  }
+
+  async updateHarnessConfig(
+    harnessId: string,
+    patch: Record<string, AgentHarnessConfigValue | string>
+  ): Promise<ActionResult> {
+    return this.triggerAction('agents', 'update_harness_config', { harnessId, patch });
   }
 
   getCamerasState(): CamerasState {
@@ -527,6 +664,23 @@ export class AppStore {
 
   getMacrosState(): MacrosState {
     return (this.state.moduleStates.macros as MacrosState) || INITIAL_MACROS_STATE;
+  }
+
+  getObsState(): ObsState {
+    return (this.state.moduleStates.obs as ObsState) || INITIAL_OBS_STATE;
+  }
+
+  getShareState(): ShareState {
+    return (this.state.moduleStates.share as ShareState) || INITIAL_SHARE_STATE;
+  }
+
+  getActiveHttpEndpoint(): { baseUrl: string; token: string } | null {
+    const prof = this.getActiveProfile();
+    if (!prof) return null;
+    return {
+      baseUrl: buildHttpBaseUrl(resolveProfileAddress(prof)),
+      token: prof.token || '',
+    };
   }
 
   private loadPromptOutbox(): QueuedPrompt[] {
@@ -552,15 +706,19 @@ export class AppStore {
     }
   }
 
-  enqueueAntigravityPrompt(prompt: string): void {
+  enqueueAgentPrompt(prompt: string, harnessId?: string, conversationId?: string): void {
     const clean = prompt.trim();
     if (!clean) return;
     this.haptic();
+    const targetHarness =
+      harnessId?.trim() || this.getAgentsState().activeHarnessId || 'antigravity';
     const item: QueuedPrompt = {
       clientMsgId: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       prompt: clean,
       createdAt: Date.now(),
       attempts: 0,
+      harnessId: targetHarness,
+      ...(conversationId?.trim() ? { conversationId: conversationId.trim() } : {}),
     };
     const next = [...this.state.promptOutbox, item];
     this.persistPromptOutbox(next);
@@ -571,6 +729,10 @@ export class AppStore {
       return;
     }
     void this.flushPromptOutbox();
+  }
+
+  enqueueAntigravityPrompt(prompt: string, conversationId?: string): void {
+    this.enqueueAgentPrompt(prompt, 'antigravity', conversationId);
   }
 
   async flushPromptOutbox(): Promise<void> {
@@ -587,7 +749,9 @@ export class AppStore {
     try {
       while (this.state.promptOutbox.length > 0 && this.state.connectionStatus === 'connected') {
         const current = this.state.promptOutbox[0];
-        const res = await this.client.executeAction('antigravity', 'send_to_active_window', {
+        const res = await this.client.executeAction('agents', 'send_to_active_window', {
+          harnessId: current.harnessId || 'antigravity',
+          ...(current.conversationId ? { conversationId: current.conversationId } : {}),
           prompt: current.prompt,
           clientMsgId: current.clientMsgId,
         });
@@ -675,44 +839,98 @@ export class AppStore {
   }
 
   dismissAlert(): void {
-    const isSteam = this.state.activeAlert?.conversationId === 'steam';
-    this.patch({ activeAlert: null });
-    if (isSteam) {
+    const current = this.state.activeAlert;
+    const next = this.queuedAlerts.shift() || null;
+    this.patch({ activeAlert: next });
+    if (!current) return;
+    if (current.conversationId === 'steam') {
       this.triggerAction('steam', 'dismiss_download_notification', undefined, true).catch(() => {});
+    } else if (current.conversationId === 'cameras') {
+      // Las alertas de movimiento no se descartan en el módulo de cámaras.
     } else {
-      this.triggerAction('antigravity', 'dismiss_notification', undefined, true).catch(() => {});
+      this.triggerAction(
+        'agents',
+        'dismiss_notification',
+        { id: current.id, ...(current.harnessId ? { harnessId: current.harnessId } : {}) },
+        true
+      ).catch(() => {});
     }
   }
 
   dismissPendingPrompt(): void {
-    this.patch({ activePendingPrompt: null });
+    const prompt = this.state.activePendingPrompt;
+    if (prompt) {
+      const key = this.promptKey(prompt);
+      this.handledPromptIds.add(key);
+      this.triggerAction(
+        'agents',
+        'dismiss_pending_request',
+        { harnessId: prompt.harnessId, requestId: prompt.id, id: prompt.id },
+        true
+      ).catch(() => {});
+    }
+    this.patch({
+      activePendingPrompt: prompt
+        ? this.nextAvailablePending(this.getAgentsState())
+        : this.state.activePendingPrompt,
+    });
   }
 
-  isPromptHandled(promptId: string): boolean {
-    return this.handledPromptIds.has(promptId);
+  isPromptHandled(promptId: string, harnessId?: string): boolean {
+    if (harnessId) return this.handledPromptIds.has(`${harnessId}:${promptId}`);
+    if (this.handledPromptIds.has(promptId)) return true;
+    for (const key of this.handledPromptIds) {
+      if (key.endsWith(`:${promptId}`)) return true;
+    }
+    return false;
   }
 
-  async respondPendingPrompt(option: AntigravityPromptOption, explicitPromptId?: string): Promise<void> {
-    const ag = this.getAntigravityState();
-    const prompt = this.state.activePendingPrompt || ag.pendingPrompt;
-    const promptId = explicitPromptId || prompt?.id;
-    if (!promptId) return;
-    if (this.handledPromptIds.has(promptId)) {
+  async respondPendingPrompt(
+    option: AgentRequestOption,
+    explicitPromptId?: string,
+    explicitHarnessId?: string
+  ): Promise<void> {
+    const ag = this.getAgentsState();
+    let prompt = this.state.activePendingPrompt;
+    if (explicitPromptId && prompt?.id !== explicitPromptId) {
+      prompt =
+        ag.pendingRequests.find(
+          (r) =>
+            r.id === explicitPromptId &&
+            (!explicitHarnessId || r.harnessId === explicitHarnessId)
+        ) || prompt;
+    }
+    if (!prompt) return;
+    if (
+      explicitPromptId &&
+      (prompt.id !== explicitPromptId ||
+        (explicitHarnessId && prompt.harnessId !== explicitHarnessId))
+    ) {
+      return;
+    }
+    const key = this.promptKey(prompt);
+    if (this.handledPromptIds.has(key)) {
       this.showToast('Este comando ya fue ejecutado');
       return;
     }
-    this.handledPromptIds.add(promptId);
-    this.patch({ activePendingPrompt: null });
-    await this.triggerAction('antigravity', 'respond_pending_prompt', {
-      promptId,
+    this.handledPromptIds.add(key);
+    this.patch({ activePendingPrompt: this.nextAvailablePending(ag) });
+    await this.triggerAction('agents', 'respond_pending_request', {
+      harnessId: prompt.harnessId,
+      requestId: prompt.id,
+      promptId: prompt.id,
+      id: prompt.id,
       kind: option.kind,
       value: option.value,
+      optionId: option.id,
+      fieldKey: option.fieldKey,
+      ...(option.multi !== undefined ? { multi: option.multi } : {}),
     });
   }
 
   private triggerCompletionAlert(title?: string, summary?: string): void {
     getNativeBridge()?.notifyTaskDone?.(
-      title || 'Tarea terminada en Antigravity',
+      title || 'Tarea terminada',
       summary || 'Toca para abrir Artag Stream Deck y ver el resultado.'
     );
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
@@ -1310,10 +1528,12 @@ export class AppStore {
   }
 
   async openModule(moduleId: string): Promise<void> {
+    const canonicalId = moduleId === 'antigravity' ? 'agents' : moduleId;
+    if (canonicalId === 'agents') this.agentsDirectOpen = false;
     this.haptic();
-    this.patch({ activeView: moduleId });
+    this.patch({ activeView: canonicalId });
 
-    if (moduleId === 'cameras' && this.state.wolRelay.url && this.state.wolRelay.token) {
+    if (canonicalId === 'cameras' && this.state.wolRelay.url && this.state.wolRelay.token) {
       void this.pollDirectRelayCameras();
       if (this.state.connectionStatus !== 'connected') {
         return;
@@ -1325,12 +1545,12 @@ export class AppStore {
       return;
     }
 
-    const { result, state } = await this.client.openModule(moduleId);
+    const { result, state } = await this.client.openModule(canonicalId);
     if (state) {
       this.patch({
         moduleStates: {
           ...this.state.moduleStates,
-          [moduleId]: state,
+          [canonicalId]: state,
         },
       });
     }
@@ -1338,6 +1558,68 @@ export class AppStore {
       if (result.message) this.showToast(result.message);
     } else if (moduleId !== 'cameras') {
       this.showToast(result.error || 'Error abriendo módulo', true);
+    }
+  }
+
+  /**
+   * Abre "Agentes IA" directamente en el harness indicado (y opcionalmente en una
+   * conversación concreta). Se usa desde el banner/modal de notificaciones.
+   */
+  /** Indica si la vista de Agentes IA debe abrir directo el workspace (p. ej. desde una alerta). */
+  consumeAgentsDirectOpen(): boolean {
+    const value = this.agentsDirectOpen;
+    this.agentsDirectOpen = false;
+    return value;
+  }
+
+  async openAgentsHarness(harnessId: string, conversationId?: string): Promise<void> {
+    this.haptic();
+    this.agentsDirectOpen = true;
+    const cleanHarness = (harnessId || this.getAgentsState().activeHarnessId || 'antigravity').trim();
+    const ag = this.getAgentsState();
+    const switching = ag.activeHarnessId !== cleanHarness;
+    this.patch({
+      activeView: 'agents',
+      moduleStates: {
+        ...this.state.moduleStates,
+        agents: {
+          ...ag,
+          activeHarnessId: cleanHarness,
+          ...(switching
+            ? { conversations: [], selectedConversationId: null, selectedMessages: [] }
+            : {}),
+        },
+      },
+    });
+
+    if (this.state.connectionStatus !== 'connected') {
+      this.showToast('PC desconectado. Revisa el perfil en Ajustes.', true);
+      return;
+    }
+
+    try {
+      const selected = await this.client.executeAction('agents', 'select_harness', {
+        harnessId: cleanHarness,
+        ...(conversationId ? { conversationId } : {}),
+      });
+      const { result, state } = await this.client.openModule('agents');
+      if (state) {
+        this.patch({
+          moduleStates: {
+            ...this.state.moduleStates,
+            agents: state,
+          },
+        });
+      }
+      if (!result.ok) {
+        this.showToast(result.error || 'Error abriendo Agentes IA', true);
+      } else if (!selected.ok) {
+        this.showToast(selected.error || 'No se pudo seleccionar el harness', true);
+      } else if (result.message) {
+        this.showToast(result.message);
+      }
+    } catch {
+      this.showToast('No se pudo abrir Agentes IA en el PC', true);
     }
   }
 

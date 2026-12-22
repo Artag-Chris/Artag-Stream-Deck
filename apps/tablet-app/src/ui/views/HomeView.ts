@@ -1,8 +1,10 @@
 import type {
-  AntigravityState,
+  AgentsState,
   CamerasState,
   MacrosState,
+  ObsState,
   RecompState,
+  ShareState,
   SteamState,
   SystemState,
   YouTubeState,
@@ -12,6 +14,11 @@ import { getModuleIcon, ICONS } from '../icons';
 
 let activeDragCleanup: (() => void) | null = null;
 let draggingActive = false;
+let lastHomeSignature = '';
+
+export function resetHomeRenderCache(): void {
+  lastHomeSignature = '';
+}
 
 export function isHomeDragging(): boolean {
   return draggingActive;
@@ -39,6 +46,119 @@ export function renderHomeView(container: HTMLElement, store: AppStore): void {
 
   const state = store.getState();
   const orderedModules = store.getOrderedModules();
+  const activeProf = store.getActiveProfile();
+
+  // Build render signature so background telemetry ticks don't destroy scroll momentum
+  const sigParts: string[] = [
+    String(state.reorderMode),
+    state.connectionStatus,
+    String(state.authNeeded),
+    activeProf?.id ?? '',
+    activeProf?.macAddress ?? '',
+    String(Boolean(state.telemetry?.bridgeConnected)),
+    ...orderedModules.map((m) => m.id),
+  ];
+
+  // Collect live badge texts quickly before building DOM
+  const liveBadges: Record<string, string> = {};
+  for (const mod of orderedModules) {
+    let badge = '';
+    if (mod.id === 'youtube') {
+      const yt = state.moduleStates.youtube as YouTubeState | undefined;
+      if (yt?.playing) badge = `<div class="live-chip playing">▶ ${escapeHtml(yt.title)}</div>`;
+      else if (yt?.tabOpen) badge = `<div class="live-chip">Pestaña abierta</div>`;
+    } else if (mod.id === 'steam') {
+      const st = state.moduleStates.steam as SteamState | undefined;
+      if (st?.runningGames?.length) badge = `<div class="live-chip playing">🎮 ${escapeHtml(st.runningGames[0].name)}</div>`;
+      else if (st?.steamRunning) badge = `<div class="live-chip">Steam activo • ${st.games.length} juegos</div>`;
+    } else if (mod.id === 'recomp') {
+      const rc = state.moduleStates.recomp as RecompState | undefined;
+      if (rc?.runningGames?.length) badge = `<div class="live-chip playing">🎮 ${escapeHtml(rc.runningGames[0].name)}</div>`;
+      else if (rc?.installedGames?.length) badge = `<div class="live-chip">${rc.installedGames.length} instalados • ${rc.profile?.username || 'Local'}</div>`;
+    } else if (mod.id === 'system') {
+      const sys = state.moduleStates.system as SystemState | undefined;
+      if (sys?.metrics?.gpuTempC != null) badge = `<div class="live-chip">GPU ${sys.metrics.gpuTempC}°C • CPU ${sys.metrics.cpuPercent}%</div>`;
+      else if (sys?.specs?.hostname) badge = `<div class="live-chip">${escapeHtml(sys.specs.hostname)}</div>`;
+    } else if (mod.id === 'agents' || mod.id === 'antigravity') {
+      const ag = (state.moduleStates.agents || state.moduleStates.antigravity) as AgentsState | undefined;
+      const runningCount =
+        ag?.harnesses?.reduce((sum, h) => sum + (h.runningCount || 0), 0) ||
+        ag?.conversations?.filter((c) => c.runState === 'running').length ||
+        0;
+      const pendingCount = ag?.pendingRequests?.length || 0;
+      if (pendingCount > 0) badge = `<div class="live-chip playing">⚡ ${pendingCount} solicitud${pendingCount > 1 ? 'es' : ''} pendiente${pendingCount > 1 ? 's' : ''}</div>`;
+      else if (runningCount) badge = `<div class="live-chip playing">⚡ ${runningCount} tarea${runningCount > 1 ? 's' : ''} ejecutando</div>`;
+      else if (ag?.harnesses?.length) {
+        const connected = ag.harnesses.filter((h) => h.connected).length;
+        badge = `<div class="live-chip">🤖 ${connected}/${ag.harnesses.length} agentes activos</div>`;
+      } else if (ag?.conversations?.length) badge = `<div class="live-chip">${ag.conversations.length} conversaciones</div>`;
+    } else if (mod.id === 'cameras') {
+      const cs = state.moduleStates.cameras as CamerasState | undefined;
+      if (cs?.armedCount) badge = `<div class="live-chip playing">🛡️ Vigilando (${cs.armedCount} armada${cs.armedCount > 1 ? 's' : ''})</div>`;
+      else if (cs?.cameras?.length) badge = `<div class="live-chip">📹 ${cs.cameras.length} cámara${cs.cameras.length > 1 ? 's' : ''} lista${cs.cameras.length > 1 ? 's' : ''}</div>`;
+    } else if (mod.id === 'macros') {
+      const mc = state.moduleStates.macros as MacrosState | undefined;
+      const lastRun = mc?.recentRuns?.[0];
+      if (lastRun) badge = `<div class="live-chip${lastRun.success ? ' playing' : ''}">⚡ ${escapeHtml(lastRun.macroName)}</div>`;
+      else if (mc?.macros?.length) badge = `<div class="live-chip">⚡ ${mc.macros.length} ${mc.macros.length === 1 ? 'botón listo' : 'botones listos'}</div>`;
+    } else if (mod.id === 'obs') {
+      const obs = state.moduleStates.obs as ObsState | undefined;
+      if (obs?.streaming) badge = `<div class="live-chip playing">🔴 EN VIVO • ${escapeHtml(obs.streamTimecode)}</div>`;
+      else if (obs?.recording) badge = `<div class="live-chip playing">⏺ Grabando • ${escapeHtml(obs.recordTimecode)}</div>`;
+      else if (obs?.connected && obs.currentScene) badge = `<div class="live-chip">🎬 ${escapeHtml(obs.currentScene)}</div>`;
+      else if (obs && !obs.wsEnabled) badge = `<div class="live-chip">Activar WebSocket</div>`;
+      else if (obs && !obs.running) badge = `<div class="live-chip">OBS cerrado</div>`;
+    } else if (mod.id === 'share') {
+      const sh = state.moduleStates.share as ShareState | undefined;
+      if (sh?.hubConnected) {
+        const online = sh.devices.filter((d) => d.online).length;
+        badge = `<div class="live-chip playing">🌐 ${online} online • ${sh.inbox.length} msg</div>`;
+      } else {
+        badge = `<div class="live-chip">Sin vincular</div>`;
+      }
+    }
+    liveBadges[mod.id] = badge;
+    sigParts.push(`${mod.id}:${badge}`);
+  }
+
+  // Structural signature: only rebuild full DOM when layout/modules/banners change.
+  // Live badge text (CPU %, OBS timecode, etc.) is patched in-place so scroll NEVER resets!
+  const structuralSignature = [
+    String(state.reorderMode),
+    state.connectionStatus,
+    String(state.authNeeded),
+    activeProf?.id ?? '',
+    activeProf?.macAddress ?? '',
+    ...orderedModules.map((m) => m.id),
+  ].join('|');
+
+  if (structuralSignature === lastHomeSignature && container.querySelector('.home-view')) {
+    const bridgePill = container.querySelector<HTMLElement>('.bridge-pill');
+    if (bridgePill) {
+      const online = Boolean(state.telemetry?.bridgeConnected);
+      bridgePill.className = `bridge-pill ${online ? 'online' : 'offline'}`;
+      bridgePill.innerHTML = `<span class="mini-dot"></span>${
+        online ? 'Extensión Navegador Activa' : 'Extensión Navegador Offline'
+      }`;
+    }
+    for (const mod of orderedModules) {
+      const card = container.querySelector<HTMLElement>(`.module-card[data-module-id="${CSS.escape(mod.id)}"]`);
+      if (!card) continue;
+      const html = liveBadges[mod.id] || '';
+      const existing = card.querySelector('.live-chip');
+      if (!html) {
+        existing?.remove();
+      } else if (existing) {
+        if (existing.outerHTML !== html) {
+          existing.outerHTML = html;
+        }
+      } else {
+        card.insertAdjacentHTML('beforeend', html);
+      }
+    }
+    return;
+  }
+  lastHomeSignature = structuralSignature;
 
   const wrapper = document.createElement('div');
   wrapper.className = 'home-view' + (state.reorderMode ? ' reorder-active' : '');
@@ -77,7 +197,6 @@ export function renderHomeView(container: HTMLElement, store: AppStore): void {
     store.setReorderMode(!store.getState().reorderMode);
   });
 
-  const activeProf = store.getActiveProfile();
   if (state.connectionStatus !== 'connected' && state.authNeeded && activeProf) {
     const pairBanner = document.createElement('div');
     pairBanner.className = 'steam-running-banner';
@@ -161,10 +280,21 @@ export function renderHomeView(container: HTMLElement, store: AppStore): void {
       } else if (sys?.specs?.hostname) {
         liveBadge = `<div class="live-chip">${escapeHtml(sys.specs.hostname)}</div>`;
       }
-    } else if (mod.id === 'antigravity') {
-      const ag = state.moduleStates.antigravity as AntigravityState | undefined;
-      if (ag?.runningCount) {
-        liveBadge = `<div class="live-chip playing">⚡ ${ag.runningCount} tarea${ag.runningCount > 1 ? 's' : ''} ejecutando</div>`;
+    } else if (mod.id === 'agents' || mod.id === 'antigravity') {
+      const ag = (state.moduleStates.agents ||
+        state.moduleStates.antigravity) as AgentsState | undefined;
+      const runningCount =
+        ag?.harnesses?.reduce((sum, h) => sum + (h.runningCount || 0), 0) ||
+        ag?.conversations?.filter((c) => c.runState === 'running').length ||
+        0;
+      const pendingCount = ag?.pendingRequests?.length || 0;
+      if (pendingCount > 0) {
+        liveBadge = `<div class="live-chip playing">⚡ ${pendingCount} solicitud${pendingCount > 1 ? 'es' : ''} pendiente${pendingCount > 1 ? 's' : ''}</div>`;
+      } else if (runningCount) {
+        liveBadge = `<div class="live-chip playing">⚡ ${runningCount} tarea${runningCount > 1 ? 's' : ''} ejecutando</div>`;
+      } else if (ag?.harnesses?.length) {
+        const connected = ag.harnesses.filter((h) => h.connected).length;
+        liveBadge = `<div class="live-chip">🤖 ${connected}/${ag.harnesses.length} agentes activos</div>`;
       } else if (ag?.conversations?.length) {
         liveBadge = `<div class="live-chip">${ag.conversations.length} conversaciones</div>`;
       }
@@ -182,6 +312,19 @@ export function renderHomeView(container: HTMLElement, store: AppStore): void {
         liveBadge = `<div class="live-chip${lastRun.success ? ' playing' : ''}">⚡ ${escapeHtml(lastRun.macroName)}</div>`;
       } else if (mc?.macros?.length) {
         liveBadge = `<div class="live-chip">⚡ ${mc.macros.length} ${mc.macros.length === 1 ? 'botón listo' : 'botones listos'}</div>`;
+      }
+    } else if (mod.id === 'obs') {
+      const obs = state.moduleStates.obs as ObsState | undefined;
+      if (obs?.streaming) {
+        liveBadge = `<div class="live-chip playing">🔴 EN VIVO • ${escapeHtml(obs.streamTimecode)}</div>`;
+      } else if (obs?.recording) {
+        liveBadge = `<div class="live-chip playing">⏺ Grabando • ${escapeHtml(obs.recordTimecode)}</div>`;
+      } else if (obs?.connected && obs.currentScene) {
+        liveBadge = `<div class="live-chip">🎬 ${escapeHtml(obs.currentScene)}</div>`;
+      } else if (obs && !obs.wsEnabled) {
+        liveBadge = `<div class="live-chip">Activar WebSocket</div>`;
+      } else if (obs && !obs.running) {
+        liveBadge = `<div class="live-chip">OBS cerrado</div>`;
       }
     }
 

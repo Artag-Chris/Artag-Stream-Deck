@@ -2,14 +2,16 @@ import './ui/styles/main.css';
 import { WebSocketDeckClient } from './infrastructure/WebSocketDeckClient';
 import { AppStore } from './application/AppStore';
 import { ICONS } from './ui/icons';
-import { renderHomeView } from './ui/views/HomeView';
+import { renderHomeView, resetHomeRenderCache } from './ui/views/HomeView';
 import { YouTubeViewController } from './ui/views/modules/YouTubeView';
 import { SteamViewController } from './ui/views/modules/SteamView';
 import { RecompViewController } from './ui/views/modules/RecompView';
 import { SystemViewController } from './ui/views/modules/SystemView';
-import { AntigravityViewController } from './ui/views/modules/AntigravityView';
+import { AgentsViewController } from './ui/views/modules/AgentsView';
 import { CamerasViewController } from './ui/views/modules/CamerasView';
 import { MacrosViewController } from './ui/views/modules/MacrosView';
+import { ObsViewController } from './ui/views/modules/ObsView';
+import { ShareViewController } from './ui/views/modules/ShareView';
 
 const appRoot = document.getElementById('app')!;
 
@@ -47,11 +49,12 @@ appRoot.innerHTML = `
 
   <div class="ag-alert-banner" id="agAlertBanner">
     <div class="ag-alert-info">
-      <span class="ag-alert-badge">✅ Tarea terminada</span>
+      <span class="ag-alert-badge" id="agAlertBadge">✅ Tarea terminada</span>
       <strong id="agAlertTitle">-</strong>
+      <span class="ag-alert-detail" id="agAlertDetail"></span>
     </div>
     <div class="ag-alert-actions">
-      <button type="button" class="modal-btn primary" id="agAlertOpenBtn">Abrir Antigravity</button>
+      <button type="button" class="modal-btn primary" id="agAlertOpenBtn">Abrir Agentes IA</button>
       <button type="button" class="modal-btn" id="agAlertDismissBtn">OK</button>
     </div>
   </div>
@@ -59,7 +62,7 @@ appRoot.innerHTML = `
   <div class="modal-backdrop" id="agPromptModal">
     <div class="modal ag-prompt-modal">
       <div class="modal-head-row">
-        <span class="ag-alert-badge">⚡ Antigravity espera tu decisión</span>
+        <span class="ag-alert-badge" id="agPromptBadge">⚡ Un agente espera tu decisión</span>
         <button type="button" class="modal-btn" id="agPromptCloseBtn">✕</button>
       </div>
       <h3 id="agPromptTitle">Acción requerida</h3>
@@ -129,10 +132,13 @@ const clockEl = document.getElementById('clock')!;
 const mainContent = document.getElementById('mainContent')!;
 const toastEl = document.getElementById('toast')!;
 const agAlertBanner = document.getElementById('agAlertBanner')!;
+const agAlertBadge = document.getElementById('agAlertBadge')!;
 const agAlertTitle = document.getElementById('agAlertTitle')!;
+const agAlertDetail = document.getElementById('agAlertDetail')!;
 const agAlertOpenBtn = document.getElementById('agAlertOpenBtn')!;
 const agAlertDismissBtn = document.getElementById('agAlertDismissBtn')!;
 const agPromptModal = document.getElementById('agPromptModal')!;
+const agPromptBadge = document.getElementById('agPromptBadge')!;
 const agPromptTitle = document.getElementById('agPromptTitle')!;
 const agPromptDetail = document.getElementById('agPromptDetail')!;
 const agPromptOptions = document.getElementById('agPromptOptions')!;
@@ -168,11 +174,48 @@ const ytView = new YouTubeViewController();
 const steamView = new SteamViewController();
 const recompView = new RecompViewController();
 const systemView = new SystemViewController();
-const antigravityView = new AntigravityViewController();
+const agentsView = new AgentsViewController();
 const camerasView = new CamerasViewController();
 const macrosView = new MacrosViewController();
+const obsView = new ObsViewController();
+const shareView = new ShareViewController();
 
 let mountedView: string | null = null;
+let homeTouching = false;
+let homeScrollTimer: ReturnType<typeof setTimeout> | null = null;
+let homeRenderPending = false;
+
+mainContent.addEventListener('touchstart', () => {
+  if (mountedView === 'home') homeTouching = true;
+}, { passive: true });
+
+mainContent.addEventListener('touchend', () => {
+  homeTouching = false;
+  if (homeRenderPending) {
+    if (homeScrollTimer) clearTimeout(homeScrollTimer);
+    homeScrollTimer = setTimeout(() => {
+      if (!homeTouching && mountedView === 'home' && homeRenderPending) {
+        homeRenderPending = false;
+        renderHomeView(mainContent, store);
+      }
+    }, 380);
+  }
+}, { passive: true });
+
+mainContent.addEventListener('touchcancel', () => {
+  homeTouching = false;
+}, { passive: true });
+
+mainContent.addEventListener('scroll', () => {
+  if (mountedView !== 'home') return;
+  if (homeScrollTimer) clearTimeout(homeScrollTimer);
+  homeScrollTimer = setTimeout(() => {
+    if (!homeTouching && mountedView === 'home' && homeRenderPending) {
+      homeRenderPending = false;
+      renderHomeView(mainContent, store);
+    }
+  }, 420);
+}, { passive: true });
 
 function renderProfilesModal(): void {
   const s = store.getState();
@@ -304,23 +347,30 @@ function render(): void {
   }
 
   if (s.activeAlert) {
-    const alertKind = s.activeAlert.conversationId;
-    const badgeEl = agAlertBanner.querySelector('.ag-alert-badge');
-    if (badgeEl) {
-      badgeEl.textContent =
-        alertKind === 'steam'
-          ? '🎮 Descarga lista en Steam'
-          : alertKind === 'cameras'
-            ? '🚨 Sensor de movimiento'
-            : '✅ Tarea terminada';
+    const alert = s.activeAlert;
+    const alertKind = alert.conversationId;
+    let badgeText = '✅ Tarea terminada';
+    let openLabel = `Abrir ${alert.harnessName || 'Agentes IA'}`;
+    let detailText = alert.detail || '';
+    if (!alert.harnessId) {
+      if (alertKind === 'steam') {
+        badgeText = '🎮 Descarga lista en Steam';
+        openLabel = 'Abrir Steam';
+        detailText = '';
+      } else if (alertKind === 'cameras') {
+        badgeText = '🚨 Sensor de movimiento';
+        openLabel = 'Ver Cámara';
+        detailText = '';
+      }
+    } else {
+      badgeText = `✅ ${alert.harnessName || 'Agente'} terminó la tarea`;
+      detailText = `Conversación: ${alert.detail || alertKind}`;
     }
-    agAlertOpenBtn.textContent =
-      alertKind === 'steam'
-        ? 'Abrir Steam'
-        : alertKind === 'cameras'
-          ? 'Ver Cámara'
-          : 'Abrir Antigravity';
-    agAlertTitle.textContent = s.activeAlert.title;
+    agAlertBadge.textContent = badgeText;
+    agAlertOpenBtn.textContent = openLabel;
+    agAlertTitle.textContent = alert.title;
+    agAlertDetail.textContent = detailText;
+    agAlertDetail.style.display = detailText ? '' : 'none';
     agAlertBanner.classList.add('show');
   } else {
     agAlertBanner.classList.remove('show');
@@ -328,11 +378,13 @@ function render(): void {
 
   if (s.activePendingPrompt) {
     const p = s.activePendingPrompt;
+    agPromptBadge.textContent = `⚡ ${p.harnessName || 'Un agente'} espera tu decisión`;
     agPromptTitle.textContent = p.title;
     agPromptDetail.textContent = p.detail || '';
     agPromptDetail.style.display = p.detail ? 'block' : 'none';
-    if (agPromptModal.dataset.promptId !== p.id) {
-      agPromptModal.dataset.promptId = p.id;
+    const promptKey = `${p.harnessId || 'unknown'}:${p.id}`;
+    if (agPromptModal.dataset.promptId !== promptKey) {
+      agPromptModal.dataset.promptId = promptKey;
       agPromptOptions.innerHTML = '';
       for (const opt of p.options) {
         const btn = document.createElement('button');
@@ -342,7 +394,7 @@ function render(): void {
           (opt.style === 'primary' ? 'primary' : opt.style === 'danger' ? 'danger-btn' : '');
         btn.textContent = opt.label;
         btn.addEventListener('click', () => {
-          void store.respondPendingPrompt(opt);
+          void store.respondPendingPrompt(opt, p.id, p.harnessId);
         });
         agPromptOptions.appendChild(btn);
       }
@@ -372,10 +424,16 @@ function render(): void {
   }
 
   if (s.activeView === 'home') {
-    const prevScroll = mainContent.scrollTop;
-    mountedView = 'home';
-    renderHomeView(mainContent, store);
-    mainContent.scrollTop = prevScroll;
+    if (mountedView !== 'home') {
+      mountedView = 'home';
+      homeRenderPending = false;
+      resetHomeRenderCache();
+      renderHomeView(mainContent, store);
+    } else if (homeTouching) {
+      homeRenderPending = true;
+    } else {
+      renderHomeView(mainContent, store);
+    }
   } else if (s.activeView === 'youtube') {
     if (mountedView !== 'youtube') {
       mountedView = 'youtube';
@@ -404,12 +462,12 @@ function render(): void {
     } else {
       systemView.update(store);
     }
-  } else if (s.activeView === 'antigravity') {
-    if (mountedView !== 'antigravity') {
-      mountedView = 'antigravity';
-      antigravityView.mount(mainContent, store);
+  } else if (s.activeView === 'agents' || s.activeView === 'antigravity') {
+    if (mountedView !== 'agents') {
+      mountedView = 'agents';
+      agentsView.mount(mainContent, store);
     } else {
-      antigravityView.update(store);
+      agentsView.update(store);
     }
   } else if (s.activeView === 'cameras') {
     if (mountedView !== 'cameras') {
@@ -424,6 +482,20 @@ function render(): void {
       macrosView.mount(mainContent, store);
     } else {
       macrosView.update(store);
+    }
+  } else if (s.activeView === 'obs') {
+    if (mountedView !== 'obs') {
+      mountedView = 'obs';
+      obsView.mount(mainContent, store);
+    } else {
+      obsView.update(store);
+    }
+  } else if (s.activeView === 'share') {
+    if (mountedView !== 'share') {
+      mountedView = 'share';
+      shareView.mount(mainContent, store);
+    } else {
+      shareView.update(store);
     }
   }
 }
@@ -460,11 +532,19 @@ testWolRelayBtn.addEventListener('click', () => {
 });
 
 agAlertOpenBtn.addEventListener('click', () => {
-  const kind = store.getState().activeAlert?.conversationId;
-  const targetModule =
-    kind === 'steam' ? 'steam' : kind === 'cameras' ? 'cameras' : 'antigravity';
+  const alert = store.getState().activeAlert;
   store.dismissAlert();
-  void store.openModule(targetModule);
+  if (!alert) return;
+  if (alert.conversationId === 'steam') {
+    void store.openModule('steam');
+  } else if (alert.conversationId === 'cameras' && !alert.harnessId) {
+    void store.openModule('cameras');
+  } else {
+    void store.openAgentsHarness(
+      alert.harnessId || 'antigravity',
+      alert.conversationId || undefined
+    );
+  }
 });
 agAlertDismissBtn.addEventListener('click', () => {
   store.dismissAlert();
