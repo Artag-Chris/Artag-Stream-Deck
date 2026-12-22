@@ -21,7 +21,22 @@ interface HarnessDefinition {
   fixedSelectOptions: Record<string, string[]>;
 }
 
-const ANTIGRAVITY_MODELS = ['flash', 'pro', 'flash_lite'];
+const ANTIGRAVITY_MODEL_OPTIONS = [
+  { value: 'helium_medium', label: 'Gemini Helium (Medium)' },
+  { value: 'helium_high', label: 'Gemini Helium (High)' },
+  { value: 'helium_low', label: 'Gemini Helium (Low)' },
+  { value: 'neon_medium', label: 'Gemini Neon (Medium)' },
+  { value: 'neon_high', label: 'Gemini Neon (High)' },
+  { value: 'carbon_medium', label: 'Gemini Carbon (Medium)' },
+  { value: 'carbon_high', label: 'Gemini Carbon (High)' },
+  { value: 'orchestrator_neon', label: 'Orchestrator (Neon)' },
+  { value: 'orchestrator_carbon', label: 'Orchestrator (Carbon)' },
+  { value: 'flash', label: 'Flash' },
+  { value: 'pro', label: 'Pro' },
+  { value: 'flash_lite', label: 'Lite' },
+];
+
+const ANTIGRAVITY_MODELS = ANTIGRAVITY_MODEL_OPTIONS.map((o) => o.value);
 
 function buildDefinitions(homeDir: string): Record<string, HarnessDefinition> {
   const defaultBrain = path.join(homeDir, '.gemini', 'antigravity', 'brain');
@@ -69,11 +84,7 @@ function buildDefinitions(homeDir: string): Record<string, HarnessDefinition> {
           key: 'model',
           label: 'Modelo por defecto',
           type: 'select',
-          options: [
-            { value: 'flash', label: 'Flash' },
-            { value: 'pro', label: 'Pro' },
-            { value: 'flash_lite', label: 'Lite' },
-          ],
+          options: ANTIGRAVITY_MODEL_OPTIONS,
         },
         {
           key: 'processName',

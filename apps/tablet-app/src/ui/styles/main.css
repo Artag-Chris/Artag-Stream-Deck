@@ -9174,3 +9174,24 @@ label.mods-result:has(input:checked) {
     gap: 6px !important;
   }
 }
+
+.ag-force-send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 12px;
+  min-height: 38px;
+  border-radius: 10px;
+  border: 1px solid rgba(251, 191, 36, 0.78);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.36), rgba(217, 119, 6, 0.28));
+  color: #fef3c7;
+  font-size: clamp(0.76rem, 1.5vw, 0.86rem);
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ag-force-send-btn:active {
+  transform: scale(0.96);
+}

@@ -106,6 +106,7 @@ export class HarnessModule implements DeckModulePort {
       'dismiss_pending_request',
       'dismiss_pending_prompt',
       'interrupt',
+      'force_send',
       'set_model',
       'set_agent',
       'get_harness_config',
@@ -800,6 +801,32 @@ export class HarnessModule implements DeckModulePort {
 
       case 'interrupt': {
         return this.actionInterrupt(payload);
+      }
+
+      case 'force_send': {
+        const runtime = this.resolveRuntime(payload);
+        if (!runtime) return { ok: false, error: 'Harness no encontrado' };
+        const prompt = typeof payload.prompt === 'string' ? payload.prompt.trim() : '';
+        if (!prompt) return { ok: false, error: 'El prompt está vacío' };
+        const conversationId =
+          typeof payload.conversationId === 'string' && payload.conversationId.trim()
+            ? payload.conversationId.trim()
+            : runtime.selectedConversationId || undefined;
+        // Best-effort interrupt first to unstick any hung task
+        if (conversationId && typeof runtime.adapter.interrupt === 'function') {
+          try {
+            await runtime.adapter.interrupt(conversationId);
+          } catch {
+            // proceed with sending even if interrupt wasn't needed
+          }
+          await sleep(250);
+        }
+        return this.executeAction('send_to_active_window', {
+          harnessId: runtime.adapter.id,
+          conversationId,
+          prompt,
+          ...(typeof payload.clientMsgId === 'string' ? { clientMsgId: payload.clientMsgId } : {}),
+        });
       }
 
       case 'get_harness_config': {

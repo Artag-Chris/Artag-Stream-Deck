@@ -15,6 +15,15 @@ import { ICONS } from '../../icons';
 type AgTab = 'all' | 'running' | 'pinned' | 'archived';
 
 const FALLBACK_ANTIGRAVITY_MODELS: AgentModelOption[] = [
+  { id: 'helium_medium', label: 'Gemini Helium (Medium)' },
+  { id: 'helium_high', label: 'Gemini Helium (High)' },
+  { id: 'helium_low', label: 'Gemini Helium (Low)' },
+  { id: 'neon_medium', label: 'Gemini Neon (Medium)' },
+  { id: 'neon_high', label: 'Gemini Neon (High)' },
+  { id: 'carbon_medium', label: 'Gemini Carbon (Medium)' },
+  { id: 'carbon_high', label: 'Gemini Carbon (High)' },
+  { id: 'orchestrator_neon', label: 'Orchestrator (Neon)' },
+  { id: 'orchestrator_carbon', label: 'Orchestrator (Carbon)' },
   { id: 'flash', label: 'Flash' },
   { id: 'pro', label: 'Pro' },
   { id: 'flash_lite', label: 'Lite' },
@@ -217,6 +226,9 @@ export class AgentsViewController {
                   <span class="btn-svg">${ICONS.send}</span>
                   <span>Enviar al Chat</span>
                 </button>
+                <button type="button" class="ag-force-send-btn" id="agForceSendBtn" title="Interrumpe la tarea actual y envía tu prompt inmediatamente" style="display:none;">
+                  ⚡ Forzar
+                </button>
                 <button type="button" class="ag-new-thread-btn" id="agNewThreadBtn" title="Crear una conversación nueva con este prompt">
                   + Nuevo Hilo
                 </button>
@@ -382,6 +394,41 @@ export class AgentsViewController {
         }, 6000);
       }
       if (promptInput) promptInput.value = '';
+    });
+
+    container.querySelector('#agForceSendBtn')?.addEventListener('click', () => {
+      const harness = this.getActiveHarness(store);
+      const prompt = promptInput?.value.trim() || '';
+      if (!harness) {
+        store.showToast('Selecciona un harness primero', true);
+        return;
+      }
+      if (!prompt) {
+        store.showToast('Escribe tu prompt antes de forzar el envío', true);
+        return;
+      }
+      const selectedId = store.getAgentsState().selectedConversationId;
+      void store
+        .triggerAction('agents', 'force_send', {
+          harnessId: harness.id,
+          conversationId: selectedId || undefined,
+          prompt,
+          clientMsgId: `force_${Date.now()}`,
+        })
+        .then((res) => {
+          if (res?.ok && promptInput) {
+            const echo = container.querySelector<HTMLElement>('#agEchoPill');
+            if (echo) {
+              const preview = prompt.length > 90 ? `${prompt.slice(0, 90)}…` : prompt;
+              echo.textContent = `⚡ Forzado: "${preview}"`;
+              echo.style.display = 'block';
+              setTimeout(() => {
+                echo.style.display = 'none';
+              }, 6000);
+            }
+            promptInput.value = '';
+          }
+        });
     });
 
     newThreadBtn?.addEventListener('click', async () => {
@@ -956,6 +1003,10 @@ export class AgentsViewController {
     }
     if (sendActiveLabel) {
       sendActiveLabel.textContent = isRunning ? 'Encolar' : 'Enviar al Chat';
+    }
+    const forceSendBtn = this.root.querySelector<HTMLElement>('#agForceSendBtn');
+    if (forceSendBtn) {
+      forceSendBtn.style.display = isRunning || isCancelling ? 'inline-flex' : 'none';
     }
 
     if (!messagesEl) return;
