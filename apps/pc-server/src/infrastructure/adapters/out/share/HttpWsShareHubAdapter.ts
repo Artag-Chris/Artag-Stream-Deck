@@ -159,6 +159,21 @@ export class HttpWsShareHubAdapter implements ShareHubPort {
     }
   }
 
+  async createPairCode(): Promise<{ code: string; expiresAt: string; hubUrl: string }> {
+    if (!this.config?.token) {
+      throw new Error('Primero vincula este PC al Share Hub');
+    }
+    const res = await this.apiFetch<{ ok: boolean; code: string; expiresAt: string }>(
+      '/api/pair/code',
+      { method: 'POST' },
+    );
+    return {
+      code: res.code,
+      expiresAt: res.expiresAt,
+      hubUrl: this.config.hubUrl,
+    };
+  }
+
   async sendText(input: {
     targetDeviceIds?: string[];
     kind?: ShareItemKind;

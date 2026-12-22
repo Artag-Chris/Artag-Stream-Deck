@@ -204,6 +204,13 @@ export class HttpWsShareGateway {
       return;
     }
 
+    applyCorsHeaders(req, res);
+    if ((req.method ?? 'GET') === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
     const method = req.method ?? 'GET';
 
@@ -215,8 +222,13 @@ export class HttpWsShareGateway {
       }
 
       if (method === 'POST' && url.pathname === '/api/pair/code') {
-        if (!isLoopback(remoteIp)) {
-          sendJson(res, 403, { ok: false, error: 'Solo se permite generar códigos localmente' });
+        const pairToken = extractBearer(req.headers.authorization);
+        const isAuthedDevice = Boolean(pairToken && this.service.authenticate(pairToken, remoteIp));
+        if (!isLoopback(remoteIp) && !isAuthedDevice) {
+          sendJson(res, 403, {
+            ok: false,
+            error: 'Solo se permite generar códigos localmente o desde un equipo ya vinculado',
+          });
           return;
         }
         const created = this.service.createPairingCode();
@@ -454,6 +466,16 @@ function extractBearer(authHeader?: string): string | null {
   if (!authHeader) return null;
   const m = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
   return m ? m[1]!.trim() : null;
+}
+
+function applyCorsHeaders(req: IncomingMessage, res: ServerResponse): void {
+  const origin = req.headers.origin;
+  if (!origin) return;
+  res.setHeader('Access-Control-Allow-Origin', origin);
+  res.setHeader('Vary', 'Origin');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+  res.setHeader('Access-Control-Max-Age', '86400');
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {

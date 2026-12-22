@@ -21,6 +21,11 @@ function createMockHub(): ShareHubPort & { state: ShareState } {
     start: () => {},
     refresh: async () => mock.state,
     pair: async () => ({ ok: true }),
+    createPairCode: async () => ({
+      code: '123456',
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+      hubUrl: 'http://100.83.150.114:3032',
+    }),
     sendText: async (input) => {
       const item = {
         id: 'i1',

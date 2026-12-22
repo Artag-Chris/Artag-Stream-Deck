@@ -75,6 +75,10 @@ export class ShareModule implements DeckModulePort {
           if (!res.ok) return { ok: false, error: res.error || 'No se pudo vincular' };
           return { ok: true, message: 'PC vinculado al Share Hub' };
         }
+        case 'create_pair_code': {
+          const created = await this.hub.createPairCode();
+          return { ok: true, message: `Código generado: ${created.code}`, data: created };
+        }
         case 'send_text': {
           const textContent = String(payload?.textContent ?? '').trim();
           if (!textContent) return { ok: false, error: 'Escribe un texto o enlace' };

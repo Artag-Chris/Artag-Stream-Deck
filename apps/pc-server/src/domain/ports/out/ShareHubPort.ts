@@ -8,6 +8,7 @@ export interface ShareHubPort {
   start(): void;
   refresh(): Promise<ShareState>;
   pair(hubUrl: string, code: string, name?: string): Promise<{ ok: boolean; error?: string }>;
+  createPairCode(): Promise<{ code: string; expiresAt: string; hubUrl: string }>;
   sendText(input: {
     targetDeviceIds?: string[];
     kind?: ShareItemKind;

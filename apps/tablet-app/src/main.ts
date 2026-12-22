@@ -12,6 +12,7 @@ import { CamerasViewController } from './ui/views/modules/CamerasView';
 import { MacrosViewController } from './ui/views/modules/MacrosView';
 import { ObsViewController } from './ui/views/modules/ObsView';
 import { ShareViewController } from './ui/views/modules/ShareView';
+import { DirectShareHubClient } from './infrastructure/DirectShareHubClient';
 
 const appRoot = document.getElementById('app')!;
 
@@ -179,6 +180,8 @@ const camerasView = new CamerasViewController();
 const macrosView = new MacrosViewController();
 const obsView = new ObsViewController();
 const shareView = new ShareViewController();
+const directShare = new DirectShareHubClient();
+shareView.setDirectClient(directShare);
 
 let mountedView: string | null = null;
 let homeTouching = false;
@@ -554,8 +557,14 @@ agPromptCloseBtn.addEventListener('click', () => {
 });
 
 store.subscribe(render);
+directShare.subscribe(() => {
+  if (mountedView === 'share') {
+    shareView.update(store);
+  }
+});
 render();
 store.start();
+directShare.start();
 
 // Android Share Intent ("Compartir → Artag Stream Deck": texto, enlaces, fotos y archivos)
 function checkAndroidSharedIntent(): void {

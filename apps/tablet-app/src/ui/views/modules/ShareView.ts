@@ -1,5 +1,9 @@
 import type { FileEntry, FileRootEntry, ShareState } from '@artag/contracts';
 import { getNativeBridge, type AppStore } from '../../../application/AppStore';
+import {
+  guessAndroidDeviceName,
+  type DirectShareHubClient,
+} from '../../../infrastructure/DirectShareHubClient';
 import { ICONS } from '../../icons';
 
 function escapeHtml(text: string): string {
@@ -32,12 +36,35 @@ function formatTime(iso: string): string {
 export class ShareViewController {
   private root: HTMLElement | null = null;
   private store: AppStore | null = null;
+  private directClient: DirectShareHubClient | null = null;
   private selectedTargetId = 'all';
   private lastDevicesSig = '';
   private lastInboxSig = '';
   private lastClipSig = '';
   private pickerCurrentPath = '';
   private pickerParentPath = '';
+
+  setDirectClient(client: DirectShareHubClient): void {
+    this.directClient = client;
+  }
+
+  private isPcOnline(): boolean {
+    return this.store?.getState().connectionStatus === 'connected';
+  }
+
+  private isDirectMode(): boolean {
+    if (!this.directClient?.isPaired()) return false;
+    const pcSh = this.store?.getShareState();
+    const pcReady = this.isPcOnline() && Boolean(pcSh?.selfDeviceId && pcSh.hubConnected);
+    return !pcReady;
+  }
+
+  private getEffectiveShareState(): ShareState {
+    if (this.isDirectMode() && this.directClient) {
+      return this.directClient.getState();
+    }
+    return this.store!.getShareState();
+  }
 
   mount(container: HTMLElement, store: AppStore): void {
     this.store = store;
@@ -79,8 +106,26 @@ export class ShareViewController {
         <div class="share-pair-grid">
           <input type="text" class="share-input" id="shareHubUrlInput" value="http://100.83.150.114:3032" placeholder="URL Hub (http://100.83.150.114:3032)" />
           <input type="text" class="share-input" id="sharePairCodeInput" inputmode="numeric" maxlength="6" placeholder="Código 6 dígitos" />
-          <button type="button" class="share-send-btn" id="sharePairBtn">🔑 Vincular</button>
+          <button type="button" class="share-send-btn" id="sharePairBtn">🔑 Vincular PC</button>
         </div>
+      </section>
+
+      <section class="share-card" id="shareDirectPairCard" style="display:none;">
+        <div class="obs-card-head">
+          <h2>📱 Vincular este dispositivo directo</h2>
+          <span class="obs-pill">Sin PC</span>
+        </div>
+        <p class="share-help">Conecta esta tablet/celular directo al Share Hub por Tailscale para compartir archivos y notas aunque el PC esté apagado.</p>
+        <div class="share-pair-grid">
+          <input type="text" class="share-input" id="shareDirectHubUrlInput" value="http://100.83.150.114:3032" placeholder="URL Hub (http://100.83.150.114:3032)" />
+          <input type="text" class="share-input" id="shareDirectNameInput" value="${escapeHtml(guessAndroidDeviceName())}" placeholder="Nombre de este dispositivo" />
+          <input type="text" class="share-input" id="shareDirectCodeInput" inputmode="numeric" maxlength="6" placeholder="Código 6 dígitos" />
+          <div class="share-clip-actions">
+            <button type="button" class="share-mini-btn" id="shareGenPairCodeBtn">🎟️ Generar código</button>
+            <button type="button" class="share-send-btn" id="shareDirectPairBtn">🔑 Vincular directo</button>
+          </div>
+        </div>
+        <div class="share-help" id="shareDirectPairStatus" style="display:none;"></div>
       </section>
 
       <div class="share-layout" id="shareMainLayout">
@@ -149,6 +194,10 @@ export class ShareViewController {
             <div class="share-storage-meta" id="shareStorageMeta">
               TTL automático: 4 días • Máx por archivo: 10 GB
             </div>
+            <div class="share-clip-actions" id="shareDirectStatusRow" style="display:none;margin-top:8px;">
+              <span class="share-help" id="shareDirectLinkedLabel" style="margin:0;"></span>
+              <button type="button" class="share-mini-btn danger" id="shareDirectUnpairBtn">Desvincular</button>
+            </div>
           </section>
         </div>
 
@@ -200,14 +249,23 @@ export class ShareViewController {
       this.store?.goHome();
     });
     root.querySelector('#shareRefreshBtn')?.addEventListener('click', () => {
-      void this.store?.triggerAction('share', 'refresh');
+      if (this.isDirectMode()) {
+        void this.directClient?.refresh();
+      } else {
+        void this.store?.triggerAction('share', 'refresh');
+        if (this.directClient?.isPaired()) void this.directClient.refresh();
+      }
     });
     root.querySelector('#shareDownloadsBtn')?.addEventListener('click', () => {
       void this.store?.triggerAction('share', 'open_downloads');
     });
     root.querySelector('#shareClipToggleBtn')?.addEventListener('click', () => {
-      const next = !this.store?.getShareState().clipboardSyncEnabled;
-      void this.store?.triggerAction('share', 'set_clipboard_sync', { enabled: next });
+      const next = !this.getEffectiveShareState().clipboardSyncEnabled;
+      if (this.isDirectMode()) {
+        this.directClient?.setClipboardSync(next);
+      } else {
+        void this.store?.triggerAction('share', 'set_clipboard_sync', { enabled: next });
+      }
     });
     root.querySelector('#sharePushPcClipBtn')?.addEventListener('click', () => {
       void this.store?.triggerAction('share', 'push_clipboard');
@@ -216,7 +274,11 @@ export class ShareViewController {
       try {
         const text = await navigator.clipboard.readText();
         if (text && text.trim()) {
-          void this.store?.triggerAction('share', 'push_clipboard', { content: text });
+          if (this.isDirectMode()) {
+            void this.directClient?.pushClipboard(text);
+          } else {
+            void this.store?.triggerAction('share', 'push_clipboard', { content: text });
+          }
         }
       } catch {
         // fallback if WebView denies clipboard read
@@ -226,6 +288,68 @@ export class ShareViewController {
       const hubUrl = (root.querySelector('#shareHubUrlInput') as HTMLInputElement).value.trim();
       const code = (root.querySelector('#sharePairCodeInput') as HTMLInputElement).value.trim();
       void this.store?.triggerAction('share', 'pair', { hubUrl, code });
+    });
+
+    // Direct Android -> Share Hub pairing
+    root.querySelector('#shareGenPairCodeBtn')?.addEventListener('click', async () => {
+      const statusEl = root.querySelector<HTMLElement>('#shareDirectPairStatus');
+      const codeEl = root.querySelector<HTMLInputElement>('#shareDirectCodeInput');
+      if (!this.isPcOnline()) {
+        if (statusEl) {
+          statusEl.style.display = 'block';
+          statusEl.textContent = 'PC desconectado: genera el código en VM 104 con POST /api/pair/code';
+        }
+        return;
+      }
+      const res = await this.store?.triggerAction('share', 'create_pair_code', undefined, true);
+      const data = res?.data as { code?: string; hubUrl?: string } | undefined;
+      if (res?.ok && data?.code) {
+        if (codeEl) codeEl.value = data.code;
+        if (data.hubUrl) {
+          const urlEl = root.querySelector<HTMLInputElement>('#shareDirectHubUrlInput');
+          if (urlEl) urlEl.value = data.hubUrl;
+        }
+        if (statusEl) {
+          statusEl.style.display = 'block';
+          statusEl.textContent = `Código ${data.code} listo (expira en 10 min). Toca "Vincular directo".`;
+        }
+      } else if (statusEl) {
+        statusEl.style.display = 'block';
+        statusEl.textContent = res?.error || 'No se pudo generar el código desde el PC';
+      }
+    });
+
+    root.querySelector('#shareDirectPairBtn')?.addEventListener('click', async () => {
+      if (!this.directClient) return;
+      const hubUrl = (root.querySelector('#shareDirectHubUrlInput') as HTMLInputElement).value.trim();
+      const name = (root.querySelector('#shareDirectNameInput') as HTMLInputElement).value.trim();
+      const codeInput = root.querySelector<HTMLInputElement>('#shareDirectCodeInput')!;
+      const statusEl = root.querySelector<HTMLElement>('#shareDirectPairStatus');
+      if (statusEl) {
+        statusEl.style.display = 'block';
+        statusEl.textContent = 'Vinculando directo con Share Hub...';
+      }
+      const res = await this.directClient.pair(hubUrl, codeInput.value.trim(), name);
+      if (res.ok) {
+        codeInput.value = '';
+        if (statusEl) statusEl.style.display = 'none';
+        this.lastDevicesSig = '';
+        this.lastInboxSig = '';
+        this.lastClipSig = '';
+        if (this.store) this.update(this.store);
+      } else if (statusEl) {
+        statusEl.style.display = 'block';
+        statusEl.textContent = `Error: ${res.error || 'No se pudo vincular'}`;
+      }
+    });
+
+    root.querySelector('#shareDirectUnpairBtn')?.addEventListener('click', () => {
+      if (!confirm('¿Desvincular este dispositivo del acceso directo al Share Hub?')) return;
+      this.directClient?.unpair();
+      this.lastDevicesSig = '';
+      this.lastInboxSig = '';
+      this.lastClipSig = '';
+      if (this.store) this.update(this.store);
     });
 
     // Native device file picker
@@ -283,6 +407,21 @@ export class ShareViewController {
       const textContent = textEl.value.trim();
       if (!textContent) return;
       const targetDeviceIds = this.selectedTargetId === 'all' ? [] : [this.selectedTargetId];
+      if (this.isDirectMode() && this.directClient) {
+        void this.directClient
+          .sendText({
+            targetDeviceIds,
+            title: titleEl.value.trim() || undefined,
+            textContent,
+          })
+          .then((res) => {
+            if (res.ok) {
+              titleEl.value = '';
+              textEl.value = '';
+            }
+          });
+        return;
+      }
       void this.store
         ?.triggerAction('share', 'send_text', {
           targetDeviceIds,
@@ -305,13 +444,43 @@ export class ShareViewController {
   }
 
   private uploadDeviceFile(file: File): void {
-    const ep = this.store?.getActiveHttpEndpoint();
-    if (!ep?.baseUrl || !this.root) return;
+    if (!this.root) return;
 
     const wrap = this.root.querySelector<HTMLElement>('#shareProgressWrap')!;
     const label = this.root.querySelector<HTMLElement>('#shareProgressLabel')!;
     const pctEl = this.root.querySelector<HTMLElement>('#shareProgressPct')!;
     const fill = this.root.querySelector<HTMLElement>('#shareProgressFill')!;
+
+    if (this.isDirectMode() && this.directClient) {
+      const targetDeviceIds = this.selectedTargetId === 'all' ? [] : [this.selectedTargetId];
+      wrap.style.display = 'flex';
+      label.textContent = `Subiendo ${file.name}...`;
+      pctEl.textContent = '0%';
+      fill.style.width = '0%';
+      void this.directClient
+        .uploadFile(file, targetDeviceIds, (pct, text) => {
+          pctEl.textContent = `${pct}%`;
+          fill.style.width = `${pct}%`;
+          label.textContent = text;
+        })
+        .then((res) => {
+          if (res.ok) {
+            pctEl.textContent = '100%';
+            fill.style.width = '100%';
+            label.textContent = res.message || `Enviado: ${file.name}`;
+            setTimeout(() => {
+              wrap.style.display = 'none';
+            }, 2500);
+          } else {
+            label.textContent = `Error: ${res.error || 'Fallo al subir'}`;
+            pctEl.textContent = '!';
+          }
+        });
+      return;
+    }
+
+    const ep = this.store?.getActiveHttpEndpoint();
+    if (!ep?.baseUrl) return;
 
     wrap.style.display = 'flex';
     label.textContent = `Subiendo ${file.name}...`;
@@ -464,15 +633,19 @@ export class ShareViewController {
   update(store: AppStore): void {
     this.store = store;
     if (!this.root) return;
-    const sh: ShareState = store.getShareState();
+    const directMode = this.isDirectMode();
+    const pcOnline = this.isPcOnline();
+    const directPaired = Boolean(this.directClient?.isPaired());
+    const sh: ShareState = this.getEffectiveShareState();
 
     const sub = this.root.querySelector('#shareStatusSub');
     if (sub) {
+      const modeTag = directMode ? ' (Directo sin PC)' : '';
       if (sh.hubConnected) {
         const online = sh.devices.filter((d) => d.online).length;
-        sub.textContent = `Hub activo • ${online}/${sh.devices.length} online`;
+        sub.textContent = `Hub activo${modeTag} • ${online}/${sh.devices.length} online`;
       } else if (sh.selfDeviceId) {
-        sub.textContent = 'Reconectando al Hub...';
+        sub.textContent = directMode ? 'Reconectando directo al Hub...' : 'Reconectando al Hub...';
       } else {
         sub.textContent = 'Pendiente de vincular';
       }
@@ -480,8 +653,40 @@ export class ShareViewController {
 
     const pairCard = this.root.querySelector<HTMLElement>('#sharePairCard');
     if (pairCard) {
-      pairCard.style.display = sh.selfDeviceId ? 'none' : 'flex';
+      const pcSh = store.getShareState();
+      pairCard.style.display = pcOnline && !pcSh.selfDeviceId ? 'flex' : 'none';
     }
+
+    const directPairCard = this.root.querySelector<HTMLElement>('#shareDirectPairCard');
+    if (directPairCard) {
+      directPairCard.style.display = directPaired ? 'none' : 'flex';
+    }
+
+    const genCodeBtn = this.root.querySelector<HTMLButtonElement>('#shareGenPairCodeBtn');
+    if (genCodeBtn) {
+      genCodeBtn.disabled = !pcOnline;
+      genCodeBtn.style.display = pcOnline ? '' : 'none';
+    }
+
+    const directStatusRow = this.root.querySelector<HTMLElement>('#shareDirectStatusRow');
+    const directLinkedLabel = this.root.querySelector('#shareDirectLinkedLabel');
+    if (directStatusRow) {
+      directStatusRow.style.display = directPaired ? 'flex' : 'none';
+      if (directPaired && directLinkedLabel) {
+        const cfg = this.directClient?.getConfig();
+        directLinkedLabel.textContent = `📱 Acceso directo activo: ${cfg?.deviceName || 'Dispositivo'}${directMode ? ' (en uso)' : ''}`;
+      }
+    }
+
+    // Hide PC-only controls while in direct mode (PC offline)
+    const pickPcBtn = this.root.querySelector<HTMLElement>('#sharePickPcBtn');
+    if (pickPcBtn) pickPcBtn.style.display = directMode ? 'none' : '';
+    const manualFold = this.root.querySelector<HTMLElement>('.share-manual-fold');
+    if (manualFold) manualFold.style.display = directMode ? 'none' : '';
+    const dlBtn = this.root.querySelector<HTMLElement>('#shareDownloadsBtn');
+    if (dlBtn) dlBtn.style.display = directMode ? 'none' : '';
+    const pushPcClipBtn = this.root.querySelector<HTMLElement>('#sharePushPcClipBtn');
+    if (pushPcClipBtn) pushPcClipBtn.style.display = directMode ? 'none' : '';
 
     const alertEl = this.root.querySelector<HTMLElement>('#shareAlert');
     if (alertEl) {
@@ -572,7 +777,7 @@ export class ShareViewController {
       }
     }
 
-    const inboxSig = sh.inbox.map((i) => `${i.id}:${i.title ?? ''}:${i.textContent ?? ''}:${i.fileName ?? ''}`).join('|');
+    const inboxSig = `${directMode ? 'D' : 'P'}|${sh.inbox.map((i) => `${i.id}:${i.title ?? ''}:${i.textContent ?? ''}:${i.fileName ?? ''}`).join('|')}`;
     if (inboxSig !== this.lastInboxSig) {
       this.lastInboxSig = inboxSig;
       const inboxList = this.root.querySelector('#shareInboxList');
@@ -599,8 +804,8 @@ export class ShareViewController {
                     ${
                       isFile
                         ? `<button type="button" class="share-mini-btn primary" data-download-here="${escapeHtml(item.id)}">📱 Guardar aquí</button>
-                           <button type="button" class="share-mini-btn" data-download="${escapeHtml(item.id)}">🖥️ Al PC</button>`
-                        : `<button type="button" class="share-mini-btn" data-copy="${escapeHtml(text)}">📋 Copiar PC</button>`
+                           ${directMode ? '' : `<button type="button" class="share-mini-btn" data-download="${escapeHtml(item.id)}">🖥️ Al PC</button>`}`
+                        : `<button type="button" class="share-mini-btn" data-copy="${escapeHtml(text)}">${directMode ? '📋 Copiar' : '📋 Copiar PC'}</button>`
                     }
                     ${isLink ? `<button type="button" class="share-mini-btn primary" data-open="${escapeHtml(text)}">↗ Abrir</button>` : ''}
                     <button type="button" class="share-mini-btn danger" data-del="${escapeHtml(item.id)}">✕</button>
@@ -613,9 +818,18 @@ export class ShareViewController {
           inboxList.querySelectorAll<HTMLButtonElement>('[data-download-here]').forEach((btn) => {
             btn.addEventListener('click', async () => {
               const itemId = btn.dataset.downloadHere || '';
-              const res = await this.store?.triggerAction('share', 'get_download_url', { itemId }, true);
-              const data = res?.data as { downloadUrl?: string; fileName?: string } | undefined;
-              const url = data?.downloadUrl;
+              let url: string | undefined;
+              let fileName = 'archivo';
+              if (this.isDirectMode() && this.directClient) {
+                const res = await this.directClient.getDownloadUrl(itemId);
+                url = res.downloadUrl;
+                if (res.fileName) fileName = res.fileName;
+              } else {
+                const res = await this.store?.triggerAction('share', 'get_download_url', { itemId }, true);
+                const data = res?.data as { downloadUrl?: string; fileName?: string } | undefined;
+                url = data?.downloadUrl;
+                if (data?.fileName) fileName = data.fileName;
+              }
               if (!url) return;
               const native = getNativeBridge();
               if (native?.openExternalUrl) {
@@ -623,7 +837,7 @@ export class ShareViewController {
               } else {
                 const a = document.createElement('a');
                 a.href = url;
-                a.download = data?.fileName || 'archivo';
+                a.download = fileName;
                 a.target = '_blank';
                 a.rel = 'noopener';
                 document.body.appendChild(a);
@@ -642,20 +856,32 @@ export class ShareViewController {
           inboxList.querySelectorAll<HTMLButtonElement>('[data-copy]').forEach((btn) => {
             btn.addEventListener('click', () => {
               const text = btn.dataset.copy || '';
-              void this.store?.triggerAction('share', 'copy_item', { text });
+              if (!this.isDirectMode()) {
+                void this.store?.triggerAction('share', 'copy_item', { text });
+              }
               if (navigator.clipboard) void navigator.clipboard.writeText(text).catch(() => {});
             });
           });
           inboxList.querySelectorAll<HTMLButtonElement>('[data-open]').forEach((btn) => {
             btn.addEventListener('click', () => {
               const url = btn.dataset.open || '';
-              void this.store?.triggerAction('share', 'open_item', { url });
+              if (this.isDirectMode()) {
+                const native = getNativeBridge();
+                if (native?.openExternalUrl) native.openExternalUrl(url);
+                else window.open(url, '_blank', 'noopener');
+              } else {
+                void this.store?.triggerAction('share', 'open_item', { url });
+              }
             });
           });
           inboxList.querySelectorAll<HTMLButtonElement>('[data-del]').forEach((btn) => {
             btn.addEventListener('click', () => {
               const itemId = btn.dataset.del || '';
-              void this.store?.triggerAction('share', 'delete_item', { itemId });
+              if (this.isDirectMode() && this.directClient) {
+                void this.directClient.deleteItem(itemId);
+              } else {
+                void this.store?.triggerAction('share', 'delete_item', { itemId });
+              }
             });
           });
         }
@@ -694,7 +920,9 @@ export class ShareViewController {
           clipList.querySelectorAll<HTMLButtonElement>('[data-clip-copy]').forEach((btn) => {
             btn.addEventListener('click', () => {
               const text = btn.dataset.clipCopy || '';
-              void this.store?.triggerAction('share', 'copy_item', { text });
+              if (!this.isDirectMode()) {
+                void this.store?.triggerAction('share', 'copy_item', { text });
+              }
               if (navigator.clipboard) void navigator.clipboard.writeText(text).catch(() => {});
             });
           });
