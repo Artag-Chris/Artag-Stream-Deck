@@ -89,11 +89,22 @@ export interface DeviceInspection {
   inspectedAt: number;
 }
 
+export interface DeviceRemoteCommand {
+  id: string;
+  targetHostId: string;
+  action: 'connect' | 'disconnect';
+  address: string;
+  deviceId?: string;
+  deviceName: string;
+  createdAt: number;
+}
+
 export interface DevicesState {
   hosts: HostDevice[];
   lowBatteryThreshold: number;
   criticalBatteryThreshold: number;
   alerts: DeviceAlert[];
+  pendingCommands: DeviceRemoteCommand[];
   lastInspection: DeviceInspection | null;
   scanning: boolean;
   lastError: string | null;
@@ -108,6 +119,7 @@ export type DevicesActionType =
   | 'disconnect_device'
   | 'connect_device'
   | 'handoff_device'
+  | 'ack_command'
   | 'open_bt_settings'
   | 'set_thresholds'
   | 'dismiss_alert'
@@ -118,6 +130,7 @@ export const INITIAL_DEVICES_STATE: DevicesState = {
   lowBatteryThreshold: 20,
   criticalBatteryThreshold: 10,
   alerts: [],
+  pendingCommands: [],
   lastInspection: null,
   scanning: false,
   lastError: null,

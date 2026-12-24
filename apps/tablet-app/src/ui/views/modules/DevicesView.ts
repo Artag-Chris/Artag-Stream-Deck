@@ -171,15 +171,16 @@ function renderDeviceRow(
 ): string {
   const showHandoff = otherHosts.length > 0 && canOfferHandoff(dev) && dev.connected;
   const showConnect = canOfferHandoff(dev) && !dev.connected;
-  const targetHost = otherHosts[0];
-  const targetLabel =
-    targetHost?.kind === 'pc'
-      ? `Pasar a ${targetHost.name}`
-      : targetHost?.kind === 'tablet'
-        ? 'Pasar a Tablet'
-        : targetHost
-          ? `Pasar a ${targetHost.name}`
-          : '';
+  const singleTarget = otherHosts.length === 1 ? otherHosts[0] : null;
+  const handoffBtnHtml = !showHandoff
+    ? ''
+    : singleTarget
+      ? `<button type="button" class="dev-handoff-btn" data-handoff-dev="${escapeHtml(dev.name)}" data-from="${escapeHtml(host.name)}" data-to="${escapeHtml(singleTarget.name)}" data-target-id="${escapeHtml(singleTarget.id)}" data-src-id="${escapeHtml(host.id)}" data-dev-id="${escapeHtml(dev.id)}" title="Pasar a ${escapeHtml(singleTarget.name)}">
+          ⇄ Pasar a ${escapeHtml(singleTarget.name)}
+        </button>`
+      : `<button type="button" class="dev-handoff-btn" data-open-picker="1" data-handoff-dev="${escapeHtml(dev.name)}" data-from="${escapeHtml(host.name)}" data-src-id="${escapeHtml(host.id)}" data-dev-id="${escapeHtml(dev.id)}" title="Elegir equipo destino">
+          ⇄ Pasar a... ▾
+        </button>`;
 
   return `
     <div class="dev-item ${dev.connected ? 'is-active' : 'is-inactive'}">
@@ -205,13 +206,7 @@ function renderDeviceRow(
                 </button>`
               : ''
           }
-          ${
-            showHandoff && targetHost
-              ? `<button type="button" class="dev-handoff-btn" data-handoff-dev="${escapeHtml(dev.name)}" data-from="${escapeHtml(host.name)}" data-to="${escapeHtml(targetHost.name)}" data-target-id="${escapeHtml(targetHost.id)}" data-src-id="${escapeHtml(host.id)}" data-dev-id="${escapeHtml(dev.id)}" title="${escapeHtml(targetLabel)}">
-                  ⇄ ${escapeHtml(targetLabel)}
-                </button>`
-              : ''
-          }
+          ${handoffBtnHtml}
           <button type="button" class="dev-inspect-btn" data-host="${escapeHtml(host.id)}" data-dev="${escapeHtml(dev.id)}">
             Inspeccionar
           </button>
@@ -242,6 +237,12 @@ export class DevicesViewController {
     };
   } | null = null;
   private handoffBusy = false;
+  private pickerState: {
+    sourceHostId: string;
+    sourceHostName: string;
+    deviceId: string;
+    deviceName: string;
+  } | null = null;
 
   mount(container: HTMLElement, store: AppStore): void {
     this.store = store;
@@ -287,6 +288,7 @@ export class DevicesViewController {
         <div id="devInspectMount"></div>
         <div class="dev-hosts-list" id="devHostsList"></div>
       </div>
+      <div id="devPickerMount"></div>
     `;
 
     container.innerHTML = '';
@@ -608,14 +610,94 @@ export class DevicesViewController {
       });
     });
 
+    const pickerMount = this.root.querySelector<HTMLElement>('#devPickerMount');
+    if (pickerMount) {
+      if (this.pickerState) {
+        const ps = this.pickerState;
+        const targets = state.hosts.filter((h) => h.id !== ps.sourceHostId);
+        pickerMount.innerHTML = `
+          <div class="dev-picker-backdrop" id="devPickerBackdrop">
+            <div class="dev-picker-sheet" role="dialog" aria-modal="true">
+              <div class="dev-picker-head">
+                <div>
+                  <h3>Pasar ${escapeHtml(ps.deviceName)}</h3>
+                  <p class="dev-muted">Desde ${escapeHtml(ps.sourceHostName)} — elige el equipo destino</p>
+                </div>
+                <button type="button" class="dev-icon-btn" id="devClosePickerBtn" aria-label="Cerrar">${ICONS.close}</button>
+              </div>
+              <div class="dev-picker-list">
+                ${targets
+                  .map(
+                    (t) => `
+                    <button type="button" class="dev-picker-option" data-pick-host="${escapeHtml(t.id)}" data-pick-name="${escapeHtml(t.name)}">
+                      <span class="dev-picker-icon">${hostKindIcon(t.kind)}</span>
+                      <span class="dev-picker-meta">
+                        <strong>${escapeHtml(t.name)}</strong>
+                        <span class="dev-muted">${t.kind === 'pc' ? 'PC' : t.kind === 'tablet' ? 'Tablet' : t.kind === 'phone' ? 'Celular' : 'Equipo'}${t.batteryPercent !== null ? ` • ${t.charging ? '⚡ ' : ''}${t.batteryPercent}%` : ''}</span>
+                      </span>
+                      <span class="dev-online-pill ${t.online ? 'on' : 'off'}">${t.online ? 'Online' : 'Offline'}</span>
+                    </button>
+                  `,
+                  )
+                  .join('')}
+              </div>
+            </div>
+          </div>
+        `;
+        pickerMount.querySelector('#devClosePickerBtn')?.addEventListener('click', () => {
+          this.pickerState = null;
+          pickerMount.innerHTML = '';
+        });
+        pickerMount.querySelector('#devPickerBackdrop')?.addEventListener('click', (e) => {
+          if (e.target === pickerMount.querySelector('#devPickerBackdrop')) {
+            this.pickerState = null;
+            pickerMount.innerHTML = '';
+          }
+        });
+        pickerMount.querySelectorAll<HTMLButtonElement>('[data-pick-host]').forEach((opt) => {
+          opt.addEventListener('click', () => {
+            const targetHostId = opt.dataset.pickHost || '';
+            const toName = opt.dataset.pickName || 'otro equipo';
+            const src = this.pickerState;
+            this.pickerState = null;
+            pickerMount.innerHTML = '';
+            if (!src || !targetHostId) return;
+            void this.runRealHandoff(
+              store,
+              src.sourceHostId,
+              targetHostId,
+              src.deviceId,
+              src.deviceName,
+              src.sourceHostName,
+              toName,
+            );
+          });
+        });
+      } else {
+        pickerMount.innerHTML = '';
+      }
+    }
+
     listEl.querySelectorAll<HTMLButtonElement>('.dev-handoff-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (this.handoffBusy) return;
         const sourceHostId = btn.dataset.srcId || '';
-        const targetHostId = btn.dataset.targetId || '';
         const deviceId = btn.dataset.devId || '';
         const deviceName = btn.dataset.handoffDev || 'Dispositivo';
         const fromName = btn.dataset.from || 'equipo actual';
+
+        if (btn.dataset.openPicker === '1') {
+          this.pickerState = {
+            sourceHostId,
+            sourceHostName: fromName,
+            deviceId,
+            deviceName,
+          };
+          this.update(store);
+          return;
+        }
+
+        const targetHostId = btn.dataset.targetId || '';
         const toName = btn.dataset.to || 'otro equipo';
         void this.runRealHandoff(
           store,
@@ -665,6 +747,7 @@ export class DevicesViewController {
         sourceHostId,
         targetHostId,
         deviceId,
+        requesterHostId: store.getLocalHostId() || '',
       });
 
       const data = (startRes.data || {}) as {
@@ -681,7 +764,7 @@ export class DevicesViewController {
       let disconnectedOk = Boolean(data.sourceDisconnected);
       let sourceNote = data.sourceMessage || '';
 
-      // Case A: Source is the Tablet -> disconnect locally via Android Bluetooth profile
+      // Case A: Source is THIS Android device -> disconnect locally via native bridge
       if (data.phase === 'disconnect_on_source') {
         if (address && bridge?.disconnectBluetoothDevice) {
           const disc = this.parseNativeResult(bridge.disconnectBluetoothDevice(address));
@@ -690,9 +773,12 @@ export class DevicesViewController {
           if (!disc.ok) bridge.openBluetoothSettings?.();
         } else {
           disconnectedOk = false;
-          sourceNote = 'No se encontró MAC Bluetooth del dispositivo en la tablet.';
+          sourceNote = 'No se encontró MAC Bluetooth del dispositivo en este equipo.';
           bridge?.openBluetoothSettings?.();
         }
+      } else if (data.phase === 'remote_source_queued') {
+        disconnectedOk = true;
+        sourceNote = `Orden de desconexión enviada a ${fromName}`;
       }
 
       setStatus(
@@ -792,6 +878,24 @@ export class DevicesViewController {
             );
           }
         } else {
+          const myHostId = store.getLocalHostId();
+          if (myHostId && targetHostId !== myHostId) {
+            // Remote target (e.g., Tablet -> Phone or Phone 1 -> Phone 2): queue remote command on server
+            const remoteRes = await store.triggerAction('devices', 'connect_device', {
+              hostId: targetHostId,
+              deviceId: targetDeviceId,
+              deviceName,
+              address,
+            });
+            setStatus(
+              remoteRes.ok
+                ? `✓ ${remoteRes.message || `Orden de conexión enviada a ${toName}`}`
+                : `${sourceNote ? `${sourceNote} · ` : ''}${remoteRes.error || 'No se pudo enviar orden.'}`,
+              remoteRes.ok ? 'ok' : 'warn',
+              !remoteRes.ok,
+            );
+            return;
+          }
           if (address && bridge?.connectBluetoothDevice) {
             const conn = this.parseNativeResult(bridge.connectBluetoothDevice(address));
             if (conn.ok) {

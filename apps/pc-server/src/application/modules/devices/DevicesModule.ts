@@ -4,6 +4,7 @@ import {
   type BatteryStatus,
   type DeviceAlert,
   type DeviceInspection,
+  type DeviceRemoteCommand,
   type DevicesActionType,
   type DevicesState,
   type HostDevice,
@@ -92,6 +93,7 @@ export class DevicesModule implements DeckModulePort {
       'disconnect_device',
       'connect_device',
       'handoff_device',
+      'ack_command',
       'open_bt_settings',
       'set_thresholds',
       'dismiss_alert',
@@ -100,7 +102,12 @@ export class DevicesModule implements DeckModulePort {
     available: true,
   };
 
-  private state: DevicesState = { ...INITIAL_DEVICES_STATE, hosts: [], alerts: [] };
+  private state: DevicesState = {
+    ...INITIAL_DEVICES_STATE,
+    hosts: [],
+    alerts: [],
+    pendingCommands: [],
+  };
   private readonly listeners = new Set<StateChangeCallback>();
   private readonly alertedKeys = new Set<string>();
   private localHostId: string | null = null;
@@ -237,10 +244,13 @@ export class DevicesModule implements DeckModulePort {
       addedAlerts.length > 0
         ? [...addedAlerts, ...this.state.alerts].slice(0, MAX_ALERTS)
         : this.state.alerts;
+    const cutoff = Date.now() - 25_000;
+    const nextCommands = this.state.pendingCommands.filter((c) => c.createdAt > cutoff);
 
     this.patchState({
       hosts: nextHosts,
       alerts: nextAlerts,
+      pendingCommands: nextCommands,
       updatedAt: Date.now(),
     });
   }
@@ -488,6 +498,37 @@ export class DevicesModule implements DeckModulePort {
             data: res,
           };
         }
+        // Delegate connect to remote Android target via pendingCommands
+        if (addressPayload || device?.address) {
+          const cmd: DeviceRemoteCommand = {
+            id: `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            targetHostId: host.id,
+            action: 'connect',
+            address: addressPayload || device?.address || '',
+            deviceId: device?.id || deviceId,
+            deviceName:
+              device?.name || (typeof payload.deviceName === 'string' ? payload.deviceName : ''),
+            createdAt: Date.now(),
+          };
+          const cutoff = Date.now() - 25_000;
+          this.patchState({
+            pendingCommands: [...this.state.pendingCommands.filter((c) => c.createdAt > cutoff), cmd],
+            updatedAt: Date.now(),
+          });
+          return {
+            ok: true,
+            message: `Orden de conexión enviada a ${host.name}`,
+            data: {
+              queuedCommandId: cmd.id,
+              delegateToClient: true,
+              step: 'connect',
+              hostId: host.id,
+              deviceId: cmd.deviceId,
+              deviceName: cmd.deviceName,
+              address: cmd.address,
+            },
+          };
+        }
         return {
           ok: true,
           data: {
@@ -499,6 +540,16 @@ export class DevicesModule implements DeckModulePort {
             address: addressPayload || device?.address,
           },
         };
+      }
+
+      case 'ack_command': {
+        const commandId = typeof payload.commandId === 'string' ? payload.commandId.trim() : '';
+        if (!commandId) return { ok: false, error: 'Falta commandId' };
+        this.patchState({
+          pendingCommands: this.state.pendingCommands.filter((c) => c.id !== commandId),
+          updatedAt: Date.now(),
+        });
+        return { ok: true };
       }
 
       case 'handoff_device': {
@@ -542,7 +593,42 @@ export class DevicesModule implements DeckModulePort {
           };
         }
 
-        // Source is a remote client (tablet): tell client to disconnect locally first, then ask PC to connect
+        // Remote source -> queue disconnect command so ANY host (even another phone/tablet) can execute it
+        const requesterHostId =
+          typeof payload.requesterHostId === 'string' ? payload.requesterHostId.trim() : '';
+        if (requesterHostId && requesterHostId !== srcHost.id && (matchAddress || dstDevice?.address)) {
+          const cmd: DeviceRemoteCommand = {
+            id: `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            targetHostId: srcHost.id,
+            action: 'disconnect',
+            address: matchAddress || dstDevice?.address || '',
+            deviceId: srcDevice.id,
+            deviceName: srcDevice.name,
+            createdAt: Date.now(),
+          };
+          const cutoff = Date.now() - 25_000;
+          this.patchState({
+            pendingCommands: [...this.state.pendingCommands.filter((c) => c.createdAt > cutoff), cmd],
+            updatedAt: Date.now(),
+          });
+          return {
+            ok: true,
+            data: {
+              phase: 'remote_source_queued',
+              queuedCommandId: cmd.id,
+              deviceName: srcDevice.name,
+              address: cmd.address,
+              sourceHostId: srcHost.id,
+              sourceHostName: srcHost.name,
+              targetHostId: dstHost.id,
+              targetHostName: dstHost.name,
+              targetDeviceId: dstDevice?.id,
+              targetIsLocalPc: dstHost.id === this.localHostId,
+            },
+          };
+        }
+
+        // Source is the requesting client (tablet/phone): tell client to disconnect locally first
         return {
           ok: true,
           data: {
