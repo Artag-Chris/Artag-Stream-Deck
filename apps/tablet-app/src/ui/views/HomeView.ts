@@ -1,6 +1,7 @@
 import type {
   AgentsState,
   CamerasState,
+  DevicesState,
   MacrosState,
   ObsState,
   RecompState,
@@ -115,6 +116,14 @@ export function renderHomeView(container: HTMLElement, store: AppStore): void {
         badge = `<div class="live-chip playing">🌐 ${online} online • ${sh.inbox.length} msg</div>`;
       } else {
         badge = `<div class="live-chip">Sin vincular</div>`;
+      }
+    } else if (mod.id === 'devices') {
+      const ds = state.moduleStates.devices as DevicesState | undefined;
+      if (ds?.alerts?.length) {
+        badge = `<div class="live-chip playing">🔋 ${ds.alerts.length} alerta${ds.alerts.length > 1 ? 's' : ''} de batería</div>`;
+      } else if (ds?.hosts?.length) {
+        const count = ds.hosts.reduce((sum, h) => sum + h.peripherals.length, 0);
+        badge = `<div class="live-chip">🔌 ${ds.hosts.length} eq • ${count} perif.</div>`;
       }
     }
     liveBadges[mod.id] = badge;
@@ -325,6 +334,14 @@ export function renderHomeView(container: HTMLElement, store: AppStore): void {
         liveBadge = `<div class="live-chip">Activar WebSocket</div>`;
       } else if (obs && !obs.running) {
         liveBadge = `<div class="live-chip">OBS cerrado</div>`;
+      }
+    } else if (mod.id === 'devices') {
+      const ds = state.moduleStates.devices as DevicesState | undefined;
+      if (ds?.alerts?.length) {
+        liveBadge = `<div class="live-chip playing">🔋 ${ds.alerts.length} alerta${ds.alerts.length > 1 ? 's' : ''} de batería</div>`;
+      } else if (ds?.hosts?.length) {
+        const count = ds.hosts.reduce((sum, h) => sum + h.peripherals.length, 0);
+        liveBadge = `<div class="live-chip">🔌 ${ds.hosts.length} eq • ${count} perif.</div>`;
       }
     }
 

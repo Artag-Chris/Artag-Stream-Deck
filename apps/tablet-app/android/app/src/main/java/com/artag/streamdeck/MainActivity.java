@@ -13,6 +13,7 @@ import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
     private static final int REQ_POST_NOTIF = 4201;
+    private static final int REQ_BT_CONNECT = 4202;
     private String pendingSharedText = null;
     private String pendingSharedTitle = null;
     private java.io.File pendingSharedFile = null;
@@ -108,6 +109,36 @@ public class MainActivity extends BridgeActivity {
         return uri.getLastPathSegment();
     }
 
+    private static String safeSlug(String input) {
+        if (input == null) return "dev";
+        String s = input.toLowerCase().replaceAll("[^a-z0-9]+", "_").replaceAll("^_+|_+$", "");
+        return s.length() > 48 ? s.substring(0, 48) : (s.isEmpty() ? "dev" : s);
+    }
+
+    private static String inferBtCategory(String name, android.bluetooth.BluetoothClass btClass) {
+        String n = name == null ? "" : name.toLowerCase();
+        if (n.contains("xbox") || n.contains("controller") || n.contains("gamepad")
+            || n.contains("dualsense") || n.contains("dualshock") || n.contains("mando") || n.contains("8bitdo")) {
+            return "gamepad";
+        }
+        if (n.contains("mouse") || n.contains("raton") || n.contains("ratón")) return "mouse";
+        if (n.contains("keyboard") || n.contains("teclado")) return "keyboard";
+        if (btClass != null) {
+            int major = btClass.getMajorDeviceClass();
+            if (major == android.bluetooth.BluetoothClass.Device.Major.AUDIO_VIDEO) return "audio";
+            if (major == android.bluetooth.BluetoothClass.Device.Major.PHONE) return "phone";
+            if (major == android.bluetooth.BluetoothClass.Device.Major.PERIPHERAL) {
+                int dev = btClass.getDeviceClass();
+                if ((dev & 0x0500) == 0x0500) return "other";
+            }
+        }
+        if (n.contains("head") || n.contains("buds") || n.contains("airpod") || n.contains("audifono")
+            || n.contains("speaker") || n.contains("bafle") || n.contains("jbl") || n.contains("sony")) {
+            return "audio";
+        }
+        return "other";
+    }
+
     private class NativeBridge {
         @JavascriptInterface
         public void requestNotificationPermission() {
@@ -120,6 +151,362 @@ public class MainActivity extends BridgeActivity {
                         REQ_POST_NOTIF
                     ));
                 }
+            }
+        }
+
+        @JavascriptInterface
+        public String openBluetoothSettings() {
+            try {
+                Intent intent = new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                runOnUiThread(() -> {
+                    try {
+                        startActivity(intent);
+                    } catch (Exception ignored) {}
+                });
+                return "{\"ok\":true,\"message\":\"Ajustes de Bluetooth abiertos en la tablet\"}";
+            } catch (Exception e) {
+                return "{\"ok\":false,\"message\":\"No se pudieron abrir los Ajustes de Bluetooth\"}";
+            }
+        }
+
+        @JavascriptInterface
+        public String disconnectBluetoothDevice(String rawAddress) {
+            return toggleBluetoothProfile(rawAddress, false);
+        }
+
+        @JavascriptInterface
+        public String connectBluetoothDevice(String rawAddress) {
+            return toggleBluetoothProfile(rawAddress, true);
+        }
+
+        private String toggleBluetoothProfile(String rawAddress, boolean connect) {
+            org.json.JSONObject out = new org.json.JSONObject();
+            try {
+                boolean hasBtPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                    || ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.BLUETOOTH_CONNECT)
+                        == PackageManager.PERMISSION_GRANTED;
+                if (!hasBtPerm) {
+                    out.put("ok", false);
+                    out.put("message", "Falta permiso Bluetooth en la tablet.");
+                    return out.toString();
+                }
+
+                String clean = rawAddress == null ? "" : rawAddress.replaceAll("[^0-9a-fA-F]", "").toUpperCase();
+                if (clean.length() != 12) {
+                    out.put("ok", false);
+                    out.put("message", "Falta dirección MAC Bluetooth válida.");
+                    return out.toString();
+                }
+                StringBuilder macBuilder = new StringBuilder();
+                for (int i = 0; i < 12; i += 2) {
+                    if (i > 0) macBuilder.append(':');
+                    macBuilder.append(clean.substring(i, i + 2));
+                }
+                String mac = macBuilder.toString();
+
+                android.bluetooth.BluetoothManager bm =
+                    (android.bluetooth.BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
+                android.bluetooth.BluetoothAdapter adapter = bm != null ? bm.getAdapter() : null;
+                if (adapter == null || !adapter.isEnabled()) {
+                    out.put("ok", false);
+                    out.put("message", "Bluetooth está desactivado en la tablet.");
+                    return out.toString();
+                }
+
+                final android.bluetooth.BluetoothDevice target = adapter.getRemoteDevice(mac);
+                // Profiles: A2DP (2), HEADSET (1), HID_HOST (4)
+                final int[] profiles = new int[]{
+                    android.bluetooth.BluetoothProfile.A2DP,
+                    android.bluetooth.BluetoothProfile.HEADSET,
+                    4
+                };
+                final java.util.concurrent.atomic.AtomicInteger attempted = new java.util.concurrent.atomic.AtomicInteger(0);
+                final java.util.concurrent.atomic.AtomicInteger succeeded = new java.util.concurrent.atomic.AtomicInteger(0);
+                final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(profiles.length);
+                final String methodName = connect ? "connect" : "disconnect";
+
+                for (final int profileId : profiles) {
+                    boolean requested = false;
+                    try {
+                        requested = adapter.getProfileProxy(MainActivity.this, new android.bluetooth.BluetoothProfile.ServiceListener() {
+                            @Override
+                            public void onServiceConnected(int profile, android.bluetooth.BluetoothProfile proxy) {
+                                try {
+                                    attempted.incrementAndGet();
+                                    java.lang.reflect.Method m = proxy.getClass().getMethod(methodName, android.bluetooth.BluetoothDevice.class);
+                                    Object res = m.invoke(proxy, target);
+                                    if (res instanceof Boolean && (Boolean) res) {
+                                        succeeded.incrementAndGet();
+                                    }
+                                } catch (Exception ignored) {
+                                } finally {
+                                    try {
+                                        adapter.closeProfileProxy(profile, proxy);
+                                    } catch (Exception ignored) {}
+                                    latch.countDown();
+                                }
+                            }
+
+                            @Override
+                            public void onServiceDisconnected(int profile) {
+                                latch.countDown();
+                            }
+                        }, profileId);
+                    } catch (Exception ignored) {}
+                    if (!requested) latch.countDown();
+                }
+
+                latch.await(2800, java.util.concurrent.TimeUnit.MILLISECONDS);
+                boolean ok = succeeded.get() > 0;
+                out.put("ok", ok);
+                out.put("attempted", attempted.get());
+                out.put("succeeded", succeeded.get());
+                if (ok) {
+                    out.put("message", connect
+                        ? "Conexión iniciada en la tablet."
+                        : "Dispositivo desconectado de la tablet.");
+                } else {
+                    out.put("message", connect
+                        ? "Android no permitió reconectar en silencio. Se abrirán los Ajustes Bluetooth."
+                        : "Android no permitió desconectar este perfil en silencio. Se abrirán los Ajustes Bluetooth.");
+                }
+                return out.toString();
+            } catch (Exception e) {
+                try {
+                    out.put("ok", false);
+                    out.put("message", "Error Bluetooth: " + e.getMessage());
+                } catch (Exception ignored) {}
+                return out.toString();
+            }
+        }
+
+        @JavascriptInterface
+        public void requestBluetoothPermission() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.BLUETOOTH_CONNECT)
+                    != PackageManager.PERMISSION_GRANTED) {
+                    runOnUiThread(() -> ActivityCompat.requestPermissions(
+                        MainActivity.this,
+                        new String[]{Manifest.permission.BLUETOOTH_CONNECT},
+                        REQ_BT_CONNECT
+                    ));
+                }
+            }
+        }
+
+        @JavascriptInterface
+        public String getLocalDevicesReport() {
+            try {
+                org.json.JSONObject host = new org.json.JSONObject();
+                String androidId = android.provider.Settings.Secure.getString(
+                    getContentResolver(),
+                    android.provider.Settings.Secure.ANDROID_ID
+                );
+                String safeId = (androidId != null && !androidId.trim().isEmpty())
+                    ? androidId.trim().replaceAll("[^a-zA-Z0-9]", "").toLowerCase()
+                    : "default";
+                String hostId = "android_" + safeId;
+                String model = Build.MODEL != null ? Build.MODEL.trim() : "Android";
+                String manu = Build.MANUFACTURER != null ? Build.MANUFACTURER.trim() : "";
+                String hostName = (!manu.isEmpty() && !model.toLowerCase().startsWith(manu.toLowerCase()))
+                    ? (manu + " " + model)
+                    : model;
+
+                host.put("id", hostId);
+                host.put("name", hostName);
+                int screenLayout = getResources().getConfiguration().screenLayout
+                    & android.content.res.Configuration.SCREENLAYOUT_SIZE_MASK;
+                boolean isTablet = screenLayout >= android.content.res.Configuration.SCREENLAYOUT_SIZE_LARGE;
+                host.put("kind", isTablet ? "tablet" : "phone");
+
+                // Host battery
+                Intent battIntent = registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                if (battIntent != null) {
+                    int level = battIntent.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
+                    int scale = battIntent.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100);
+                    int status = battIntent.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1);
+                    if (level >= 0 && scale > 0) {
+                        host.put("batteryPercent", Math.round((level * 100f) / scale));
+                    }
+                    boolean charging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING
+                        || status == android.os.BatteryManager.BATTERY_STATUS_FULL;
+                    host.put("charging", charging);
+                }
+
+                java.util.LinkedHashMap<String, org.json.JSONObject> merged = new java.util.LinkedHashMap<>();
+
+                // 1. External Input Devices (Xbox controller, gamepads, keyboards, mice)
+                android.hardware.input.InputManager im =
+                    (android.hardware.input.InputManager) getSystemService(INPUT_SERVICE);
+                if (im != null) {
+                    for (int devId : im.getInputDeviceIds()) {
+                        android.view.InputDevice dev = im.getInputDevice(devId);
+                        if (dev == null || dev.isVirtual()) continue;
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !dev.isExternal()) continue;
+
+                        int sources = dev.getSources();
+                        String category = null;
+                        if ((sources & android.view.InputDevice.SOURCE_GAMEPAD) == android.view.InputDevice.SOURCE_GAMEPAD
+                            || (sources & android.view.InputDevice.SOURCE_JOYSTICK) == android.view.InputDevice.SOURCE_JOYSTICK) {
+                            category = "gamepad";
+                        } else if ((sources & android.view.InputDevice.SOURCE_MOUSE) == android.view.InputDevice.SOURCE_MOUSE) {
+                            category = "mouse";
+                        } else if ((sources & android.view.InputDevice.SOURCE_KEYBOARD) == android.view.InputDevice.SOURCE_KEYBOARD) {
+                            category = "keyboard";
+                        }
+                        if (category == null) continue;
+
+                        String name = dev.getName() != null ? dev.getName().trim() : "";
+                        if (name.isEmpty()) continue;
+
+                        Integer battPct = null;
+                        String battStatus = null;
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            try {
+                                android.hardware.BatteryState bs = dev.getBatteryState();
+                                if (bs != null && bs.isPresent()) {
+                                    float cap = bs.getCapacity();
+                                    if (!Float.isNaN(cap) && cap >= 0f && cap <= 1f) {
+                                        battPct = Math.round(cap * 100f);
+                                    }
+                                    if (bs.getStatus() == android.hardware.BatteryState.STATUS_CHARGING) {
+                                        battStatus = "charging";
+                                    }
+                                }
+                            } catch (Exception ignored) {}
+                        }
+
+                        String key = name.toLowerCase();
+                        org.json.JSONObject item = new org.json.JSONObject();
+                        item.put("id", hostId + "_in_" + safeSlug(name));
+                        item.put("name", name);
+                        item.put("category", category);
+                        item.put("transport", "bluetooth");
+                        item.put("connected", true);
+                        item.put("source", "android_input");
+                        if (dev.getVendorId() > 0) item.put("vid", String.format("%04X", dev.getVendorId()));
+                        if (dev.getProductId() > 0) item.put("pid", String.format("%04X", dev.getProductId()));
+                        if (battPct != null) item.put("batteryPercent", battPct);
+                        if (battStatus != null) item.put("batteryStatus", battStatus);
+                        merged.put(key, item);
+                    }
+                }
+
+                // 2. Paired & connected Bluetooth devices
+                boolean hasBtPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                    || ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.BLUETOOTH_CONNECT)
+                        == PackageManager.PERMISSION_GRANTED;
+                if (hasBtPerm) {
+                    android.bluetooth.BluetoothManager bm =
+                        (android.bluetooth.BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
+                    android.bluetooth.BluetoothAdapter adapter = bm != null ? bm.getAdapter() : null;
+                    if (adapter != null && adapter.isEnabled()) {
+                        java.util.Set<android.bluetooth.BluetoothDevice> bonded = adapter.getBondedDevices();
+                        if (bonded != null) {
+                            for (android.bluetooth.BluetoothDevice bt : bonded) {
+                                boolean connected = false;
+                                try {
+                                    java.lang.reflect.Method mConn = bt.getClass().getMethod("isConnected");
+                                    Object res = mConn.invoke(bt);
+                                    connected = res instanceof Boolean && (Boolean) res;
+                                } catch (Exception ignored) {}
+
+                                Integer battPct = null;
+                                try {
+                                    java.lang.reflect.Method mBatt = bt.getClass().getMethod("getBatteryLevel");
+                                    Object res = mBatt.invoke(bt);
+                                    if (res instanceof Integer) {
+                                        int lvl = (Integer) res;
+                                        if (lvl >= 0 && lvl <= 100) battPct = lvl;
+                                    }
+                                } catch (Exception ignored) {}
+
+                                if (!connected && battPct == null) continue;
+
+                                String name = null;
+                                try {
+                                    name = bt.getName();
+                                } catch (Exception ignored) {}
+                                if (name == null || name.trim().isEmpty()) {
+                                    name = bt.getAddress();
+                                }
+                                name = name.trim();
+                                String key = name.toLowerCase();
+
+                                if (merged.containsKey(key)) {
+                                    org.json.JSONObject existing = merged.get(key);
+                                    if (existing != null && !existing.has("batteryPercent") && battPct != null) {
+                                        existing.put("batteryPercent", battPct);
+                                        existing.put("source", "android_bt");
+                                    }
+                                    continue;
+                                }
+
+                                String category = inferBtCategory(name, bt.getBluetoothClass());
+                                String transport = bt.getType() == android.bluetooth.BluetoothDevice.DEVICE_TYPE_LE
+                                    ? "ble" : "bluetooth";
+
+                                org.json.JSONObject item = new org.json.JSONObject();
+                                item.put("id", hostId + "_bt_" + safeSlug(bt.getAddress()));
+                                item.put("name", name);
+                                item.put("category", category);
+                                item.put("transport", transport);
+                                item.put("connected", connected);
+                                item.put("source", "android_bt");
+                                item.put("address", bt.getAddress() == null ? "" : bt.getAddress().replace(":", "").toUpperCase());
+                                if (battPct != null) item.put("batteryPercent", battPct);
+                                merged.put(key, item);
+                            }
+                        }
+                    }
+                }
+
+                // 3. Direct USB OTG devices (not hubs)
+                android.hardware.usb.UsbManager um =
+                    (android.hardware.usb.UsbManager) getSystemService(USB_SERVICE);
+                if (um != null) {
+                    java.util.HashMap<String, android.hardware.usb.UsbDevice> usbList = um.getDeviceList();
+                    if (usbList != null) {
+                        for (android.hardware.usb.UsbDevice u : usbList.values()) {
+                            if (u.getDeviceClass() == 9) continue; // USB hub
+                            String name = u.getProductName();
+                            if (name == null || name.trim().isEmpty()) {
+                                name = "USB " + String.format("%04X:%04X", u.getVendorId(), u.getProductId());
+                            }
+                            name = name.trim();
+                            String key = name.toLowerCase();
+                            if (merged.containsKey(key)) continue;
+
+                            String category = "other";
+                            if (u.getDeviceClass() == 8) category = "storage";
+                            else if (u.getDeviceClass() == 1) category = "audio";
+                            else if (name.toLowerCase().contains("keyboard")) category = "keyboard";
+                            else if (name.toLowerCase().contains("mouse")) category = "mouse";
+
+                            org.json.JSONObject item = new org.json.JSONObject();
+                            item.put("id", hostId + "_usb_" + String.format("%04x_%04x", u.getVendorId(), u.getProductId()));
+                            item.put("name", name);
+                            item.put("category", category);
+                            item.put("transport", "usb");
+                            item.put("connected", true);
+                            item.put("source", "android_usb");
+                            item.put("vid", String.format("%04X", u.getVendorId()));
+                            item.put("pid", String.format("%04X", u.getProductId()));
+                            item.put("hasStorage", category.equals("storage"));
+                            merged.put(key, item);
+                        }
+                    }
+                }
+
+                org.json.JSONArray arr = new org.json.JSONArray();
+                for (org.json.JSONObject obj : merged.values()) {
+                    arr.put(obj);
+                }
+                host.put("peripherals", arr);
+                return host.toString();
+            } catch (Exception e) {
+                return "";
             }
         }
 

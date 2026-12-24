@@ -10,3 +10,4 @@ export * from './modules/cameras.js';
 export * from './modules/macros.js';
 export * from './modules/share.js';
 export * from './modules/obs.js';
+export * from './modules/devices.js';

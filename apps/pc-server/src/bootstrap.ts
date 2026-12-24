@@ -10,6 +10,7 @@ import { CamerasModule } from './application/modules/cameras/CamerasModule.js';
 import { MacrosModule } from './application/modules/macros/MacrosModule.js';
 import { ObsModule } from './application/modules/obs/ObsModule.js';
 import { ShareModule } from './application/modules/share/ShareModule.js';
+import { DevicesModule } from './application/modules/devices/DevicesModule.js';
 import { WindowsNativeAdapter } from './infrastructure/adapters/out/windows/WindowsNativeAdapter.js';
 import { BrowserBridgeAdapter } from './infrastructure/adapters/out/browser/BrowserBridgeAdapter.js';
 import { YouTubeSearchAdapter } from './infrastructure/adapters/out/youtube/YouTubeSearchAdapter.js';
@@ -30,6 +31,7 @@ import { LocalCamerasAdapter } from './infrastructure/adapters/out/cameras/Local
 import { LocalMacrosAdapter } from './infrastructure/adapters/out/macros/LocalMacrosAdapter.js';
 import { ObsWebSocketAdapter } from './infrastructure/adapters/out/obs/ObsWebSocketAdapter.js';
 import { HttpWsShareHubAdapter } from './infrastructure/adapters/out/share/HttpWsShareHubAdapter.js';
+import { WindowsDevicesAdapter } from './infrastructure/adapters/out/devices/WindowsDevicesAdapter.js';
 import { NodeTelemetryAdapter } from './infrastructure/adapters/out/telemetry/NodeTelemetryAdapter.js';
 import { LocalAuthAdapter } from './infrastructure/adapters/out/auth/LocalAuthAdapter.js';
 import { WebSocketGateway } from './infrastructure/adapters/in/ws/WebSocketGateway.js';
@@ -78,6 +80,7 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
   const macrosAdapter = new LocalMacrosAdapter();
   const obsAdapter = new ObsWebSocketAdapter();
   const shareHubAdapter = new HttpWsShareHubAdapter();
+  const devicesAdapter = new WindowsDevicesAdapter();
   const telemetry = new NodeTelemetryAdapter();
 
   // Pluggable Modules — auto-detected per PC (en bootMode / Pre-Login solo se carga SystemModule)
@@ -89,6 +92,7 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
   let macrosModule: MacrosModule | null = null;
   let obsModule: ObsModule | null = null;
   let shareModule: ShareModule | null = null;
+  let devicesModule: DevicesModule | null = null;
 
   if (!bootMode) {
     modules.push(new YouTubeModule(windowControl, browserBridge, youtubeSearch));
@@ -141,6 +145,8 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
     }
     shareModule = new ShareModule(shareHubAdapter);
     modules.push(shareModule);
+    devicesModule = new DevicesModule(devicesAdapter);
+    modules.push(devicesModule);
   }
 
   // Application Orchestrator
@@ -173,6 +179,7 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
       macrosModule?.dispose();
       obsModule?.dispose();
       shareModule?.dispose();
+      devicesModule?.dispose();
       windowControl.dispose();
       telemetry.dispose();
     },

@@ -12,6 +12,7 @@ import { CamerasViewController } from './ui/views/modules/CamerasView';
 import { MacrosViewController } from './ui/views/modules/MacrosView';
 import { ObsViewController } from './ui/views/modules/ObsView';
 import { ShareViewController } from './ui/views/modules/ShareView';
+import { DevicesViewController } from './ui/views/modules/DevicesView';
 import { DirectShareHubClient } from './infrastructure/DirectShareHubClient';
 
 const appRoot = document.getElementById('app')!;
@@ -180,8 +181,25 @@ const camerasView = new CamerasViewController();
 const macrosView = new MacrosViewController();
 const obsView = new ObsViewController();
 const shareView = new ShareViewController();
+const devicesView = new DevicesViewController();
 const directShare = new DirectShareHubClient();
 shareView.setDirectClient(directShare);
+
+// Ask Bluetooth permission once on Android 12+ and periodically push local peripherals
+const nativeForDevices = (window as unknown as {
+  ArtagNative?: { requestBluetoothPermission?: () => void };
+}).ArtagNative;
+try {
+  nativeForDevices?.requestBluetoothPermission?.();
+} catch {
+  // ignore
+}
+setTimeout(() => {
+  void store.reportLocalDevices();
+}, 3000);
+setInterval(() => {
+  void store.reportLocalDevices();
+}, 25000);
 
 let mountedView: string | null = null;
 let homeTouching = false;
@@ -499,6 +517,13 @@ function render(): void {
       shareView.mount(mainContent, store);
     } else {
       shareView.update(store);
+    }
+  } else if (s.activeView === 'devices') {
+    if (mountedView !== 'devices') {
+      mountedView = 'devices';
+      devicesView.mount(mainContent, store);
+    } else {
+      devicesView.update(store);
     }
   }
 }

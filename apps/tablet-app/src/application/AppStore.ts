@@ -1,6 +1,7 @@
 import {
   INITIAL_AGENTS_STATE,
   INITIAL_CAMERAS_STATE,
+  INITIAL_DEVICES_STATE,
   INITIAL_MACROS_STATE,
   INITIAL_OBS_STATE,
   INITIAL_RECOMP_STATE,
@@ -19,6 +20,7 @@ import {
   type CameraMotionEvent,
   type CameraMotionNotification,
   type CamerasState,
+  type DevicesState,
   type MacrosState,
   type ModuleDescriptor,
   type ObsState,
@@ -68,6 +70,11 @@ export interface ArtagNativeBridge {
   syncBackgroundService?: (wsUrl: string, token: string, enabled: boolean) => void;
   syncRelayBackgroundService?: (relayUrl: string, relayToken: string, enabled: boolean) => void;
   requestNotificationPermission?: () => void;
+  requestBluetoothPermission?: () => void;
+  getLocalDevicesReport?: () => string;
+  disconnectBluetoothDevice?: (address: string) => string;
+  connectBluetoothDevice?: (address: string) => string;
+  openBluetoothSettings?: () => string;
   openAndroidApp?: (packageName: string) => boolean;
   sendLocalWol?: (mac: string) => boolean;
   shareText?: (title: string, text: string) => boolean;
@@ -676,6 +683,25 @@ export class AppStore {
 
   getShareState(): ShareState {
     return (this.state.moduleStates.share as ShareState) || INITIAL_SHARE_STATE;
+  }
+
+  getDevicesState(): DevicesState {
+    return (this.state.moduleStates.devices as DevicesState) || INITIAL_DEVICES_STATE;
+  }
+
+  async reportLocalDevices(): Promise<void> {
+    if (this.state.connectionStatus !== 'connected') return;
+    const bridge = getNativeBridge();
+    if (!bridge?.getLocalDevicesReport) return;
+    try {
+      const raw = bridge.getLocalDevicesReport();
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (!parsed.id || !parsed.name) return;
+      await this.triggerAction('devices', 'report_host', parsed);
+    } catch {
+      // ignore local report errors
+    }
   }
 
   getActiveHttpEndpoint(): { baseUrl: string; token: string } | null {

@@ -19,10 +19,11 @@ Write-Host '=================================================' -ForegroundColor 
 Write-Host '   Artag Stream Deck — Instalador para PC        ' -ForegroundColor Cyan
 Write-Host '=================================================' -ForegroundColor Cyan
 if ($isAdmin) {
-  Write-Host '[OK] Ejecutando como Administrador (instalacion completa + WoL + Pre-Login)' -ForegroundColor Green
+  Write-Host '[OK] Ejecutando como Administrador (instalacion completa + Bluetooth + WoL + Pre-Login)' -ForegroundColor Green
 } else {
   Write-Host '[i] Ejecutando sin permisos de Administrador.' -ForegroundColor Yellow
-  Write-Host '    Para configurar Firewall, Modo Pre-Login, Wake-on-LAN y auto-suspension,' -ForegroundColor Yellow
+  Write-Host '    Para configurar Firewall, Modo Pre-Login, Wake-on-LAN, auto-suspension' -ForegroundColor Yellow
+  Write-Host '    y desconexion silenciosa de Bluetooth (modulo Dispositivos -> Pasar a...),' -ForegroundColor Yellow
   Write-Host '    ejecuta PowerShell como Administrador y vuelve a correr este comando.' -ForegroundColor Yellow
 }
 Write-Host ''
@@ -42,6 +43,12 @@ Write-Host "[OK] Git encontrado" -ForegroundColor Green
 Write-Host "[OK] Node.js encontrado ($nodeExe)" -ForegroundColor Green
 
 # 2. Detener instancia previa del servidor si existe
+$serverTaskName = 'ArtagStreamDeckServer'
+try {
+  if (Get-ScheduledTask -TaskName $serverTaskName -ErrorAction SilentlyContinue) {
+    Stop-ScheduledTask -TaskName $serverTaskName -ErrorAction SilentlyContinue | Out-Null
+  }
+} catch {}
 $existingConn = Get-NetTCPConnection -LocalPort ([int]$Port) -State Listen -ErrorAction SilentlyContinue
 if ($existingConn) {
   foreach ($c in $existingConn) {
@@ -103,14 +110,42 @@ pause
 "@
 Set-Content -Path $pairCmdPath -Value $pairCmdContent -Encoding ASCII
 
-# Registrar en Startup de Windows y acceso directo en Escritorio para generar codigos (sin requerir admin)
+# Registrar inicio automatico:
+# - Con Admin: tarea programada elevada (RunLevel Highest) para permitir desconexion silenciosa Bluetooth (pnputil)
+# - Sin Admin: acceso directo en carpeta Inicio (fallback sin elevacion)
 $wshell = New-Object -ComObject WScript.Shell
-$lnk = $wshell.CreateShortcut($Shortcut)
-$lnk.TargetPath = 'wscript.exe'
-$lnk.Arguments = "`"$VbsPath`""
-$lnk.WorkingDirectory = $InstallDir
-$lnk.Description = 'Artag Stream Deck PC Server'
-$lnk.Save()
+$serverAdminStatus = 'NO (requiere Admin para desconexion silenciosa Bluetooth)'
+$useElevatedTask = $false
+
+if ($isAdmin) {
+  try {
+    if (Test-Path $Shortcut) {
+      Remove-Item $Shortcut -Force -ErrorAction SilentlyContinue
+    }
+    $srvAction = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"$RunnerPath`"" -WorkingDirectory $InstallDir
+    $srvTrigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+    $srvPrincipal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest
+    $srvSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+    Register-ScheduledTask -TaskName $serverTaskName -Action $srvAction -Trigger $srvTrigger -Principal $srvPrincipal -Settings $srvSettings -Force -ErrorAction Stop | Out-Null
+    $useElevatedTask = $true
+    $serverAdminStatus = 'ACTIVO (RunLevel Highest - Bluetooth silencioso OK)'
+    Write-Host "[OK] Inicio automatico elevado configurado: $serverTaskName (RunLevel Highest)" -ForegroundColor Green
+  } catch {
+    Write-Host '[!] No se pudo crear la tarea elevada; usando acceso directo en Inicio.' -ForegroundColor Yellow
+  }
+}
+
+if (-not $useElevatedTask) {
+  $lnk = $wshell.CreateShortcut($Shortcut)
+  $lnk.TargetPath = 'wscript.exe'
+  $lnk.Arguments = "`"$VbsPath`""
+  $lnk.WorkingDirectory = $InstallDir
+  $lnk.Description = 'Artag Stream Deck PC Server'
+  $lnk.Save()
+  Write-Host "[OK] Inicio automatico configurado (sobrevive a reinicios): $Shortcut" -ForegroundColor Green
+  Write-Host '[!] Sin modo Administrador: para pasar audifonos/bafles Bluetooth en silencio desde el PC,' -ForegroundColor Yellow
+  Write-Host '    ejecuta este instalador como Administrador o instala btcom.exe.' -ForegroundColor Yellow
+}
 
 try {
   $desktopDir = [Environment]::GetFolderPath('Desktop')
@@ -120,7 +155,6 @@ try {
   $pairShortcut.Description = 'Generar codigo de 6 digitos para vincular Artag Stream Deck'
   $pairShortcut.Save()
 } catch {}
-Write-Host "[OK] Inicio automatico configurado (sobrevive a reinicios): $Shortcut" -ForegroundColor Green
 
 # 5c. Crear modo Pre-Login (arranca al encender el PC antes de iniciar sesion en Windows)
 $BootRunnerPath = Join-Path $InstallDir 'run-boot-server.cmd'
@@ -277,7 +311,11 @@ if (-not (Test-Path $sunshineExe) -and -not $sunshineSvc) {
 
 # 7. Iniciar servidor ahora mismo en segundo plano
 Write-Host '[*] Iniciando Artag Stream Deck PC Server...' -ForegroundColor Cyan
-Start-Process -FilePath 'wscript.exe' -ArgumentList "`"$VbsPath`""
+if ($useElevatedTask) {
+  Start-ScheduledTask -TaskName $serverTaskName
+} else {
+  Start-Process -FilePath 'wscript.exe' -ArgumentList "`"$VbsPath`""
+}
 Start-Sleep -Seconds 3
 
 # 8. Verificar salud, modulos detectados, IP local y codigo de emparejamiento
@@ -328,6 +366,7 @@ if ($wolMac) {
   Write-Host "  MAC (WoL)      : $wolMac  [$wolAdapterName]" -ForegroundColor Magenta
 }
 Write-Host "  Wake-on-LAN    : $wolStatus" -ForegroundColor $(if ($wolStatus -like 'CONFIGURADO*') { 'Green' } else { 'Yellow' })
+Write-Host "  Modo Admin BT  : $serverAdminStatus" -ForegroundColor $(if ($useElevatedTask) { 'Green' } else { 'Yellow' })
 Write-Host "  Modo Pre-Login : $preLoginStatus" -ForegroundColor $(if ($preLoginStatus -like 'ACTIVO*') { 'Green' } else { 'Yellow' })
 Write-Host "  Auto-Suspender : $unattendedStatus" -ForegroundColor $(if ($unattendedStatus -eq '15 min (AC)') { 'Green' } else { 'Yellow' })
 if ($pairCode) {
