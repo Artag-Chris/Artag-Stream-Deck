@@ -143,15 +143,17 @@ export class DirectShareHubClient {
     }
 
     try {
-      const [devRes, inboxRes, storageRes, clipRes] = await Promise.all([
+      const [devRes, inboxRes, filesRes, storageRes, clipRes] = await Promise.all([
         this.apiFetch<{ ok: boolean; devices: ShareDevice[] }>('/api/devices'),
         this.apiFetch<{ ok: boolean; items: ShareItem[] }>('/api/inbox'),
+        this.apiFetch<{ ok: boolean; items: ShareItem[] }>('/api/files').catch(() => null),
         this.apiFetch<{ ok: boolean; stats: ShareStorageStats }>('/api/storage/stats').catch(() => null),
         this.apiFetch<{ ok: boolean; history: ClipboardEntry[] }>('/api/clipboard').catch(() => null),
       ]);
       this.patch({
         devices: devRes.devices ?? this.state.devices,
         inbox: inboxRes.items ?? this.state.inbox,
+        hubFiles: filesRes?.items ?? this.state.hubFiles ?? [],
         storage: storageRes?.stats ?? this.state.storage,
         clipboardHistory: clipRes?.history ?? this.state.clipboardHistory,
         unreadCount: (inboxRes.items ?? this.state.inbox).length,
@@ -194,6 +196,22 @@ export class DirectShareHubClient {
       this.patch({
         inbox: this.state.inbox.filter((i) => i.id !== itemId),
       });
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+  }
+
+  async deleteHubFile(itemId: string): Promise<{ ok: boolean; error?: string }> {
+    try {
+      await this.apiFetch<{ ok: boolean }>(`/api/files/${encodeURIComponent(itemId)}`, {
+        method: 'DELETE',
+      });
+      this.patch({
+        inbox: this.state.inbox.filter((i) => i.id !== itemId),
+        hubFiles: (this.state.hubFiles ?? []).filter((i) => i.id !== itemId),
+      });
+      void this.refresh();
       return { ok: true };
     } catch (err) {
       return { ok: false, error: (err as Error).message };
@@ -356,9 +374,13 @@ export class DirectShareHubClient {
     }
     if (msg.type === 'item.new') {
       const exists = this.state.inbox.some((i) => i.id === msg.item.id);
-      if (!exists) {
-        const inbox = [msg.item, ...this.state.inbox].slice(0, 100);
-        this.patch({ inbox, unreadCount: inbox.length });
+      const nextInbox = exists ? this.state.inbox : [msg.item, ...this.state.inbox].slice(0, 100);
+      let nextFiles = this.state.hubFiles ?? [];
+      if (msg.item.kind === 'file' && !nextFiles.some((i) => i.id === msg.item.id)) {
+        nextFiles = [msg.item, ...nextFiles].slice(0, 100);
+      }
+      if (!exists || msg.item.kind === 'file') {
+        this.patch({ inbox: nextInbox, hubFiles: nextFiles, unreadCount: nextInbox.length });
       }
       return;
     }

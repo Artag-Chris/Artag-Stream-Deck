@@ -340,6 +340,20 @@ export class HttpWsShareGateway {
         return;
       }
 
+      if (method === 'GET' && url.pathname === '/api/files') {
+        const limit = Math.max(1, Math.min(200, Number(url.searchParams.get('limit') || 100)));
+        const items = this.service.listAllFiles(limit);
+        sendJson(res, 200, { ok: true, items });
+        return;
+      }
+
+      const fileDeleteMatch = /^\/api\/files\/([^/]+)$/.exec(url.pathname);
+      if (method === 'DELETE' && fileDeleteMatch) {
+        const ok = await this.service.deleteHubFile(decodeURIComponent(fileDeleteMatch[1]!));
+        sendJson(res, ok ? 200 : 404, { ok });
+        return;
+      }
+
       if (method === 'POST' && url.pathname === '/api/files/init') {
         const body = (await readJsonBody(req)) as {
           fileName?: string;

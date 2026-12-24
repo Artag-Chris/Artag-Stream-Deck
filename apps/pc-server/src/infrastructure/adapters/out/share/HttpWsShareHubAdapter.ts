@@ -85,9 +85,10 @@ export class HttpWsShareHubAdapter implements ShareHubPort {
     }
 
     try {
-      const [devRes, inboxRes, storageRes, clipRes] = await Promise.all([
+      const [devRes, inboxRes, filesRes, storageRes, clipRes] = await Promise.all([
         this.apiFetch<{ ok: boolean; devices: ShareDevice[] }>('/api/devices'),
         this.apiFetch<{ ok: boolean; items: ShareItem[] }>('/api/inbox'),
+        this.apiFetch<{ ok: boolean; items: ShareItem[] }>('/api/files').catch(() => null),
         this.apiFetch<{ ok: boolean; stats: ShareStorageStats }>('/api/storage/stats').catch(
           () => null,
         ),
@@ -98,6 +99,7 @@ export class HttpWsShareHubAdapter implements ShareHubPort {
       this.patch({
         devices: devRes.devices ?? this.state.devices,
         inbox: inboxRes.items ?? this.state.inbox,
+        hubFiles: filesRes?.items ?? this.state.hubFiles ?? [],
         storage: storageRes?.stats ?? this.state.storage,
         clipboardHistory: clipRes?.history ?? this.state.clipboardHistory,
         unreadCount: (inboxRes.items ?? this.state.inbox).length,
@@ -326,6 +328,28 @@ export class HttpWsShareHubAdapter implements ShareHubPort {
     if (res.ok) {
       const nextInbox = this.state.inbox.filter((i) => i.id !== itemId);
       this.patch({ inbox: nextInbox, unreadCount: nextInbox.length });
+    }
+    return Boolean(res.ok);
+  }
+
+  async listFiles(): Promise<ShareItem[]> {
+    if (!this.config?.token) return [];
+    const res = await this.apiFetch<{ ok: boolean; items: ShareItem[] }>('/api/files');
+    const items = res.items ?? [];
+    this.patch({ hubFiles: items });
+    return items;
+  }
+
+  async deleteHubFile(itemId: string): Promise<boolean> {
+    if (!this.config?.token) return false;
+    const res = await this.apiFetch<{ ok: boolean }>(`/api/files/${encodeURIComponent(itemId)}`, {
+      method: 'DELETE',
+    });
+    if (res.ok) {
+      const nextInbox = this.state.inbox.filter((i) => i.id !== itemId);
+      const nextFiles = (this.state.hubFiles ?? []).filter((i) => i.id !== itemId);
+      this.patch({ inbox: nextInbox, hubFiles: nextFiles, unreadCount: nextInbox.length });
+      void this.refresh();
     }
     return Boolean(res.ok);
   }

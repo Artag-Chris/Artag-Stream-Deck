@@ -250,6 +250,19 @@ export class ShareHubService {
     return this.repo.listInboxForDevice(deviceId, limit);
   }
 
+  listAllFiles(limit = 100): ShareItem[] {
+    return this.repo.listAllFiles(limit);
+  }
+
+  async deleteHubFile(itemId: string): Promise<boolean> {
+    const item = this.repo.findItemById(itemId);
+    if (!item || item.kind !== 'file') return false;
+    if (item.storageKey) {
+      await this.storage.deleteObject(item.storageKey).catch(() => false);
+    }
+    return this.repo.deleteItemById(itemId);
+  }
+
   ackDelivery(
     deviceId: string,
     itemId: string,
@@ -343,7 +356,7 @@ export class ShareHubService {
     deviceId: string,
     itemId: string,
   ): { item: ShareItem; downloadUrl: string; expiresIn: number } | null {
-    const item = this.repo.findItemForDevice(itemId, deviceId);
+    const item = this.repo.findItemForDevice(itemId, deviceId) ?? this.repo.findItemById(itemId);
     if (!item || item.kind !== 'file' || !item.storageKey) return null;
     const expiresIn = 3600;
     const downloadUrl = this.storage.presignGetObject(

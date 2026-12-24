@@ -40,9 +40,12 @@ export interface ShareRepositoryPort {
   setClipboardSync(id: string, enabled: boolean): boolean;
   revokeDevice(id: string, revokedAt: string): boolean;
   createItem(item: ShareItem, deliveryDeviceIds: string[]): void;
+  findItemById(itemId: string): ShareItem | null;
   findItemForDevice(itemId: string, deviceId: string): ShareItem | null;
+  listAllFiles(limit?: number): ShareItem[];
   listInboxForDevice(deviceId: string, limit?: number): ShareItem[];
   listDeliveryDeviceIds(itemId: string): string[];
+  deleteItemById(itemId: string): boolean;
   updateDeliveryStatus(
     itemId: string,
     deviceId: string,

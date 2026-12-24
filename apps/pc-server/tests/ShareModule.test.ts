@@ -74,6 +74,16 @@ function createMockHub(): ShareHubPort & { state: ShareState } {
       for (const l of listeners) l(mock.state);
       return true;
     },
+    listFiles: async () => mock.state.hubFiles ?? [],
+    deleteHubFile: async (id) => {
+      mock.state = {
+        ...mock.state,
+        inbox: mock.state.inbox.filter((i) => i.id !== id),
+        hubFiles: (mock.state.hubFiles ?? []).filter((i) => i.id !== id),
+      };
+      for (const l of listeners) l(mock.state);
+      return true;
+    },
     copyToClipboard: async () => {},
     setClipboardSync: async (enabled) => {
       mock.state = { ...mock.state, clipboardSyncEnabled: enabled };
@@ -106,7 +116,9 @@ test('ShareModule pairs, sends text/link, copies, opens safe URLs and deletes', 
   assert.equal((await mod.executeAction('download_file', { itemId: 'f1' })).ok, true);
   assert.equal((await mod.executeAction('get_download_url', { itemId: 'f1' })).ok, true);
   assert.equal((await mod.executeAction('open_downloads')).ok, true);
+  assert.equal((await mod.executeAction('list_files')).ok, true);
+  assert.equal((await mod.executeAction('delete_file', { itemId: 'f1' })).ok, true);
   assert.equal((await mod.executeAction('delete_item', { itemId: 'i1' })).ok, true);
-  assert.equal(mod.getState().inbox.length, 1);
+  assert.equal(mod.getState().inbox.length, 0);
   mod.dispose();
 });

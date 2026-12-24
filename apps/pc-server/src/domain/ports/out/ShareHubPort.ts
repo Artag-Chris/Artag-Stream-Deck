@@ -25,6 +25,8 @@ export interface ShareHubPort {
   openDownloadsFolder(): Promise<void>;
   ackItem(itemId: string, status: 'delivered' | 'read'): Promise<void>;
   deleteItem(itemId: string): Promise<boolean>;
+  listFiles(): Promise<ShareItem[]>;
+  deleteHubFile(itemId: string): Promise<boolean>;
   copyToClipboard(text: string): Promise<void>;
   setClipboardSync(enabled: boolean): Promise<void>;
   pushClipboard(content?: string): Promise<boolean>;

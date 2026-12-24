@@ -227,6 +227,89 @@ export class SqliteShareRepositoryAdapter implements ShareRepositoryPort {
     }
   }
 
+  findItemById(itemId: string): ShareItem | null {
+    const row = this.db
+      .prepare('SELECT * FROM share_items WHERE id = ? LIMIT 1')
+      .get(itemId) as
+      | {
+          id: string;
+          kind: string;
+          sender_device_id: string;
+          target_device_ids_json: string;
+          title: string | null;
+          text_content: string | null;
+          file_name: string | null;
+          file_size: number | null;
+          mime_type: string | null;
+          sha256: string | null;
+          storage_key: string | null;
+          expires_at: string;
+          created_at: string;
+        }
+      | undefined;
+    if (!row) return null;
+    return {
+      id: row.id,
+      kind: row.kind as ShareItemKind,
+      senderDeviceId: row.sender_device_id,
+      targetDeviceIds: JSON.parse(row.target_device_ids_json || '[]') as string[],
+      title: row.title ?? undefined,
+      textContent: row.text_content ?? undefined,
+      fileName: row.file_name ?? undefined,
+      fileSize: row.file_size ?? undefined,
+      mimeType: row.mime_type ?? undefined,
+      sha256: row.sha256 ?? undefined,
+      storageKey: row.storage_key ?? undefined,
+      expiresAt: row.expires_at,
+      createdAt: row.created_at,
+    };
+  }
+
+  listAllFiles(limit = 100): ShareItem[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM share_items
+         WHERE kind = 'file'
+         ORDER BY created_at DESC
+         LIMIT ?`,
+      )
+      .all(limit) as unknown as Array<{
+      id: string;
+      kind: string;
+      sender_device_id: string;
+      target_device_ids_json: string;
+      title: string | null;
+      text_content: string | null;
+      file_name: string | null;
+      file_size: number | null;
+      mime_type: string | null;
+      sha256: string | null;
+      storage_key: string | null;
+      expires_at: string;
+      created_at: string;
+    }>;
+    return rows.map((r) => ({
+      id: r.id,
+      kind: r.kind as ShareItemKind,
+      senderDeviceId: r.sender_device_id,
+      targetDeviceIds: JSON.parse(r.target_device_ids_json || '[]') as string[],
+      title: r.title ?? undefined,
+      textContent: r.text_content ?? undefined,
+      fileName: r.file_name ?? undefined,
+      fileSize: r.file_size ?? undefined,
+      mimeType: r.mime_type ?? undefined,
+      sha256: r.sha256 ?? undefined,
+      storageKey: r.storage_key ?? undefined,
+      expiresAt: r.expires_at,
+      createdAt: r.created_at,
+    }));
+  }
+
+  deleteItemById(itemId: string): boolean {
+    const res = this.db.prepare('DELETE FROM share_items WHERE id = ?').run(itemId);
+    return Number(res.changes) > 0;
+  }
+
   findItemForDevice(itemId: string, deviceId: string): ShareItem | null {
     const row = this.db
       .prepare(

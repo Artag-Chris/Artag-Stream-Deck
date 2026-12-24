@@ -130,6 +130,16 @@ export class ShareModule implements DeckModulePort {
           const ok = await this.hub.deleteItem(itemId);
           return ok ? { ok: true, message: 'Eliminado' } : { ok: false, error: 'No se encontró' };
         }
+        case 'list_files': {
+          const items = await this.hub.listFiles();
+          return { ok: true, data: { items } };
+        }
+        case 'delete_file': {
+          const itemId = String(payload?.itemId ?? '').trim();
+          if (!itemId) return { ok: false, error: 'Falta itemId' };
+          const ok = await this.hub.deleteHubFile(itemId);
+          return ok ? { ok: true, message: 'Archivo borrado del Hub' } : { ok: false, error: 'No se encontró el archivo' };
+        }
         case 'copy_item': {
           const text = String(payload?.text ?? '');
           if (!text) return { ok: false, error: 'Texto vacío' };

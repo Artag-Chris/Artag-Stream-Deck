@@ -696,10 +696,10 @@ export class DevicesViewController {
       }
 
       setStatus(
-        `${disconnectedOk ? '✓' : '⚠'} ${sourceNote || 'Paso 1 finalizado'}. Esperando 2 s y conectando en ${toName}...`,
+        `${disconnectedOk ? '✓' : '⚠'} ${sourceNote || 'Paso 1 finalizado'}. Esperando 2.5 s y conectando en ${toName}...`,
         'info',
       );
-      await new Promise((resolve) => setTimeout(resolve, 2200));
+      await new Promise((resolve) => setTimeout(resolve, 2500));
 
       await this.runConnectStep(
         store,
@@ -711,7 +711,7 @@ export class DevicesViewController {
         fromName,
         toName,
         sourceNote,
-        2,
+        data.targetIsLocalPc ? 2 : 3,
       );
 
       void store.reportLocalDevices();
@@ -766,8 +766,9 @@ export class DevicesViewController {
     try {
       for (let i = 1; i <= attempts; i++) {
         if (i > 1) {
+          const waitMs = i === 2 ? 2500 : 3000;
           setStatus(`Reintentando conexión en ${toName} (${i}/${attempts})...`, 'info');
-          await new Promise((resolve) => setTimeout(resolve, 2200));
+          await new Promise((resolve) => setTimeout(resolve, waitMs));
         }
 
         if (targetIsLocalPc) {

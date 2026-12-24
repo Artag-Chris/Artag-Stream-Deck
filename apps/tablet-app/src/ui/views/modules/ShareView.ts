@@ -33,11 +33,32 @@ function formatTime(iso: string): string {
   }
 }
 
+function getPreviewKind(fileName?: string, mimeType?: string): 'image' | 'video' | 'audio' | 'text' | 'pdf' | 'other' {
+  const ext = (fileName || '').split('.').pop()?.toLowerCase() || '';
+  const mime = (mimeType || '').toLowerCase();
+  if (mime.startsWith('image/') || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'].includes(ext)) return 'image';
+  if (mime.startsWith('video/') || ['mp4', 'webm', 'mov', 'm4v', 'ogg', 'ogv'].includes(ext)) return 'video';
+  if (mime.startsWith('audio/') || ['mp3', 'wav', 'm4a', 'flac', 'aac', 'opus', 'oga'].includes(ext)) return 'audio';
+  if (mime === 'application/pdf' || ext === 'pdf') return 'pdf';
+  if (
+    mime.startsWith('text/') ||
+    mime === 'application/json' ||
+    ['txt', 'md', 'json', 'log', 'csv', 'xml', 'yaml', 'yml', 'js', 'ts', 'py', 'html', 'css', 'ini', 'sh', 'ps1'].includes(ext)
+  ) {
+    return 'text';
+  }
+  return 'other';
+}
+
 export class ShareViewController {
   private root: HTMLElement | null = null;
   private store: AppStore | null = null;
   private directClient: DirectShareHubClient | null = null;
   private selectedTargetId = 'all';
+  private activeListTab: 'inbox' | 'hub' = 'inbox';
+  private previewItemId: string | null = null;
+  private previewUrl: string | null = null;
+  private previewFileName = 'archivo';
   private lastDevicesSig = '';
   private lastInboxSig = '';
   private lastClipSig = '';
@@ -203,9 +224,13 @@ export class ShareViewController {
 
         <div class="share-col">
           <section class="share-card share-inbox-card">
-            <div class="obs-card-head">
-              <h2>Bandeja recibida</h2>
-              <span class="obs-pill" id="shareInboxCountPill">0</span>
+            <div class="share-list-tabs" role="tablist">
+              <button type="button" class="share-list-tab active" id="shareTabInboxBtn" role="tab" aria-selected="true">
+                📥 Bandeja <span class="obs-pill" id="shareInboxCountPill">0</span>
+              </button>
+              <button type="button" class="share-list-tab" id="shareTabHubFilesBtn" role="tab" aria-selected="false">
+                🗂️ Hub <span class="obs-pill" id="shareHubFilesCountPill">0</span>
+              </button>
             </div>
             <div class="share-inbox-list" id="shareInboxList"></div>
           </section>
@@ -239,6 +264,22 @@ export class ShareViewController {
           <div class="share-picker-list" id="sharePcPickerList"></div>
         </div>
       </div>
+
+      <div class="share-picker-backdrop" id="sharePreviewModal" style="display:none;">
+        <div class="share-picker-modal share-preview-modal">
+          <div class="obs-card-head">
+            <h2 class="share-preview-title" id="sharePreviewTitle">Vista previa</h2>
+            <button type="button" class="share-mini-btn" id="sharePreviewCloseBtn">Cerrar</button>
+          </div>
+          <div class="share-item-kind" id="sharePreviewMeta"></div>
+          <div class="share-preview-body" id="sharePreviewBody"></div>
+          <div class="share-item-actions" id="sharePreviewActions">
+            <button type="button" class="share-mini-btn primary" id="sharePreviewDownloadHereBtn">📱 Guardar aquí</button>
+            <button type="button" class="share-mini-btn" id="sharePreviewDownloadPcBtn">🖥️ Al PC</button>
+            <button type="button" class="share-mini-btn" id="sharePreviewOpenExtBtn">↗ Abrir externo</button>
+          </div>
+        </div>
+      </div>
     `;
 
     container.innerHTML = '';
@@ -255,6 +296,46 @@ export class ShareViewController {
         void this.store?.triggerAction('share', 'refresh');
         if (this.directClient?.isPaired()) void this.directClient.refresh();
       }
+    });
+    root.querySelector('#shareTabInboxBtn')?.addEventListener('click', () => {
+      this.activeListTab = 'inbox';
+      this.lastInboxSig = '';
+      if (this.store) this.update(this.store);
+    });
+    root.querySelector('#shareTabHubFilesBtn')?.addEventListener('click', () => {
+      this.activeListTab = 'hub';
+      this.lastInboxSig = '';
+      if (this.store) this.update(this.store);
+    });
+    const previewModal = root.querySelector<HTMLElement>('#sharePreviewModal')!;
+    const closePreview = () => {
+      previewModal.style.display = 'none';
+      const body = root.querySelector<HTMLElement>('#sharePreviewBody');
+      if (body) body.innerHTML = '';
+      this.previewItemId = null;
+      this.previewUrl = null;
+    };
+    root.querySelector('#sharePreviewCloseBtn')?.addEventListener('click', closePreview);
+    previewModal.addEventListener('click', (e) => {
+      if (e.target === previewModal) closePreview();
+    });
+    root.querySelector('#sharePreviewDownloadHereBtn')?.addEventListener('click', () => {
+      if (this.previewUrl) {
+        this.triggerDownloadHereUrl(this.previewUrl, this.previewFileName);
+      } else if (this.previewItemId) {
+        void this.downloadFileHere(this.previewItemId);
+      }
+    });
+    root.querySelector('#sharePreviewDownloadPcBtn')?.addEventListener('click', () => {
+      if (this.previewItemId) {
+        void this.store?.triggerAction('share', 'download_file', { itemId: this.previewItemId });
+      }
+    });
+    root.querySelector('#sharePreviewOpenExtBtn')?.addEventListener('click', () => {
+      if (!this.previewUrl) return;
+      const native = getNativeBridge();
+      if (native?.openExternalUrl) native.openExternalUrl(this.previewUrl);
+      else window.open(this.previewUrl, '_blank', 'noopener');
     });
     root.querySelector('#shareDownloadsBtn')?.addEventListener('click', () => {
       void this.store?.triggerAction('share', 'open_downloads');
@@ -727,6 +808,21 @@ export class ShareViewController {
     if (devicesPill) devicesPill.textContent = String(sh.devices.length);
     const inboxPill = this.root.querySelector('#shareInboxCountPill');
     if (inboxPill) inboxPill.textContent = String(sh.inbox.length);
+    const hubFiles = sh.hubFiles ?? [];
+    const hubFilesPill = this.root.querySelector('#shareHubFilesCountPill');
+    if (hubFilesPill) hubFilesPill.textContent = String(hubFiles.length);
+    const tabInboxBtn = this.root.querySelector<HTMLButtonElement>('#shareTabInboxBtn');
+    const tabHubBtn = this.root.querySelector<HTMLButtonElement>('#shareTabHubFilesBtn');
+    if (tabInboxBtn) {
+      tabInboxBtn.classList.toggle('active', this.activeListTab === 'inbox');
+      tabInboxBtn.setAttribute('aria-selected', String(this.activeListTab === 'inbox'));
+    }
+    if (tabHubBtn) {
+      tabHubBtn.classList.toggle('active', this.activeListTab === 'hub');
+      tabHubBtn.setAttribute('aria-selected', String(this.activeListTab === 'hub'));
+    }
+    const previewPcBtn = this.root.querySelector<HTMLElement>('#sharePreviewDownloadPcBtn');
+    if (previewPcBtn) previewPcBtn.style.display = directMode ? 'none' : '';
 
     const devicesSig = `${this.selectedTargetId}|${sh.selfDeviceId}|${sh.devices
       .map((d) => `${d.id}:${d.name}:${d.online}:${d.hubConnected}`)
@@ -777,16 +873,20 @@ export class ShareViewController {
       }
     }
 
-    const inboxSig = `${directMode ? 'D' : 'P'}|${sh.inbox.map((i) => `${i.id}:${i.title ?? ''}:${i.textContent ?? ''}:${i.fileName ?? ''}`).join('|')}`;
+    const activeItems = this.activeListTab === 'hub' ? hubFiles : sh.inbox;
+    const inboxSig = `${this.activeListTab}|${directMode ? 'D' : 'P'}|${activeItems.map((i) => `${i.id}:${i.title ?? ''}:${i.textContent ?? ''}:${i.fileName ?? ''}`).join('|')}`;
     if (inboxSig !== this.lastInboxSig) {
       this.lastInboxSig = inboxSig;
       const inboxList = this.root.querySelector('#shareInboxList');
       if (inboxList) {
-        if (!sh.inbox.length) {
-          inboxList.innerHTML = `<div class="obs-empty">Tu bandeja está vacía.</div>`;
+        if (!activeItems.length) {
+          inboxList.innerHTML =
+            this.activeListTab === 'hub'
+              ? `<div class="obs-empty">No hay archivos registrados en el Hub todavía.</div>`
+              : `<div class="obs-empty">Tu bandeja está vacía. Prueba la pestaña 🗂️ Hub para ver todos los archivos guardados.</div>`;
         } else {
           const deviceNames = new Map(sh.devices.map((d) => [d.id, d.name]));
-          inboxList.innerHTML = sh.inbox
+          inboxList.innerHTML = activeItems
             .map((item) => {
               const from = deviceNames.get(item.senderDeviceId) || 'Equipo';
               const text = item.textContent || item.fileName || '';
@@ -798,52 +898,36 @@ export class ShareViewController {
                     <span class="share-item-kind">${isFile ? `📦 Archivo • ${formatBytes(item.fileSize)}` : isLink ? '🔗 Enlace' : '📝 Texto'} • ${escapeHtml(from)}</span>
                     <span class="share-item-time">${formatTime(item.createdAt)}</span>
                   </div>
-                  ${item.title ? `<strong class="share-item-title">${escapeHtml(item.title)}</strong>` : ''}
+                  ${item.title && item.title !== item.fileName ? `<strong class="share-item-title">${escapeHtml(item.title)}</strong>` : ''}
                   <div class="share-item-body">${escapeHtml(isFile ? (item.fileName || text) : text)}</div>
                   <div class="share-item-actions">
                     ${
                       isFile
-                        ? `<button type="button" class="share-mini-btn primary" data-download-here="${escapeHtml(item.id)}">📱 Guardar aquí</button>
+                        ? `<button type="button" class="share-mini-btn" data-preview="${escapeHtml(item.id)}">👁️ Vista previa</button>
+                           <button type="button" class="share-mini-btn primary" data-download-here="${escapeHtml(item.id)}">📱 Guardar aquí</button>
                            ${directMode ? '' : `<button type="button" class="share-mini-btn" data-download="${escapeHtml(item.id)}">🖥️ Al PC</button>`}`
                         : `<button type="button" class="share-mini-btn" data-copy="${escapeHtml(text)}">${directMode ? '📋 Copiar' : '📋 Copiar PC'}</button>`
                     }
                     ${isLink ? `<button type="button" class="share-mini-btn primary" data-open="${escapeHtml(text)}">↗ Abrir</button>` : ''}
-                    <button type="button" class="share-mini-btn danger" data-del="${escapeHtml(item.id)}">✕</button>
+                    <button type="button" class="share-mini-btn danger" data-del="${escapeHtml(item.id)}" title="${this.activeListTab === 'hub' ? 'Borrar del Hub y RustFS' : 'Quitar de mi bandeja'}">✕</button>
                   </div>
                 </div>
               `;
             })
             .join('');
 
+          inboxList.querySelectorAll<HTMLButtonElement>('[data-preview]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const itemId = btn.dataset.preview || '';
+              const item = activeItems.find((i) => i.id === itemId);
+              if (item) void this.openPreview(item, deviceNames.get(item.senderDeviceId) || 'Equipo');
+            });
+          });
+
           inboxList.querySelectorAll<HTMLButtonElement>('[data-download-here]').forEach((btn) => {
-            btn.addEventListener('click', async () => {
+            btn.addEventListener('click', () => {
               const itemId = btn.dataset.downloadHere || '';
-              let url: string | undefined;
-              let fileName = 'archivo';
-              if (this.isDirectMode() && this.directClient) {
-                const res = await this.directClient.getDownloadUrl(itemId);
-                url = res.downloadUrl;
-                if (res.fileName) fileName = res.fileName;
-              } else {
-                const res = await this.store?.triggerAction('share', 'get_download_url', { itemId }, true);
-                const data = res?.data as { downloadUrl?: string; fileName?: string } | undefined;
-                url = data?.downloadUrl;
-                if (data?.fileName) fileName = data.fileName;
-              }
-              if (!url) return;
-              const native = getNativeBridge();
-              if (native?.openExternalUrl) {
-                native.openExternalUrl(url);
-              } else {
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = fileName;
-                a.target = '_blank';
-                a.rel = 'noopener';
-                document.body.appendChild(a);
-                a.click();
-                a.remove();
-              }
+              if (itemId) void this.downloadFileHere(itemId);
             });
           });
 
@@ -877,6 +961,15 @@ export class ShareViewController {
           inboxList.querySelectorAll<HTMLButtonElement>('[data-del]').forEach((btn) => {
             btn.addEventListener('click', () => {
               const itemId = btn.dataset.del || '';
+              if (this.activeListTab === 'hub') {
+                if (!confirm('¿Borrar este archivo del Hub y de RustFS para todos los dispositivos?')) return;
+                if (this.isDirectMode() && this.directClient) {
+                  void this.directClient.deleteHubFile(itemId);
+                } else {
+                  void this.store?.triggerAction('share', 'delete_file', { itemId });
+                }
+                return;
+              }
               if (this.isDirectMode() && this.directClient) {
                 void this.directClient.deleteItem(itemId);
               } else {
@@ -929,5 +1022,106 @@ export class ShareViewController {
         }
       }
     }
+  }
+
+  private async resolveDownloadUrl(itemId: string): Promise<{ url?: string; fileName: string }> {
+    let url: string | undefined;
+    let fileName = 'archivo';
+    if (this.isDirectMode() && this.directClient) {
+      const res = await this.directClient.getDownloadUrl(itemId);
+      url = res.downloadUrl;
+      if (res.fileName) fileName = res.fileName;
+    } else {
+      const res = await this.store?.triggerAction('share', 'get_download_url', { itemId }, true);
+      const data = res?.data as { downloadUrl?: string; fileName?: string } | undefined;
+      url = data?.downloadUrl;
+      if (data?.fileName) fileName = data.fileName;
+    }
+    return { url, fileName };
+  }
+
+  private triggerDownloadHereUrl(url: string, fileName: string): void {
+    const native = getNativeBridge();
+    if (native?.openExternalUrl) {
+      native.openExternalUrl(url);
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  private async downloadFileHere(itemId: string): Promise<void> {
+    const { url, fileName } = await this.resolveDownloadUrl(itemId);
+    if (!url) return;
+    this.triggerDownloadHereUrl(url, fileName);
+  }
+
+  private async openPreview(item: import('@artag/contracts').ShareItem, senderName: string): Promise<void> {
+    if (!this.root) return;
+    const modal = this.root.querySelector<HTMLElement>('#sharePreviewModal');
+    const titleEl = this.root.querySelector<HTMLElement>('#sharePreviewTitle');
+    const metaEl = this.root.querySelector<HTMLElement>('#sharePreviewMeta');
+    const bodyEl = this.root.querySelector<HTMLElement>('#sharePreviewBody');
+    if (!modal || !titleEl || !metaEl || !bodyEl) return;
+
+    this.previewItemId = item.id;
+    this.previewUrl = null;
+    this.previewFileName = item.fileName || item.title || 'archivo';
+
+    titleEl.textContent = this.previewFileName;
+    metaEl.textContent = `${formatBytes(item.fileSize)} • ${senderName} • ${formatTime(item.createdAt)}`;
+    bodyEl.innerHTML = `<div class="obs-empty">Cargando vista previa...</div>`;
+    modal.style.display = 'flex';
+
+    const { url } = await this.resolveDownloadUrl(item.id);
+    if (!url || this.previewItemId !== item.id) {
+      if (this.previewItemId === item.id) {
+        bodyEl.innerHTML = `<div class="obs-empty">No se pudo obtener el enlace de vista previa.</div>`;
+      }
+      return;
+    }
+    this.previewUrl = url;
+
+    const kind = getPreviewKind(item.fileName, item.mimeType);
+    if (kind === 'image') {
+      bodyEl.innerHTML = `<img class="share-preview-img" src="${escapeHtml(url)}" alt="${escapeHtml(this.previewFileName)}" />`;
+      return;
+    }
+    if (kind === 'video') {
+      bodyEl.innerHTML = `<video class="share-preview-video" src="${escapeHtml(url)}" controls playsinline preload="metadata"></video>`;
+      return;
+    }
+    if (kind === 'audio') {
+      bodyEl.innerHTML = `<audio class="share-preview-audio" src="${escapeHtml(url)}" controls preload="metadata"></audio>`;
+      return;
+    }
+    if (kind === 'pdf') {
+      bodyEl.innerHTML = `
+        <iframe class="share-preview-pdf" src="${escapeHtml(url)}" title="${escapeHtml(this.previewFileName)}"></iframe>
+        <div class="share-help">Si el visor PDF no carga en Android, usa «Abrir externo» o «Guardar aquí».</div>
+      `;
+      return;
+    }
+    if (kind === 'text') {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const raw = await res.text();
+        const truncated = raw.length > 100_000;
+        const snippet = truncated ? `${raw.slice(0, 100_000)}\n\n... (vista previa truncada)` : raw;
+        bodyEl.innerHTML = `<pre class="share-preview-text">${escapeHtml(snippet)}</pre>`;
+      } catch {
+        bodyEl.innerHTML = `<div class="obs-empty">No se pudo leer el texto directamente (CORS o red). Usa «Guardar aquí» o «Abrir externo».</div>`;
+      }
+      return;
+    }
+
+    bodyEl.innerHTML = `<div class="obs-empty">Vista previa no disponible para este tipo de archivo (${escapeHtml(item.mimeType || 'binario')}). Usa «Guardar aquí» o «Al PC».</div>`;
   }
 }

@@ -109,6 +109,7 @@ export interface ShareState {
   selfDeviceId: string | null;
   devices: ShareDevice[];
   inbox: ShareItem[];
+  hubFiles?: ShareItem[];
   transfers: ShareTransfer[];
   clipboardSyncEnabled: boolean;
   clipboardHistory: ClipboardEntry[];
@@ -129,6 +130,7 @@ export const INITIAL_SHARE_STATE: ShareState = {
   selfDeviceId: null,
   devices: [],
   inbox: [],
+  hubFiles: [],
   transfers: [],
   clipboardSyncEnabled: false,
   clipboardHistory: [],
