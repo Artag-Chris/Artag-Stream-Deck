@@ -421,18 +421,11 @@ $id = '${cleanId}'
 $mac = '${cleanMac}'
 $result = [PSCustomObject]@{ ok = $false; message = ''; needsUserAction = $false; openedSettings = $false }
 
-$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if ($id -and $isAdmin) {
-  & pnputil.exe /disable-device "$id" | Out-Null
-  Start-Sleep -Milliseconds 1200
-  & pnputil.exe /enable-device "$id" | Out-Null
-  $result.ok = $true
-  $result.message = 'Enlace reiniciado en Windows (dispositivo liberado)'
-  $result | ConvertTo-Json -Compress
-  return
-}
-
 $btcom = Get-Command btcom.exe -ErrorAction SilentlyContinue
+if (-not $btcom) {
+  $btFallback = 'C:\\Program Files (x86)\\Bluetooth Command Line Tools\\bin\\btcom.exe'
+  if (Test-Path $btFallback) { $btcom = [PSCustomObject]@{ Source = $btFallback } }
+}
 if ($btcom -and $mac.Length -eq 12) {
   $fmtMac = ($mac -replace '(..)(?!$)','$1:')
   & $btcom.Source -b $fmtMac -r -s110b | Out-Null
@@ -443,13 +436,38 @@ if ($btcom -and $mac.Length -eq 12) {
   return
 }
 
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($isAdmin -and ($id -or $mac.Length -eq 12)) {
+  $targets = @()
+  if ($mac.Length -eq 12) {
+    $targets = @(Get-PnpDevice -PresentOnly | Where-Object {
+      $_.InstanceId -like "*$mac*" -and ($_.Class -in @('MEDIA','System','Bluetooth') -or $_.InstanceId -like "BTHENUM\\DEV_*")
+    } | Select-Object -ExpandProperty InstanceId -Unique)
+  }
+  if ($targets.Count -eq 0 -and $id) { $targets = @($id) }
+
+  foreach ($t in $targets) {
+    & pnputil.exe /disable-device "$t" | Out-Null
+  }
+
+  $escapedList = ($targets | ForEach-Object { "'" + ($_ -replace "'","''") + "'" }) -join ','
+  $reScript = 'Start-Sleep -Seconds 12; foreach ($t in @(' + $escapedList + ')) { pnputil.exe /enable-device $t | Out-Null }'
+  $reEncoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($reScript))
+  Start-Process powershell.exe -WindowStyle Hidden -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand',$reEncoded)
+
+  $result.ok = $true
+  $result.message = "Enlace liberado en Windows ($($targets.Count) nodo(s), ventana 12 s)"
+  $result | ConvertTo-Json -Compress
+  return
+}
+
 $result.ok = $false
 $result.needsUserAction = $true
 $result.openedSettings = $false
 $result.message = 'Windows requiere btcom.exe o permisos de admin para desconectar en silencio. Intentando tomar conexión desde el otro equipo...'
 $result | ConvertTo-Json -Compress
 `;
-    const res = await this.runPsJson<BtControlResult>(script, 15_000);
+    const res = await this.runPsJson<BtControlResult>(script, 25_000);
     return (
       res ?? {
         ok: false,
@@ -480,6 +498,10 @@ $macHex = '${effectiveMac}'
 $result = [PSCustomObject]@{ ok = $false; message = ''; needsUserAction = $false; openedSettings = $false }
 
 $btcom = Get-Command btcom.exe -ErrorAction SilentlyContinue
+if (-not $btcom) {
+  $btFallback = 'C:\\Program Files (x86)\\Bluetooth Command Line Tools\\bin\\btcom.exe'
+  if (Test-Path $btFallback) { $btcom = [PSCustomObject]@{ Source = $btFallback } }
+}
 if ($btcom) {
   $fmtMac = ($macHex -replace '(..)(?!$)','$1:')
   & $btcom.Source -b $fmtMac -c -s110b | Out-Null
@@ -530,7 +552,7 @@ $result.openedSettings = $true
 $result.message = 'Intento de conexión enviado al PC. Si el periférico no reconecta solo, pulsa Conectar en la ventana de Bluetooth abierta.'
 $result | ConvertTo-Json -Compress
 `;
-    const res = await this.runPsJson<BtControlResult>(script, 15_000);
+    const res = await this.runPsJson<BtControlResult>(script, 25_000);
     return (
       res ?? {
         ok: false,

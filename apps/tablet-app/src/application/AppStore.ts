@@ -223,6 +223,8 @@ export class AppStore {
   private readonly handledPromptIds = new Set<string>();
   private readonly seenAgentNotifIds = new Set<string>();
   private readonly seenAgentRequestKeys = new Set<string>();
+  private readonly seenDeviceAlertIds = new Set<string>();
+  private devicesAlertsSeeded = false;
   private agentStateSeeded = false;
   private agentsDirectOpen = false;
   private flushingOutbox = false;
@@ -496,6 +498,31 @@ export class AppStore {
                 `🚨 Movimiento detectado: ${mNotif.cameraName}`,
                 `Cambio en escena: ${mNotif.score}% — Toca para ver cámara en vivo`
               );
+            }
+          }
+        } else if (msg.moduleId === 'devices') {
+          const devSt = msg.state as DevicesState;
+          const alerts = devSt?.alerts || [];
+          if (!this.devicesAlertsSeeded) {
+            this.devicesAlertsSeeded = true;
+            for (const a of alerts) {
+              if (a?.id) this.seenDeviceAlertIds.add(a.id);
+            }
+          } else {
+            for (const a of alerts) {
+              if (!a?.id || this.seenDeviceAlertIds.has(a.id)) continue;
+              this.seenDeviceAlertIds.add(a.id);
+              const title =
+                a.kind === 'critical_battery'
+                  ? `🪫 Batería crítica: ${a.deviceName}`
+                  : `🔋 Batería baja: ${a.deviceName}`;
+              nextAlert = {
+                id: a.id,
+                conversationId: 'devices',
+                title: a.message,
+                finishedAt: a.createdAt,
+              };
+              this.triggerCompletionAlert(title, a.message);
             }
           }
         }

@@ -14,6 +14,7 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     private static final int REQ_POST_NOTIF = 4201;
     private static final int REQ_BT_CONNECT = 4202;
+    private static final int REQ_SHIZUKU = 4203;
     private String pendingSharedText = null;
     private String pendingSharedTitle = null;
     private java.io.File pendingSharedFile = null;
@@ -180,6 +181,96 @@ public class MainActivity extends BridgeActivity {
             return toggleBluetoothProfile(rawAddress, true);
         }
 
+        @JavascriptInterface
+        public String getShizukuStatus() {
+            org.json.JSONObject obj = new org.json.JSONObject();
+            try {
+                boolean installed = false;
+                try {
+                    getPackageManager().getPackageInfo("moe.shizuku.privileged.api", 0);
+                    installed = true;
+                } catch (Exception ignored) {}
+                boolean running = false;
+                boolean authorized = false;
+                try {
+                    running = rikka.shizuku.Shizuku.pingBinder();
+                    if (running) {
+                        authorized = rikka.shizuku.Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
+                    }
+                } catch (Exception ignored) {}
+                obj.put("installed", installed);
+                obj.put("running", running);
+                obj.put("authorized", authorized);
+            } catch (Exception ignored) {}
+            return obj.toString();
+        }
+
+        @JavascriptInterface
+        public void requestShizukuPermission() {
+            try {
+                if (rikka.shizuku.Shizuku.pingBinder()
+                    && rikka.shizuku.Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                    rikka.shizuku.Shizuku.requestPermission(REQ_SHIZUKU);
+                }
+            } catch (Exception ignored) {}
+        }
+
+        private boolean invokeViaShizuku(android.bluetooth.BluetoothProfile proxy, android.bluetooth.BluetoothDevice target, String methodName) {
+            try {
+                if (!rikka.shizuku.Shizuku.pingBinder()) return false;
+                if (rikka.shizuku.Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) return false;
+
+                // Unwrap the internal AIDL service binder inside BluetoothA2dp / BluetoothHeadset / BluetoothHidHost
+                java.lang.reflect.Field fService = null;
+                Class<?> c = proxy.getClass();
+                while (c != null && fService == null) {
+                    try {
+                        fService = c.getDeclaredField("mService");
+                    } catch (NoSuchFieldException ignored) {
+                        c = c.getSuperclass();
+                    }
+                }
+                if (fService == null) return false;
+                fService.setAccessible(true);
+                Object serviceObj = fService.get(proxy);
+                if (serviceObj == null) return false;
+
+                java.lang.reflect.Method asBinder = serviceObj.getClass().getMethod("asBinder");
+                android.os.IBinder rawBinder = (android.os.IBinder) asBinder.invoke(serviceObj);
+                if (rawBinder == null) return false;
+
+                android.os.IBinder wrapped = new rikka.shizuku.ShizukuBinderWrapper(rawBinder);
+                Class<?> stubClass = serviceObj.getClass().getDeclaringClass();
+                if (stubClass == null) {
+                    String name = serviceObj.getClass().getName();
+                    int idx = name.indexOf("$Stub");
+                    if (idx > 0) stubClass = Class.forName(name.substring(0, idx) + "$Stub");
+                }
+                if (stubClass == null) return false;
+                java.lang.reflect.Method asInterface = stubClass.getMethod("asInterface", android.os.IBinder.class);
+                Object privService = asInterface.invoke(null, wrapped);
+                if (privService == null) return false;
+
+                for (java.lang.reflect.Method m : privService.getClass().getMethods()) {
+                    if (!m.getName().equals(methodName)) continue;
+                    Class<?>[] params = m.getParameterTypes();
+                    if (params.length == 1 && params[0] == android.bluetooth.BluetoothDevice.class) {
+                        Object res = m.invoke(privService, target);
+                        return res instanceof Boolean && (Boolean) res;
+                    }
+                    if (params.length == 2
+                        && params[0] == android.bluetooth.BluetoothDevice.class
+                        && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                        && params[1].getName().equals("android.content.AttributionSource")) {
+                        Object attr = getAttributionSource();
+                        Object res = m.invoke(privService, target, attr);
+                        return res instanceof Boolean && (Boolean) res;
+                    }
+                }
+            } catch (Exception ignored) {}
+            return false;
+        }
+
         private String toggleBluetoothProfile(String rawAddress, boolean connect) {
             org.json.JSONObject out = new org.json.JSONObject();
             try {
@@ -234,9 +325,18 @@ public class MainActivity extends BridgeActivity {
                             public void onServiceConnected(int profile, android.bluetooth.BluetoothProfile proxy) {
                                 try {
                                     attempted.incrementAndGet();
-                                    java.lang.reflect.Method m = proxy.getClass().getMethod(methodName, android.bluetooth.BluetoothDevice.class);
-                                    Object res = m.invoke(proxy, target);
-                                    if (res instanceof Boolean && (Boolean) res) {
+                                    boolean done = false;
+                                    // Strategy 1: Shizuku privileged binder (works on Android 14/15 with BLUETOOTH_PRIVILEGED)
+                                    if (invokeViaShizuku(proxy, target, methodName)) {
+                                        done = true;
+                                    }
+                                    // Strategy 2: Direct hidden profile proxy (Android <= 13 / OEMs allowing it)
+                                    if (!done) {
+                                        java.lang.reflect.Method m = proxy.getClass().getMethod(methodName, android.bluetooth.BluetoothDevice.class);
+                                        Object res = m.invoke(proxy, target);
+                                        done = res instanceof Boolean && (Boolean) res;
+                                    }
+                                    if (done) {
                                         succeeded.incrementAndGet();
                                     }
                                 } catch (Exception ignored) {
@@ -259,17 +359,67 @@ public class MainActivity extends BridgeActivity {
 
                 latch.await(2800, java.util.concurrent.TimeUnit.MILLISECONDS);
                 boolean ok = succeeded.get() > 0;
+                String strategy = ok ? "profile_proxy" : "";
+
+                // Strategy 2 (Android 14/15 compatible, public API): RFCOMM/SPP wake-up for Classic BT audio
+                if (!ok && connect) {
+                    try {
+                        java.util.UUID sppUuid = java.util.UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
+                        android.bluetooth.BluetoothSocket sock = target.createRfcommSocketToServiceRecord(sppUuid);
+                        try {
+                            adapter.cancelDiscovery();
+                        } catch (Exception ignored) {}
+                        try {
+                            sock.connect();
+                            Thread.sleep(600);
+                        } catch (Exception ignored) {
+                        } finally {
+                            try {
+                                sock.close();
+                            } catch (Exception ignored) {}
+                        }
+                        try {
+                            java.lang.reflect.Method mConn = target.getClass().getMethod("isConnected");
+                            Object res = mConn.invoke(target);
+                            if (res instanceof Boolean && (Boolean) res) {
+                                ok = true;
+                                strategy = "rfcomm_spp";
+                            }
+                        } catch (Exception ignored) {}
+                    } catch (Exception ignored) {}
+                }
+
                 out.put("ok", ok);
+                out.put("strategy", strategy);
                 out.put("attempted", attempted.get());
                 out.put("succeeded", succeeded.get());
                 if (ok) {
                     out.put("message", connect
-                        ? "Conexión iniciada en la tablet."
+                        ? ("rfcomm_spp".equals(strategy)
+                            ? "Dispositivo conectado vía RFCOMM/SPP en la tablet."
+                            : "Conexión iniciada en la tablet.")
                         : "Dispositivo desconectado de la tablet.");
                 } else {
-                    out.put("message", connect
-                        ? "Android no permitió reconectar en silencio. Se abrirán los Ajustes Bluetooth."
-                        : "Android no permitió desconectar este perfil en silencio. Se abrirán los Ajustes Bluetooth.");
+                    boolean shizukuRunning = false;
+                    boolean shizukuAuth = false;
+                    try {
+                        shizukuRunning = rikka.shizuku.Shizuku.pingBinder();
+                        if (shizukuRunning) {
+                            shizukuAuth = rikka.shizuku.Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
+                            if (!shizukuAuth) {
+                                rikka.shizuku.Shizuku.requestPermission(REQ_SHIZUKU);
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                    if (!shizukuRunning) {
+                        out.put("message", "Para conectar/desconectar en silencio en Android 15, instala y activa Shizuku en la tablet.");
+                    } else if (!shizukuAuth) {
+                        out.put("message", "Autoriza el permiso de Shizuku que acaba de aparecer en la tablet y reintenta.");
+                    } else {
+                        out.put("message", connect
+                            ? "Android 15 restringió la reconexión silenciosa. Se abrirán los Ajustes Bluetooth."
+                            : "Android 15 restringió la desconexión silenciosa. Se abrirán los Ajustes Bluetooth.");
+                    }
                 }
                 return out.toString();
             } catch (Exception e) {
