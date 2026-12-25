@@ -11,6 +11,7 @@ interface PairedDeviceDto {
   id: string;
   name: string;
   role?: DeviceRole;
+  online?: boolean;
   createdAt: number;
   lastUsedAt?: number;
 }
@@ -61,6 +62,7 @@ function formatLastSeen(ts?: number): string {
 
 export class PairedDevicesPanel {
   private loading = false;
+  private currentDeviceId: string | null = null;
   private newCodeRole: DeviceRole = 'control';
   private generatedCode: { code: string; role: DeviceRole; expiresAt: number } | null = null;
   private confirmRevokeId: string | null = null;
@@ -94,7 +96,12 @@ export class PairedDevicesPanel {
         this.container.innerHTML = `<div class="pd-empty">${escapeHtml(msg)}</div>`;
         return;
       }
-      const data = (await res.json()) as { ok?: boolean; devices?: PairedDeviceDto[] };
+      const data = (await res.json()) as {
+        ok?: boolean;
+        currentDeviceId?: string | null;
+        devices?: PairedDeviceDto[];
+      };
+      this.currentDeviceId = data.currentDeviceId ?? null;
       const devices = Array.isArray(data.devices) ? data.devices : [];
       this.render(baseUrl, profile.token, devices);
     } catch {
@@ -114,12 +121,20 @@ export class PairedDevicesPanel {
                 : 'control';
             const meta = ROLE_META[role];
             const isConfirming = this.confirmRevokeId === d.id;
+            const isSelf = Boolean(this.currentDeviceId && d.id === this.currentDeviceId);
+            const statusText = d.online
+              ? 'En línea ahora'
+              : formatLastSeen(d.lastUsedAt);
+            const selfBadge = isSelf
+              ? ' <span class="pd-role-badge control" style="font-size:0.65rem;padding:0.1rem 0.4rem;">Este equipo</span>'
+              : '';
+            const dotColor = d.online ? '#22c55e' : 'rgba(148,163,184,0.45)';
             return `
               <div class="pd-card" data-dev-id="${escapeHtml(d.id)}">
                 <div class="pd-card-top">
                   <div class="pd-card-meta">
-                    <span class="pd-card-name">${escapeHtml(d.name)}</span>
-                    <span class="pd-card-sub">${escapeHtml(formatLastSeen(d.lastUsedAt))} · ${escapeHtml(meta.desc)}</span>
+                    <span class="pd-card-name"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${dotColor};margin-right:6px;vertical-align:middle;"></span>${escapeHtml(d.name)}${selfBadge}</span>
+                    <span class="pd-card-sub">${escapeHtml(statusText)} · ${escapeHtml(meta.desc)}</span>
                   </div>
                   <button type="button" class="pd-copy-btn" data-rename-id="${escapeHtml(d.id)}" data-rename-cur="${escapeHtml(d.name)}" style="min-height:1.9rem;padding:0.2rem 0.55rem;font-size:0.7rem;" title="Renombrar dispositivo">Editar</button>
                   <span class="pd-role-badge ${role}">${escapeHtml(meta.label)}</span>

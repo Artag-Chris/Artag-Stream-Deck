@@ -521,9 +521,20 @@ export class WebSocketGateway {
         this.sendJson(res, 401, { ok: false, error: 'No autorizado' });
         return;
       }
+      const callerToken = extractBearerToken(req, parsedUrl);
+      const callerDevice = callerToken ? this.auth.verifyToken(callerToken) : null;
+      const onlineIds = new Set<string>();
+      for (const ws of this.clients) {
+        const id = this.clientDeviceIds.get(ws);
+        if (id && ws.readyState === ws.OPEN) onlineIds.add(id);
+      }
       const payload: Record<string, unknown> = {
         ok: true,
-        devices: this.auth.listDevices(),
+        currentDeviceId: callerDevice?.id ?? null,
+        devices: this.auth.listDevices().map((d) => ({
+          ...d,
+          online: onlineIds.has(d.id),
+        })),
       };
       if (isLoopbackHttpAllowed(req)) {
         payload.activePairing = this.auth.getActivePairingCode();
