@@ -68,7 +68,7 @@ export class ShareModule implements DeckModulePort {
           return { ok: true };
         }
         case 'pair': {
-          const hubUrl = String(payload?.hubUrl ?? 'http://100.83.150.114:3032').trim();
+          const hubUrl = String(payload?.hubUrl ?? '').trim();
           const code = String(payload?.code ?? '').trim();
           const name = payload?.name ? String(payload.name).trim() : undefined;
           const res = await this.hub.pair(hubUrl, code, name);

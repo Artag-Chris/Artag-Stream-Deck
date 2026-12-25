@@ -86,7 +86,7 @@ export class ShareViewController {
         </div>
         <p class="share-help">Genera un código de 6 dígitos en la VM 104 y pégalo aquí para enlazar este PC.</p>
         <div class="share-pair-grid">
-          <input type="text" class="share-input" id="shareHubUrlInput" value="http://100.83.150.114:3032" placeholder="URL Hub (http://100.83.150.114:3032)" />
+          <input type="text" class="share-input" id="shareHubUrlInput" value="" placeholder="URL Hub (ej. http://tu-hub:3032)" />
           <input type="text" class="share-input" id="sharePairCodeInput" inputmode="numeric" maxlength="6" placeholder="Código 6 dígitos" />
           <button type="button" class="share-send-btn" id="sharePairBtn">Vincular PC</button>
         </div>
@@ -99,7 +99,7 @@ export class ShareViewController {
         </div>
         <p class="share-help">Conecta esta tablet/celular directo al Share Hub por Tailscale para compartir archivos y notas aunque el PC esté apagado.</p>
         <div class="share-pair-grid">
-          <input type="text" class="share-input" id="shareDirectHubUrlInput" value="http://100.83.150.114:3032" placeholder="URL Hub (http://100.83.150.114:3032)" />
+          <input type="text" class="share-input" id="shareDirectHubUrlInput" value="" placeholder="URL Hub (ej. http://tu-hub:3032)" />
           <input type="text" class="share-input" id="shareDirectNameInput" value="${escapeHtml(guessAndroidDeviceName())}" placeholder="Nombre de este dispositivo" />
           <input type="text" class="share-input" id="shareDirectCodeInput" inputmode="numeric" maxlength="6" placeholder="Código 6 dígitos" />
           <div class="share-clip-actions">

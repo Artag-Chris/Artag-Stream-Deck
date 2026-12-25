@@ -13,6 +13,7 @@ import type {
   UpsertCameraInput,
 } from '../../../../domain/ports/out/CamerasPort.js';
 import { validateExternalHttpUrl } from '../../../utils/urlSecurity.js';
+import { writeSecretJsonAtomic } from '../../../utils/secureFile.js';
 
 interface PersistedCamerasStore {
   cameras: CameraItem[];
@@ -146,7 +147,7 @@ export class LocalCamerasAdapter implements CamerasPort {
 
   private saveStore(): void {
     try {
-      fs.writeFileSync(this.storePath, JSON.stringify(this.store, null, 2), 'utf8');
+      writeSecretJsonAtomic(this.storePath, this.store);
     } catch {
       // Ignore write failures
     }

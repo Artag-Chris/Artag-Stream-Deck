@@ -482,9 +482,23 @@ function extractBearer(authHeader?: string): string | null {
   return m ? m[1]!.trim() : null;
 }
 
+const ALLOWED_SHARE_ORIGINS = new Set([
+  'http://localhost',
+  'https://localhost',
+  'capacitor://localhost',
+  'http://127.0.0.1',
+  'https://127.0.0.1',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  ...String(process.env.SHARE_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
+]);
+
 function applyCorsHeaders(req: IncomingMessage, res: ServerResponse): void {
   const origin = req.headers.origin;
-  if (!origin) return;
+  if (!origin || !ALLOWED_SHARE_ORIGINS.has(origin)) return;
   res.setHeader('Access-Control-Allow-Origin', origin);
   res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');

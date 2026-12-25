@@ -7,7 +7,7 @@ export const STORAGE_MODULE_ORDER_KEY = 'artag_module_order_v1';
 export const STORAGE_PROMPT_OUTBOX_KEY = 'artag_prompt_outbox_v1';
 export const STORAGE_WOL_RELAY_KEY = 'artag_wol_relay_v1';
 export const LEGACY_HOST_KEY = 'artag_server_host';
-export const DEFAULT_HOST = '192.168.80.11:3030';
+export const DEFAULT_HOST = '127.0.0.1:3030';
 
 export function loadProfiles(): { profiles: ServerProfile[]; activeId: string } {
   try {

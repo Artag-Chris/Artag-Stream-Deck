@@ -10,7 +10,7 @@ import {
 } from '@artag/contracts';
 
 const STORAGE_KEY = 'artag_direct_share_hub_v1';
-const DEFAULT_HUB_URL = 'http://100.83.150.114:3032';
+const DEFAULT_HUB_URL = '';
 
 export interface DirectShareConfig {
   hubUrl: string;

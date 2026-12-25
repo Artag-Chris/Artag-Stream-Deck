@@ -26,7 +26,7 @@ final class WolHelper {
         new Thread(() -> {
             try (DatagramSocket socket = new DatagramSocket()) {
                 socket.setBroadcast(true);
-                String[] broadcasts = new String[]{"255.255.255.255", "192.168.80.255"};
+                String[] broadcasts = new String[]{"255.255.255.255"};
                 for (int attempt = 0; attempt < 3; attempt++) {
                     for (String ip : broadcasts) {
                         InetAddress addr = InetAddress.getByName(ip);

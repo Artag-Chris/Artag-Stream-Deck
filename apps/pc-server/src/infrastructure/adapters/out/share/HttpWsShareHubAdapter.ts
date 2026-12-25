@@ -22,6 +22,7 @@ import type {
   ShareStateListener,
 } from '../../../../domain/ports/out/ShareHubPort.js';
 import { validateExternalHttpUrl } from '../../../utils/urlSecurity.js';
+import { writeSecretJsonAtomic } from '../../../utils/secureFile.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -32,7 +33,7 @@ interface ShareLocalConfig {
   deviceName: string;
 }
 
-const DEFAULT_HUB_URL = 'http://100.83.150.114:3032';
+const DEFAULT_HUB_URL = (process.env.ARTAG_SHARE_HUB_URL || '').trim();
 
 export class HttpWsShareHubAdapter implements ShareHubPort {
   private readonly configPath: string;
@@ -599,8 +600,7 @@ export class HttpWsShareHubAdapter implements ShareHubPort {
   }
 
   private saveConfig(cfg: ShareLocalConfig): void {
-    fs.mkdirSync(path.dirname(this.configPath), { recursive: true });
-    fs.writeFileSync(this.configPath, JSON.stringify(cfg, null, 2), 'utf8');
+    writeSecretJsonAtomic(this.configPath, cfg);
   }
 
   private patch(partial: Partial<ShareState>): void {

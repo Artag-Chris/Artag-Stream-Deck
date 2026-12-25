@@ -5,14 +5,18 @@
 $ErrorActionPreference = 'Stop'
 
 $RepoUrl    = 'https://github.com/Artag-Chris/Artag-Stream-Deck.git'
-$InstallDir = Join-Path $env:LOCALAPPDATA 'ArtagStreamDeck'
+$isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$DefaultInstallDir = if ($isAdmin -and $env:ProgramFiles) {
+  Join-Path $env:ProgramFiles 'ArtagStreamDeck'
+} else {
+  Join-Path $env:LOCALAPPDATA 'ArtagStreamDeck'
+}
+$InstallDir = if ($env:ARTAG_INSTALL_DIR) { $env:ARTAG_INSTALL_DIR } else { $DefaultInstallDir }
 $Port       = if ($env:PORT) { $env:PORT } else { '3030' }
 $StartupDir = [Environment]::GetFolderPath('Startup')
 $VbsPath    = Join-Path $InstallDir 'start-hidden.vbs'
 $RunnerPath = Join-Path $InstallDir 'run-server.cmd'
 $Shortcut   = Join-Path $StartupDir 'ArtagStreamDeck.lnk'
-
-$isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
 Write-Host ''
 Write-Host '=================================================' -ForegroundColor Cyan
@@ -78,7 +82,11 @@ if (Test-Path (Join-Path $InstallDir '.git')) {
 # 4. Instalar dependencias y compilar servidor PC
 Write-Host '[*] Instalando dependencias y compilando servidor PC...' -ForegroundColor Cyan
 Push-Location $InstallDir
-npm install --no-audit --no-fund
+if (Test-Path 'package-lock.json') {
+  npm ci --no-audit --no-fund
+} else {
+  npm install --no-audit --no-fund
+}
 npm run build:contracts
 npm run build:server
 Pop-Location

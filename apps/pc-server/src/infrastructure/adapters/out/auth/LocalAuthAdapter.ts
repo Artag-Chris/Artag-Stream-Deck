@@ -8,6 +8,7 @@ import type {
   PairingCodeInfo,
   RedeemPairingResult,
 } from '../../../../domain/ports/out/AuthPort.js';
+import { writeSecretFileAtomic, writeSecretJsonAtomic } from '../../../utils/secureFile.js';
 
 interface StoredDevice extends PairedDevice {
   tokenHash: string;
@@ -240,9 +241,8 @@ export class LocalAuthAdapter implements AuthPort {
 
   private saveStore(): void {
     try {
-      fs.mkdirSync(path.dirname(this.storePath), { recursive: true });
       const payload: AuthStoreFile = { version: 1, devices: this.devices };
-      fs.writeFileSync(this.storePath, JSON.stringify(payload, null, 2), 'utf8');
+      writeSecretJsonAtomic(this.storePath, payload);
     } catch (err) {
       console.error('[Auth] Error guardando auth.json:', err);
     }
@@ -250,12 +250,10 @@ export class LocalAuthAdapter implements AuthPort {
 
   private writePairingHintFile(info: PairingCodeInfo): void {
     try {
-      fs.mkdirSync(path.dirname(this.pairingFilePath), { recursive: true });
       const exp = new Date(info.expiresAt).toLocaleTimeString();
-      fs.writeFileSync(
+      writeSecretFileAtomic(
         this.pairingFilePath,
-        `ARTAG STREAM DECK - CODIGO DE EMPAREJAMIENTO\nCodigo: ${info.code}\nExpira: ${exp}\n`,
-        'utf8'
+        `ARTAG STREAM DECK - CODIGO DE EMPAREJAMIENTO\nCodigo: ${info.code}\nExpira: ${exp}\n`
       );
     } catch {
       // ignore
