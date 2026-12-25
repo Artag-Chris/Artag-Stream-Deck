@@ -105,30 +105,43 @@ export function hasDeviceOnHost(host: HostDevice, dev: PeripheralDevice): boolea
   );
 }
 
-export function renderThresholdsPanel(low: number, critical: number): string {
+export function renderBatterySummary(hosts: HostDevice[]): string {
+  const entries: Array<{ host: HostDevice; dev: PeripheralDevice }> = [];
+  for (const host of hosts) {
+    for (const dev of host.peripherals) {
+      if (dev.batteryPercent === null || !dev.connected) continue;
+      entries.push({ host, dev });
+    }
+  }
+  if (!entries.length) return '';
+  entries.sort((a, b) => (a.dev.batteryPercent ?? 100) - (b.dev.batteryPercent ?? 100));
+
   return `
-    <section class="dev-settings-card" id="devSettingsCard">
-      <div class="dev-inspect-head">
-        <div>
-          <h3>Alertas de batería</h3>
-          <p class="dev-muted">Configura cuándo avisar batería baja o crítica</p>
-        </div>
-        <button type="button" class="dev-icon-btn" id="devCloseSettingsBtn" aria-label="Cerrar">${ICONS.close}</button>
-      </div>
-      <div class="dev-thresholds-grid">
-        <label class="dev-threshold-field">
-          <span>Batería baja (%)</span>
-          <input type="number" id="devLowThresholdInput" min="5" max="50" value="${low}" />
-        </label>
-        <label class="dev-threshold-field">
-          <span>Batería crítica (%)</span>
-          <input type="number" id="devCriticalThresholdInput" min="2" max="49" value="${critical}" />
-        </label>
-      </div>
-      <div class="dev-settings-actions">
-        <button type="button" class="dev-connect-btn" id="devSaveThresholdsBtn">Guardar umbrales</button>
-      </div>
-    </section>
+    <div class="dev-batt-strip" aria-label="Resumen de baterías">
+      ${entries
+        .map(({ host, dev }) => {
+          const pct = dev.batteryPercent ?? 0;
+          const cls =
+            dev.batteryStatus === 'critical'
+              ? 'critical'
+              : dev.batteryStatus === 'low'
+                ? 'low'
+                : dev.batteryStatus === 'charging'
+                  ? 'charging'
+                  : 'ok';
+          return `
+            <button type="button" class="dev-batt-chip ${cls}" data-jump-host="${escapeHtml(host.id)}" title="${escapeHtml(dev.name)} (${escapeHtml(host.name)})">
+              <span class="dev-batt-chip-icon">${categoryIcon(dev.category)}</span>
+              <span class="dev-batt-chip-text">
+                <strong>${escapeHtml(dev.name)}</strong>
+                <small>${escapeHtml(host.name)}</small>
+              </span>
+              <span class="dev-batt-chip-pct">${dev.batteryStatus === 'charging' ? '⚡' : ''}${pct}%</span>
+            </button>
+          `;
+        })
+        .join('')}
+    </div>
   `;
 }
 
@@ -221,63 +234,6 @@ export function renderInspectionPanel(ins: DeviceInspection): string {
           : ''
       }
     </section>
-  `;
-}
-
-const CATEGORY_OPTIONS: PeripheralCategory[] = [
-  'audio',
-  'gamepad',
-  'mouse',
-  'keyboard',
-  'watch',
-  'display',
-  'storage',
-  'phone',
-  'other',
-];
-
-export function renderEditDeviceSheet(host: HostDevice, dev: PeripheralDevice): string {
-  const original = dev.originalName || dev.name;
-  const hasOverride = Boolean(dev.alias || dev.protected);
-  return `
-    <div class="dev-picker-backdrop" id="devEditBackdrop">
-      <div class="dev-picker-sheet" role="dialog" aria-modal="true">
-        <div class="dev-picker-head">
-          <div>
-            <h3>Editar dispositivo</h3>
-            <p class="dev-muted">${escapeHtml(original)} • ${escapeHtml(host.name)}</p>
-          </div>
-          <button type="button" class="dev-icon-btn" id="devCloseEditBtn" aria-label="Cerrar">${ICONS.close}</button>
-        </div>
-        <div class="dev-edit-form">
-          <label class="dev-edit-field">
-            <span>Alias visible</span>
-            <input type="text" id="devEditAliasInput" maxlength="64" placeholder="${escapeHtml(original)}" value="${escapeHtml(dev.alias || '')}" />
-          </label>
-          <label class="dev-edit-field">
-            <span>Categoría</span>
-            <select id="devEditCategorySelect">
-              ${CATEGORY_OPTIONS.map(
-                (cat) =>
-                  `<option value="${cat}" ${dev.category === cat ? 'selected' : ''}>${categoryLabel(cat)}</option>`
-              ).join('')}
-            </select>
-          </label>
-          <label class="dev-check-row">
-            <input type="checkbox" id="devEditProtectedCheck" ${dev.protected ? 'checked' : ''} />
-            <span>Proteger (ocultar botones de desconectar y pasar)</span>
-          </label>
-        </div>
-        <div class="dev-edit-actions">
-          ${
-            hasOverride
-              ? `<button type="button" class="dev-mini-btn" id="devResetEditBtn">Restaurar</button>`
-              : `<span></span>`
-          }
-          <button type="button" class="dev-connect-btn" id="devSaveEditBtn">Guardar</button>
-        </div>
-      </div>
-    </div>
   `;
 }
 

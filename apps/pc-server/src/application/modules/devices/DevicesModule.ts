@@ -1,18 +1,14 @@
 import {
   INITIAL_DEVICES_STATE,
   type ActionResult,
-  type BatteryStatus,
-  type DeviceAlert,
   type DeviceInspection,
   type DeviceRemoteCommand,
   type DevicesActionType,
   type DevicesState,
   type HostDevice,
-  type HostDeviceKind,
   type ModuleDescriptor,
   type PeripheralCategory,
   type PeripheralDevice,
-  type PeripheralTransport,
 } from '@artag/contracts';
 import type {
   DeckModulePort,
@@ -20,66 +16,22 @@ import type {
 } from '../../../domain/ports/out/DeckModulePort.js';
 import type { DevicesPort } from '../../../domain/ports/out/DevicesPort.js';
 import type { DeviceOverridesPort } from '../../../domain/ports/out/DeviceOverridesPort.js';
+import {
+  applyDeviceOverride,
+  buildOverrideKey,
+  cleanBluetoothMac,
+  computeBatteryStatus,
+  evaluateHostBatteryAlerts,
+  normalizeReportedPeripherals,
+  sortHosts,
+  validCategory,
+  validHostKind,
+} from './deviceHelpers.js';
 
 const POLL_INTERVAL_MS = 30_000;
 const HOST_STALE_MS = 120_000;
 const COMMAND_TTL_MS = 25_000;
 const MAX_ALERTS = 30;
-
-function validCategory(value: unknown): PeripheralCategory {
-  const allowed: PeripheralCategory[] = [
-    'audio',
-    'gamepad',
-    'mouse',
-    'keyboard',
-    'watch',
-    'display',
-    'storage',
-    'phone',
-    'other',
-  ];
-  return typeof value === 'string' && allowed.includes(value as PeripheralCategory)
-    ? (value as PeripheralCategory)
-    : 'other';
-}
-
-function validTransport(value: unknown): PeripheralTransport {
-  const allowed: PeripheralTransport[] = [
-    'bluetooth',
-    'ble',
-    'dongle_24g',
-    'usb',
-    'wired',
-    'unknown',
-  ];
-  return typeof value === 'string' && allowed.includes(value as PeripheralTransport)
-    ? (value as PeripheralTransport)
-    : 'unknown';
-}
-
-function validHostKind(value: unknown): HostDeviceKind {
-  const allowed: HostDeviceKind[] = ['pc', 'tablet', 'phone', 'other'];
-  return typeof value === 'string' && allowed.includes(value as HostDeviceKind)
-    ? (value as HostDeviceKind)
-    : 'other';
-}
-
-function computeStatus(
-  batteryPercent: number | null,
-  transport: PeripheralTransport,
-  lowThreshold: number,
-  criticalThreshold: number,
-  rawStatus?: unknown,
-): BatteryStatus {
-  if (rawStatus === 'charging') return 'charging';
-  if (batteryPercent !== null && Number.isFinite(batteryPercent)) {
-    if (batteryPercent <= criticalThreshold) return 'critical';
-    if (batteryPercent <= lowThreshold) return 'low';
-    return 'ok';
-  }
-  if (transport === 'wired') return 'not_applicable';
-  return 'unknown';
-}
 
 export class DevicesModule implements DeckModulePort {
   readonly descriptor: ModuleDescriptor = {
@@ -214,124 +166,46 @@ export class DevicesModule implements DeckModulePort {
     return cmd;
   }
 
-  private sortHosts(hosts: HostDevice[]): HostDevice[] {
-    return [...hosts].sort((a, b) => {
-      if (a.id === this.localHostId) return -1;
-      if (b.id === this.localHostId) return 1;
-      if (a.kind === 'pc' && b.kind !== 'pc') return -1;
-      if (a.kind !== 'pc' && b.kind === 'pc') return 1;
-      return a.name.localeCompare(b.name);
-    });
-  }
-
-  private evaluateAlerts(host: HostDevice): DeviceAlert[] {
-    const newAlerts: DeviceAlert[] = [];
-    const now = Date.now();
-    const { lowBatteryThreshold, criticalBatteryThreshold } = this.state;
-
-    for (const dev of host.peripherals) {
-      if (dev.batteryPercent === null || dev.batteryStatus === 'charging') continue;
-      if (dev.batteryPercent <= criticalBatteryThreshold) {
-        const key = `${host.id}:${dev.id}:critical`;
-        if (!this.alertedKeys.has(key)) {
-          this.alertedKeys.add(key);
-          newAlerts.push({
-            id: `alert_${now}_${Math.random().toString(36).slice(2, 7)}`,
-            hostId: host.id,
-            hostName: host.name,
-            deviceId: dev.id,
-            deviceName: dev.name,
-            kind: 'critical_battery',
-            batteryPercent: dev.batteryPercent,
-            message: `Batería crítica (${dev.batteryPercent}%) en ${dev.name} (${host.name})`,
-            createdAt: now,
-          });
-        }
-      } else if (dev.batteryPercent <= lowBatteryThreshold) {
-        const key = `${host.id}:${dev.id}:low`;
-        if (!this.alertedKeys.has(key)) {
-          this.alertedKeys.add(key);
-          newAlerts.push({
-            id: `alert_${now}_${Math.random().toString(36).slice(2, 7)}`,
-            hostId: host.id,
-            hostName: host.name,
-            deviceId: dev.id,
-            deviceName: dev.name,
-            kind: 'low_battery',
-            batteryPercent: dev.batteryPercent,
-            message: `Batería baja (${dev.batteryPercent}%) en ${dev.name} (${host.name})`,
-            createdAt: now,
-          });
-        }
-      } else {
-        // Recovered above threshold: clear dedupe keys so future drops alert again
-        this.alertedKeys.delete(`${host.id}:${dev.id}:low`);
-        this.alertedKeys.delete(`${host.id}:${dev.id}:critical`);
-      }
-    }
-
-    return newAlerts;
-  }
-
-  private overrideKey(hostId: string, dev: Pick<PeripheralDevice, 'id' | 'address'>): string {
-    const cleanAddr = dev.address ? dev.address.replace(/[^0-9A-Fa-f]/g, '').toUpperCase() : '';
-    if (/^[0-9A-F]{12}$/.test(cleanAddr)) return `mac:${cleanAddr}`;
-    return `id:${hostId}:${dev.id}`;
-  }
-
-  private applyOverride(hostId: string, dev: PeripheralDevice): PeripheralDevice {
-    const originalName = dev.originalName || dev.name;
-    const ov = this.overridesPort?.get(this.overrideKey(hostId, dev));
-    if (!ov) {
-      return {
-        ...dev,
-        originalName,
-        name: originalName,
-        alias: undefined,
-        protected: false,
-      };
-    }
-    return {
-      ...dev,
-      originalName,
-      alias: ov.alias || undefined,
-      name: ov.alias || originalName,
-      category: ov.category || dev.category,
-      protected: Boolean(ov.protected),
-    };
-  }
-
   private upsertHost(host: HostDevice, isLocal: boolean): void {
     if (isLocal) {
       this.localHostId = host.id;
     }
     const normalizedPeripherals = host.peripherals.map((dev) =>
-      this.applyOverride(host.id, {
-        ...dev,
-        hostId: host.id,
-        batteryStatus: computeStatus(
-          dev.batteryPercent,
-          dev.transport,
-          this.state.lowBatteryThreshold,
-          this.state.criticalBatteryThreshold,
-          dev.batteryStatus,
-        ),
-      }),
+      applyDeviceOverride(
+        host.id,
+        {
+          ...dev,
+          hostId: host.id,
+          batteryStatus: computeBatteryStatus(
+            dev.batteryPercent,
+            dev.transport,
+            this.state.lowBatteryThreshold,
+            this.state.criticalBatteryThreshold,
+            dev.batteryStatus,
+          ),
+        },
+        this.overridesPort,
+      ),
     );
     const normalizedHost: HostDevice = {
       ...host,
       peripherals: normalizedPeripherals,
     };
 
-    const nextHosts = this.sortHosts([
-      ...this.state.hosts.filter((h) => h.id !== normalizedHost.id),
-      normalizedHost,
-    ]).map((h) => {
+    const nextHosts = sortHosts(
+      [...this.state.hosts.filter((h) => h.id !== normalizedHost.id), normalizedHost],
+      this.localHostId,
+    ).map((h) => {
       if (h.id === this.localHostId || h.id === normalizedHost.id) return h;
       const online = Date.now() - h.updatedAt <= HOST_STALE_MS;
       return h.online === online ? h : { ...h, online };
     });
-    const addedAlerts = this.evaluateAlerts(normalizedHost);
+    const addedAlerts = evaluateHostBatteryAlerts(
+      normalizedHost,
+      this.state.lowBatteryThreshold,
+      this.state.criticalBatteryThreshold,
+      this.alertedKeys,
+    );
     const nextAlerts =
       addedAlerts.length > 0
         ? [...addedAlerts, ...this.state.alerts].slice(0, MAX_ALERTS)
@@ -409,48 +283,13 @@ export class DevicesModule implements DeckModulePort {
         }
         const now = Date.now();
         const rawPeripherals = Array.isArray(payload.peripherals) ? payload.peripherals : [];
-        const peripherals: PeripheralDevice[] = rawPeripherals
-          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-          .map((item, idx) => {
-            const transport = validTransport(item.transport);
-            const batteryPercent =
-              typeof item.batteryPercent === 'number' && Number.isFinite(item.batteryPercent)
-                ? Math.max(0, Math.min(100, Math.round(item.batteryPercent)))
-                : null;
-            return {
-              id:
-                typeof item.id === 'string' && item.id.trim()
-                  ? item.id.trim()
-                  : `${id}_dev_${idx}`,
-              hostId: id,
-              name:
-                typeof item.name === 'string' && item.name.trim()
-                  ? item.name.trim()
-                  : 'Periférico',
-              category: validCategory(item.category),
-              transport,
-              connected: item.connected !== false,
-              batteryPercent,
-              batteryStatus: computeStatus(
-                batteryPercent,
-                transport,
-                this.state.lowBatteryThreshold,
-                this.state.criticalBatteryThreshold,
-                item.batteryStatus,
-              ),
-              source: typeof item.source === 'string' && item.source ? item.source : 'remote',
-              address:
-                typeof item.address === 'string' && item.address.trim()
-                  ? item.address.replace(/[^0-9A-Fa-f]/g, '').toUpperCase()
-                  : undefined,
-              manufacturer:
-                typeof item.manufacturer === 'string' ? item.manufacturer : undefined,
-              vid: typeof item.vid === 'string' ? item.vid : undefined,
-              pid: typeof item.pid === 'string' ? item.pid : undefined,
-              hasStorage: Boolean(item.hasStorage),
-              updatedAt: now,
-            };
-          });
+        const peripherals: PeripheralDevice[] = normalizeReportedPeripherals(
+          id,
+          rawPeripherals,
+          this.state.lowBatteryThreshold,
+          this.state.criticalBatteryThreshold,
+          now,
+        );
 
         const host: HostDevice = {
           id,
@@ -590,10 +429,9 @@ export class DevicesModule implements DeckModulePort {
       case 'connect_device': {
         const hostId = typeof payload.hostId === 'string' ? payload.hostId.trim() : '';
         const deviceId = typeof payload.deviceId === 'string' ? payload.deviceId.trim() : '';
-        const addressPayload =
-          typeof payload.address === 'string'
-            ? payload.address.replace(/[^0-9A-Fa-f]/g, '').toUpperCase()
-            : '';
+        const addressPayload = cleanBluetoothMac(
+          typeof payload.address === 'string' ? payload.address : undefined,
+        );
         const namePayload =
           typeof payload.deviceName === 'string' ? payload.deviceName.trim().toLowerCase() : '';
         const host = this.state.hosts.find((h) => h.id === hostId);
@@ -668,7 +506,7 @@ export class DevicesModule implements DeckModulePort {
         if (!host || !device) {
           return { ok: false, error: 'Dispositivo no encontrado' };
         }
-        const key = this.overrideKey(host.id, device);
+        const key = buildOverrideKey(host.id, device);
         if (payload.reset === true) {
           this.overridesPort.delete(key);
         } else {
@@ -686,7 +524,7 @@ export class DevicesModule implements DeckModulePort {
         const nextHosts = this.state.hosts.map((h) => ({
           ...h,
           peripherals: h.peripherals.map((p) =>
-            this.overrideKey(h.id, p) === key ? this.applyOverride(h.id, p) : p,
+            buildOverrideKey(h.id, p) === key ? applyDeviceOverride(h.id, p, this.overridesPort) : p,
           ),
         }));
         this.patchState({ hosts: nextHosts, updatedAt: Date.now() });
@@ -802,7 +640,7 @@ export class DevicesModule implements DeckModulePort {
           ...host,
           peripherals: host.peripherals.map((dev) => ({
             ...dev,
-            batteryStatus: computeStatus(
+            batteryStatus: computeBatteryStatus(
               dev.batteryPercent,
               dev.transport,
               low,

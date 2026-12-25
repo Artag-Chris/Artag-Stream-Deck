@@ -38,6 +38,34 @@ export function parseNativeBtResult(raw: string | undefined): { ok: boolean; mes
   }
 }
 
+async function waitForDeviceConnected(
+  store: AppStore,
+  targetHostId: string,
+  targetDeviceId: string,
+  address: string,
+  deviceName: string,
+  timeoutMs = 6000
+): Promise<boolean> {
+  const cleanAddr = address.replace(/[^0-9A-Fa-f]/g, '').toUpperCase();
+  const targetName = deviceName.trim().toLowerCase();
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    const host = store.getDevicesState().hosts.find((h) => h.id === targetHostId);
+    const matched = host?.peripherals.find(
+      (p) =>
+        p.connected &&
+        ((targetDeviceId && p.id === targetDeviceId) ||
+          (cleanAddr && p.address?.toUpperCase() === cleanAddr) ||
+          p.name.trim().toLowerCase() === targetName ||
+          (p.originalName && p.originalName.trim().toLowerCase() === targetName))
+    );
+    if (matched) return true;
+    await new Promise((resolve) => setTimeout(resolve, 700));
+  }
+  return false;
+}
+
 export async function runDisconnectAction(params: {
   store: AppStore;
   hostId: string;
@@ -172,13 +200,29 @@ export async function runConnectStep(params: {
           deviceName,
           address,
         });
+        if (remoteRes.ok) {
+          setStatus(`Orden enviada a ${toName}. Verificando conexión...`, 'info');
+          const confirmed = await waitForDeviceConnected(
+            store,
+            targetHostId,
+            targetDeviceId,
+            address,
+            deviceName
+          );
+          setStatus(
+            confirmed
+              ? `Conexión confirmada en ${toName}.`
+              : `${remoteRes.message || `Orden enviada a ${toName}`} (sin confirmar aún).`,
+            confirmed ? 'ok' : 'warn',
+            !confirmed,
+            Boolean(undoTarget)
+          );
+          return;
+        }
         setStatus(
-          remoteRes.ok
-            ? `${remoteRes.message || `Orden de conexión enviada a ${toName}`}`
-            : `${sourceNote ? `${sourceNote} · ` : ''}${remoteRes.error || 'No se pudo enviar orden.'}`,
-          remoteRes.ok ? 'ok' : 'warn',
-          !remoteRes.ok,
-          remoteRes.ok && Boolean(undoTarget)
+          `${sourceNote ? `${sourceNote} · ` : ''}${remoteRes.error || 'No se pudo enviar orden.'}`,
+          'warn',
+          true
         );
         return;
       }

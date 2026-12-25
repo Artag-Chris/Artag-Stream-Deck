@@ -10,15 +10,18 @@ import {
 } from './devices/devicesHandoff';
 import {
   escapeHtml,
-  hasDeviceOnHost,
   hostKindIcon,
   isDeviceActive,
+  renderBatterySummary,
   renderDeviceRow,
-  renderEditDeviceSheet,
   renderInspectionPanel,
-  renderThresholdsPanel,
   type FilterMode,
 } from './devices/devicesUtils';
+import {
+  renderEditDeviceModal,
+  renderPickerModal,
+  renderThresholdsPanel,
+} from './devices/devicesModals';
 
 export class DevicesViewController {
   private root: HTMLElement | null = null;
@@ -81,6 +84,7 @@ export class DevicesViewController {
       </div>
 
       <div class="dev-scroll-body" id="devScrollBody">
+        <div id="devBatteryStripMount"></div>
         <div id="devSettingsMount"></div>
         <div id="devHandoffMount"></div>
         <div class="dev-alerts" id="devAlerts" style="display:none;"></div>
@@ -170,6 +174,7 @@ export class DevicesViewController {
         : `${state.hosts.length} equipo${state.hosts.length === 1 ? '' : 's'} • ${totalActive}/${totalPeripherals} activos`;
     }
 
+    this.renderBatteryStrip(store, state);
     this.renderSettings(store, state);
     this.renderHandoffBanner(store);
 
@@ -188,6 +193,25 @@ export class DevicesViewController {
     this.renderHosts(store, state);
     this.renderPicker(store, state);
     this.renderEditSheet(store, state);
+  }
+
+  private renderBatteryStrip(store: AppStore, state: DevicesState): void {
+    const mount = this.root?.querySelector<HTMLElement>('#devBatteryStripMount');
+    if (!mount) return;
+    mount.innerHTML = renderBatterySummary(state.hosts);
+    mount.querySelectorAll<HTMLButtonElement>('[data-jump-host]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const hostId = btn.dataset.jumpHost;
+        if (!hostId) return;
+        this.hostExpanded.set(hostId, true);
+        this.sectionExpanded.set(`${hostId}:active`, true);
+        this.update(store);
+        const card = this.root?.querySelector<HTMLElement>(
+          `[data-toggle-host="${CSS.escape(hostId)}"]`
+        );
+        card?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
   }
 
   private renderSettings(store: AppStore, state: DevicesState): void {
@@ -590,41 +614,12 @@ export class DevicesViewController {
     const srcHost = state.hosts.find((h) => h.id === ps.sourceHostId);
     const srcDev = srcHost?.peripherals.find((d) => d.id === ps.deviceId);
     const targets = state.hosts.filter((h) => h.id !== ps.sourceHostId);
-    pickerMount.innerHTML = `
-      <div class="dev-picker-backdrop" id="devPickerBackdrop">
-        <div class="dev-picker-sheet" role="dialog" aria-modal="true">
-          <div class="dev-picker-head">
-            <div>
-              <h3>Pasar ${escapeHtml(ps.deviceName)}</h3>
-              <p class="dev-muted">Desde ${escapeHtml(ps.sourceHostName)} — elige el equipo destino</p>
-            </div>
-            <button type="button" class="dev-icon-btn" id="devClosePickerBtn" aria-label="Cerrar">${ICONS.close}</button>
-          </div>
-          <div class="dev-picker-list">
-            ${targets
-              .map((t) => {
-                const paired = srcDev ? hasDeviceOnHost(t, srcDev) : true;
-                const statusNote = !t.online
-                  ? 'Offline'
-                  : !paired
-                    ? 'No figura emparejado'
-                    : 'Listo';
-                return `
-                <button type="button" class="dev-picker-option ${!t.online ? 'is-offline' : ''}" data-pick-host="${escapeHtml(t.id)}" data-pick-name="${escapeHtml(t.name)}">
-                  <span class="dev-picker-icon">${hostKindIcon(t.kind)}</span>
-                  <span class="dev-picker-meta">
-                    <strong>${escapeHtml(t.name)}</strong>
-                    <span class="dev-muted">${t.kind === 'pc' ? 'PC' : t.kind === 'tablet' ? 'Tablet' : t.kind === 'phone' ? 'Celular' : 'Equipo'}${t.batteryPercent !== null ? ` • ${t.charging ? '⚡ ' : ''}${t.batteryPercent}%` : ''} • ${statusNote}</span>
-                  </span>
-                  <span class="dev-online-pill ${t.online ? 'on' : 'off'}">${t.online ? 'Online' : 'Offline'}</span>
-                </button>
-              `;
-              })
-              .join('')}
-          </div>
-        </div>
-      </div>
-    `;
+    pickerMount.innerHTML = renderPickerModal({
+      deviceName: ps.deviceName,
+      sourceHostName: ps.sourceHostName,
+      srcDev,
+      targets,
+    });
     pickerMount.querySelector('#devClosePickerBtn')?.addEventListener('click', () => {
       this.pickerState = null;
       pickerMount.innerHTML = '';
@@ -675,7 +670,7 @@ export class DevicesViewController {
       mount.innerHTML = '';
       return;
     }
-    mount.innerHTML = renderEditDeviceSheet(host, dev);
+    mount.innerHTML = renderEditDeviceModal(host, dev);
     const close = () => {
       this.editState = null;
       mount.innerHTML = '';
