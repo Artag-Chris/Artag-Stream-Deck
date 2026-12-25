@@ -3,63 +3,15 @@ import type { AppStore } from '../../../application/AppStore';
 import { ICONS } from '../../icons';
 import '../../styles/remote-desktop.css';
 import '../../styles/system.css';
-
-type SystemTab = 'controls' | 'captures' | 'files' | 'status' | 'hud';
-
-function formatShotTime(ts: number): string {
-  const d = new Date(ts);
-  if (Number.isNaN(d.getTime())) return '';
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-}
-
-function formatBytes(bytes: number): string {
-  if (!bytes || bytes <= 0) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function formatUptime(mins: number): string {
-  const h = Math.floor(mins / 60);
-  const m = mins % 60;
-  return h > 0 ? `${h}h ${m}m` : `${m}m`;
-}
-
-function tempClass(temp: number | null): string {
-  if (temp == null) return '';
-  if (temp >= 82) return 'hot';
-  if (temp >= 68) return 'warm';
-  return 'cool';
-}
-
-function buildSparkline(values: number[], color: string): string {
-  if (values.length < 2) {
-    return `<svg viewBox="0 0 300 70" preserveAspectRatio="none"><line x1="0" y1="68" x2="300" y2="68" stroke="${color}" stroke-opacity="0.35" stroke-width="2"/></svg>`;
-  }
-  const pts = values
-    .map((v, i) => {
-      const x = (i / (values.length - 1)) * 300;
-      const clamped = Math.max(0, Math.min(100, v));
-      const y = 66 - (clamped / 100) * 60;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(' ');
-  return `
-    <svg viewBox="0 0 300 70" preserveAspectRatio="none">
-      <polyline fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="${pts}" />
-    </svg>
-  `;
-}
+import {
+  buildSparkline,
+  escapeHtml,
+  formatBytes,
+  formatShotTime,
+  formatUptime,
+  tempClass,
+  type SystemTab,
+} from './system/systemUtils';
 
 export class SystemViewController {
   private root: HTMLElement | null = null;
