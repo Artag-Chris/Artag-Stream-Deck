@@ -216,4 +216,86 @@ describe('DevicesModule', () => {
     assert.equal(mod.getState().lastInspection?.hasStorage, true);
     assert.equal(mod.getState().lastInspection?.vid, '1234');
   });
+
+  it('queues remote disconnect command and clears alerts', async () => {
+    const pcHost: HostDevice = {
+      id: 'pc_chris',
+      name: 'PC Chris',
+      kind: 'pc',
+      online: true,
+      batteryPercent: null,
+      charging: null,
+      updatedAt: Date.now(),
+      peripherals: [],
+    };
+    const mod = new DevicesModule(createMockPort(pcHost), false);
+    await mod.onOpen();
+
+    await mod.executeAction('report_host', {
+      id: 'tablet_acer',
+      name: 'Tablet Acer',
+      kind: 'tablet',
+      peripherals: [
+        {
+          id: 'buds_1',
+          name: 'Sleev One',
+          category: 'audio',
+          transport: 'bluetooth',
+          connected: true,
+          batteryPercent: 15,
+          address: 'AABBCCDDEEFF',
+        },
+      ],
+    });
+    assert.equal(mod.getState().alerts.length, 1);
+
+    const discRes = await mod.executeAction('disconnect_device', {
+      hostId: 'tablet_acer',
+      deviceId: 'buds_1',
+    });
+    assert.equal(discRes.ok, true);
+    const queued = mod.getState().pendingCommands;
+    assert.equal(queued.length, 1);
+    assert.equal(queued[0].action, 'disconnect');
+    assert.equal(queued[0].targetHostId, 'tablet_acer');
+
+    const clearRes = await mod.executeAction('clear_alerts');
+    assert.equal(clearRes.ok, true);
+    assert.equal(mod.getState().alerts.length, 0);
+  });
+
+  it('recomputes battery status immediately when thresholds change', async () => {
+    const pcHost: HostDevice = {
+      id: 'pc_chris',
+      name: 'PC Chris',
+      kind: 'pc',
+      online: true,
+      batteryPercent: null,
+      charging: null,
+      updatedAt: Date.now(),
+      peripherals: [
+        {
+          id: 'mouse_1',
+          hostId: 'pc_chris',
+          name: 'Mouse BT',
+          category: 'mouse',
+          transport: 'bluetooth',
+          connected: true,
+          batteryPercent: 25,
+          batteryStatus: 'ok',
+          source: 'pnp',
+          updatedAt: Date.now(),
+        },
+      ],
+    };
+    const mod = new DevicesModule(createMockPort(pcHost), false);
+    await mod.onOpen();
+    assert.equal(mod.getState().hosts[0].peripherals[0].batteryStatus, 'ok');
+
+    await mod.executeAction('set_thresholds', {
+      lowBatteryThreshold: 30,
+      criticalBatteryThreshold: 15,
+    });
+    assert.equal(mod.getState().hosts[0].peripherals[0].batteryStatus, 'low');
+  });
 });

@@ -74,6 +74,41 @@ export function isDeviceActive(dev: PeripheralDevice): boolean {
   return dev.connected;
 }
 
+export function hasDeviceOnHost(host: HostDevice, dev: PeripheralDevice): boolean {
+  const addr = dev.address?.toUpperCase();
+  const name = dev.name.trim().toLowerCase();
+  return host.peripherals.some(
+    (p) => (addr && p.address?.toUpperCase() === addr) || p.name.trim().toLowerCase() === name
+  );
+}
+
+export function renderThresholdsPanel(low: number, critical: number): string {
+  return `
+    <section class="dev-settings-card" id="devSettingsCard">
+      <div class="dev-inspect-head">
+        <div>
+          <h3>Alertas de batería</h3>
+          <p class="dev-muted">Configura cuándo avisar batería baja o crítica</p>
+        </div>
+        <button type="button" class="dev-icon-btn" id="devCloseSettingsBtn" aria-label="Cerrar">${ICONS.close}</button>
+      </div>
+      <div class="dev-thresholds-grid">
+        <label class="dev-threshold-field">
+          <span>Batería baja (%)</span>
+          <input type="number" id="devLowThresholdInput" min="5" max="50" value="${low}" />
+        </label>
+        <label class="dev-threshold-field">
+          <span>Batería crítica (%)</span>
+          <input type="number" id="devCriticalThresholdInput" min="2" max="49" value="${critical}" />
+        </label>
+      </div>
+      <div class="dev-settings-actions">
+        <button type="button" class="dev-connect-btn" id="devSaveThresholdsBtn">Guardar umbrales</button>
+      </div>
+    </section>
+  `;
+}
+
 const NON_TRANSFERABLE_NAME_PATTERNS = [
   /^dispositivo de entrada bluetooth/i,
   /^dispositivo bluetooth de bajo consumo/i,
@@ -169,12 +204,14 @@ export function renderDeviceRow(
   otherHosts: HostDevice[]
 ): string {
   const showHandoff = otherHosts.length > 0 && canOfferHandoff(dev) && dev.connected;
+  const showDisconnect = canOfferHandoff(dev) && dev.connected;
   const showConnect = canOfferHandoff(dev) && !dev.connected;
   const singleTarget = otherHosts.length === 1 ? otherHosts[0] : null;
+  const singleTargetPaired = singleTarget ? hasDeviceOnHost(singleTarget, dev) : true;
   const handoffBtnHtml = !showHandoff
     ? ''
     : singleTarget
-      ? `<button type="button" class="dev-handoff-btn" data-handoff-dev="${escapeHtml(dev.name)}" data-from="${escapeHtml(host.name)}" data-to="${escapeHtml(singleTarget.name)}" data-target-id="${escapeHtml(singleTarget.id)}" data-src-id="${escapeHtml(host.id)}" data-dev-id="${escapeHtml(dev.id)}" title="Pasar a ${escapeHtml(singleTarget.name)}">
+      ? `<button type="button" class="dev-handoff-btn ${!singleTarget.online || !singleTargetPaired ? 'is-warn' : ''}" data-handoff-dev="${escapeHtml(dev.name)}" data-from="${escapeHtml(host.name)}" data-to="${escapeHtml(singleTarget.name)}" data-target-id="${escapeHtml(singleTarget.id)}" data-src-id="${escapeHtml(host.id)}" data-dev-id="${escapeHtml(dev.id)}" title="Pasar a ${escapeHtml(singleTarget.name)}">
           ⇄ Pasar a ${escapeHtml(singleTarget.name)}
         </button>`
       : `<button type="button" class="dev-handoff-btn" data-open-picker="1" data-handoff-dev="${escapeHtml(dev.name)}" data-from="${escapeHtml(host.name)}" data-src-id="${escapeHtml(host.id)}" data-dev-id="${escapeHtml(dev.id)}" title="Elegir equipo destino">
@@ -202,6 +239,13 @@ export function renderDeviceRow(
             showConnect
               ? `<button type="button" class="dev-connect-btn" data-connect-host="${escapeHtml(host.id)}" data-connect-dev="${escapeHtml(dev.id)}" data-connect-name="${escapeHtml(dev.name)}" data-connect-addr="${escapeHtml(dev.address || '')}">
                   Conectar
+                </button>`
+              : ''
+          }
+          ${
+            showDisconnect
+              ? `<button type="button" class="dev-disconnect-btn" data-disc-host="${escapeHtml(host.id)}" data-disc-dev="${escapeHtml(dev.id)}" data-disc-name="${escapeHtml(dev.name)}" data-disc-addr="${escapeHtml(dev.address || '')}">
+                  Desconectar
                 </button>`
               : ''
           }

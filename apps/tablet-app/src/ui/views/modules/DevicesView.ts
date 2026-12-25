@@ -4,15 +4,18 @@ import { ICONS } from '../../icons';
 import '../../styles/devices.css';
 import {
   runConnectStep,
+  runDisconnectAction,
   runRealHandoff,
   type HandoffBannerState,
 } from './devices/devicesHandoff';
 import {
   escapeHtml,
+  hasDeviceOnHost,
   hostKindIcon,
   isDeviceActive,
   renderDeviceRow,
   renderInspectionPanel,
+  renderThresholdsPanel,
   type FilterMode,
 } from './devices/devicesUtils';
 
@@ -25,6 +28,8 @@ export class DevicesViewController {
   private readonly sectionExpanded = new Map<string, boolean>();
   private handoffBanner: HandoffBannerState | null = null;
   private handoffBusy = false;
+  private settingsOpen = false;
+  private confirmRemoveHostId: string | null = null;
   private pickerState: {
     sourceHostId: string;
     sourceHostName: string;
@@ -53,6 +58,7 @@ export class DevicesViewController {
         </div>
 
         <div class="dev-head-actions">
+          <button type="button" class="dev-icon-btn" id="devSettingsBtn" title="Configurar alertas" aria-label="Configurar alertas">${ICONS.settings}</button>
           <button type="button" class="dev-icon-btn" id="devRefreshBtn" title="Escanear ahora" aria-label="Escanear">${ICONS.refresh}</button>
         </div>
       </div>
@@ -70,6 +76,7 @@ export class DevicesViewController {
       </div>
 
       <div class="dev-scroll-body" id="devScrollBody">
+        <div id="devSettingsMount"></div>
         <div id="devHandoffMount"></div>
         <div class="dev-alerts" id="devAlerts" style="display:none;"></div>
         <div class="dev-error" id="devError" style="display:none;"></div>
@@ -84,6 +91,10 @@ export class DevicesViewController {
     this.root = root;
 
     root.querySelector('#devBackBtn')?.addEventListener('click', () => this.store?.goHome());
+    root.querySelector('#devSettingsBtn')?.addEventListener('click', () => {
+      this.settingsOpen = !this.settingsOpen;
+      if (this.store) this.update(this.store);
+    });
     root.querySelector('#devRefreshBtn')?.addEventListener('click', () => {
       void this.store?.reportLocalDevices();
       void this.store?.triggerAction('devices', 'refresh');
@@ -153,6 +164,7 @@ export class DevicesViewController {
         : `${state.hosts.length} equipo${state.hosts.length === 1 ? '' : 's'} • ${totalActive}/${totalPeripherals} activos`;
     }
 
+    this.renderSettings(store, state);
     this.renderHandoffBanner(store);
 
     const errEl = this.root.querySelector<HTMLElement>('#devError');
@@ -171,6 +183,49 @@ export class DevicesViewController {
     this.renderPicker(store, state);
   }
 
+  private renderSettings(store: AppStore, state: DevicesState): void {
+    const mount = this.root?.querySelector<HTMLElement>('#devSettingsMount');
+    if (!mount) return;
+    this.root?.querySelector('#devSettingsBtn')?.classList.toggle('is-active', this.settingsOpen);
+    if (!this.settingsOpen) {
+      mount.innerHTML = '';
+      return;
+    }
+    mount.innerHTML = renderThresholdsPanel(
+      state.lowBatteryThreshold,
+      state.criticalBatteryThreshold
+    );
+    mount.querySelector('#devCloseSettingsBtn')?.addEventListener('click', () => {
+      this.settingsOpen = false;
+      this.update(store);
+    });
+    mount.querySelector('#devSaveThresholdsBtn')?.addEventListener('click', () => {
+      const lowInput = mount.querySelector<HTMLInputElement>('#devLowThresholdInput');
+      const critInput = mount.querySelector<HTMLInputElement>('#devCriticalThresholdInput');
+      const low = Number(lowInput?.value ?? state.lowBatteryThreshold);
+      const critical = Number(critInput?.value ?? state.criticalBatteryThreshold);
+      void store
+        .triggerAction('devices', 'set_thresholds', {
+          lowBatteryThreshold: Number.isFinite(low) ? low : state.lowBatteryThreshold,
+          criticalBatteryThreshold: Number.isFinite(critical)
+            ? critical
+            : state.criticalBatteryThreshold,
+        })
+        .then((res) => {
+          this.settingsOpen = false;
+          this.setBannerAndScroll(store, {
+            deviceName: 'Alertas de batería',
+            fromName: 'Umbrales',
+            toName: 'Actualizados',
+            status: res.ok
+              ? res.message || 'Umbrales guardados.'
+              : res.error || 'No se pudieron guardar los umbrales.',
+            tone: res.ok ? 'ok' : 'warn',
+          });
+        });
+    });
+  }
+
   private renderHandoffBanner(store: AppStore): void {
     const handoffMount = this.root?.querySelector<HTMLElement>('#devHandoffMount');
     if (!handoffMount) return;
@@ -180,14 +235,21 @@ export class DevicesViewController {
     }
     const b = this.handoffBanner;
     const retryBtnHtml = b.retryTarget
-      ? `<button type="button" class="dev-connect-btn dev-retry-btn" id="devRetryConnectBtn">Conectar en ${escapeHtml(b.toName)}</button>`
+      ? `<button type="button" class="dev-connect-btn" id="devRetryConnectBtn">Conectar en ${escapeHtml(b.toName)}</button>`
       : '';
+    const undoBtnHtml = b.undoTarget
+      ? `<button type="button" class="dev-handoff-btn" id="devUndoHandoffBtn">⇄ Devolver a ${escapeHtml(b.undoTarget.toName)}</button>`
+      : '';
+    const actionsHtml =
+      retryBtnHtml || undoBtnHtml
+        ? `<div class="dev-banner-actions">${retryBtnHtml}${undoBtnHtml}</div>`
+        : '';
     handoffMount.innerHTML = `
       <div class="dev-handoff-banner tone-${b.tone}">
         <div>
           <strong>⇄ ${escapeHtml(b.deviceName)} (${escapeHtml(b.fromName)} → ${escapeHtml(b.toName)})</strong>
           <p>${escapeHtml(b.status)}</p>
-          ${retryBtnHtml}
+          ${actionsHtml}
         </div>
         <button type="button" class="dev-icon-btn" id="devCloseHandoffBtn" aria-label="Cerrar">${ICONS.close}</button>
       </div>
@@ -216,6 +278,23 @@ export class DevicesViewController {
         this.handoffBusy = false;
       });
     });
+    handoffMount.querySelector('#devUndoHandoffBtn')?.addEventListener('click', () => {
+      const ut = this.handoffBanner?.undoTarget;
+      if (!ut || this.handoffBusy) return;
+      this.handoffBusy = true;
+      void runRealHandoff({
+        store,
+        sourceHostId: ut.sourceHostId,
+        targetHostId: ut.targetHostId,
+        deviceId: ut.deviceId,
+        deviceName: b.deviceName,
+        fromName: ut.fromName,
+        toName: ut.toName,
+        setBanner: (next) => this.setBannerAndScroll(store, next),
+      }).finally(() => {
+        this.handoffBusy = false;
+      });
+    });
   }
 
   private renderAlerts(state: DevicesState): void {
@@ -226,17 +305,28 @@ export class DevicesViewController {
       return;
     }
     alertsEl.style.display = 'flex';
-    alertsEl.innerHTML = state.alerts
-      .slice(0, 4)
-      .map(
-        (a) => `
-        <div class="dev-alert-item ${a.kind === 'critical_battery' ? 'critical' : 'low'}">
-          <span>${a.kind === 'critical_battery' ? '🪫' : '🔋'} ${escapeHtml(a.message)}</span>
-          <button type="button" class="dev-alert-dismiss" data-dismiss="${escapeHtml(a.id)}" aria-label="Descartar">${ICONS.close}</button>
-        </div>
-      `
-      )
-      .join('');
+    const headerHtml = `
+      <div class="dev-alerts-head">
+        <span>Alertas (${state.alerts.length})</span>
+        <button type="button" class="dev-mini-btn" id="devClearAlertsBtn">Limpiar todas</button>
+      </div>
+    `;
+    alertsEl.innerHTML =
+      headerHtml +
+      state.alerts
+        .slice(0, 4)
+        .map(
+          (a) => `
+          <div class="dev-alert-item ${a.kind === 'critical_battery' ? 'critical' : 'low'}">
+            <span>${a.kind === 'critical_battery' ? '🪫' : '🔋'} ${escapeHtml(a.message)}</span>
+            <button type="button" class="dev-alert-dismiss" data-dismiss="${escapeHtml(a.id)}" aria-label="Descartar">${ICONS.close}</button>
+          </div>
+        `
+        )
+        .join('');
+    alertsEl.querySelector('#devClearAlertsBtn')?.addEventListener('click', () => {
+      void this.store?.triggerAction('devices', 'clear_alerts');
+    });
     alertsEl.querySelectorAll<HTMLButtonElement>('[data-dismiss]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const alertId = btn.dataset.dismiss;
@@ -330,6 +420,15 @@ export class DevicesViewController {
                     </div>`
                   : ''
               }
+              ${
+                host.kind !== 'pc'
+                  ? `<div class="dev-host-footer">
+                      <button type="button" class="dev-remove-host-btn ${this.confirmRemoveHostId === host.id ? 'is-confirm' : ''}" data-remove-host="${escapeHtml(host.id)}">
+                        ${this.confirmRemoveHostId === host.id ? 'Confirmar quitar equipo' : 'Quitar equipo'}
+                      </button>
+                    </div>`
+                  : ''
+              }
             </div>
           `;
 
@@ -401,6 +500,39 @@ export class DevicesViewController {
         });
       });
     });
+    listEl.querySelectorAll<HTMLButtonElement>('[data-remove-host]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const hostId = btn.dataset.removeHost;
+        if (!hostId) return;
+        if (this.confirmRemoveHostId !== hostId) {
+          this.confirmRemoveHostId = hostId;
+          this.update(store);
+          return;
+        }
+        this.confirmRemoveHostId = null;
+        void this.store?.triggerAction('devices', 'remove_host', { hostId });
+      });
+    });
+    listEl.querySelectorAll<HTMLButtonElement>('.dev-disconnect-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (this.handoffBusy) return;
+        const hostId = btn.dataset.discHost || '';
+        const host = store.getDevicesState().hosts.find((h) => h.id === hostId);
+        if (!host) return;
+        this.handoffBusy = true;
+        void runDisconnectAction({
+          store,
+          hostId: host.id,
+          hostName: host.name,
+          deviceId: btn.dataset.discDev || '',
+          deviceName: btn.dataset.discName || 'Dispositivo',
+          address: btn.dataset.discAddr || '',
+          setBanner: (next) => this.setBannerAndScroll(store, next),
+        }).finally(() => {
+          this.handoffBusy = false;
+        });
+      });
+    });
     listEl.querySelectorAll<HTMLButtonElement>('.dev-handoff-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (this.handoffBusy) return;
@@ -439,6 +571,8 @@ export class DevicesViewController {
       return;
     }
     const ps = this.pickerState;
+    const srcHost = state.hosts.find((h) => h.id === ps.sourceHostId);
+    const srcDev = srcHost?.peripherals.find((d) => d.id === ps.deviceId);
     const targets = state.hosts.filter((h) => h.id !== ps.sourceHostId);
     pickerMount.innerHTML = `
       <div class="dev-picker-backdrop" id="devPickerBackdrop">
@@ -452,18 +586,24 @@ export class DevicesViewController {
           </div>
           <div class="dev-picker-list">
             ${targets
-              .map(
-                (t) => `
-                <button type="button" class="dev-picker-option" data-pick-host="${escapeHtml(t.id)}" data-pick-name="${escapeHtml(t.name)}">
+              .map((t) => {
+                const paired = srcDev ? hasDeviceOnHost(t, srcDev) : true;
+                const statusNote = !t.online
+                  ? 'Offline'
+                  : !paired
+                    ? 'No figura emparejado'
+                    : 'Listo';
+                return `
+                <button type="button" class="dev-picker-option ${!t.online ? 'is-offline' : ''}" data-pick-host="${escapeHtml(t.id)}" data-pick-name="${escapeHtml(t.name)}">
                   <span class="dev-picker-icon">${hostKindIcon(t.kind)}</span>
                   <span class="dev-picker-meta">
                     <strong>${escapeHtml(t.name)}</strong>
-                    <span class="dev-muted">${t.kind === 'pc' ? 'PC' : t.kind === 'tablet' ? 'Tablet' : t.kind === 'phone' ? 'Celular' : 'Equipo'}${t.batteryPercent !== null ? ` • ${t.charging ? '⚡ ' : ''}${t.batteryPercent}%` : ''}</span>
+                    <span class="dev-muted">${t.kind === 'pc' ? 'PC' : t.kind === 'tablet' ? 'Tablet' : t.kind === 'phone' ? 'Celular' : 'Equipo'}${t.batteryPercent !== null ? ` • ${t.charging ? '⚡ ' : ''}${t.batteryPercent}%` : ''} • ${statusNote}</span>
                   </span>
                   <span class="dev-online-pill ${t.online ? 'on' : 'off'}">${t.online ? 'Online' : 'Offline'}</span>
                 </button>
-              `
-              )
+              `;
+              })
               .join('')}
           </div>
         </div>

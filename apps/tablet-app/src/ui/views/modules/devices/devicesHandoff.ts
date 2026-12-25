@@ -7,6 +7,14 @@ export interface HandoffRetryTarget {
   address: string;
 }
 
+export interface HandoffUndoTarget {
+  sourceHostId: string;
+  targetHostId: string;
+  deviceId: string;
+  fromName: string;
+  toName: string;
+}
+
 export interface HandoffBannerState {
   deviceName: string;
   fromName: string;
@@ -14,6 +22,7 @@ export interface HandoffBannerState {
   status: string;
   tone: 'info' | 'ok' | 'warn';
   retryTarget?: HandoffRetryTarget;
+  undoTarget?: HandoffUndoTarget;
 }
 
 export function parseNativeBtResult(raw: string | undefined): { ok: boolean; message: string } {
@@ -29,6 +38,56 @@ export function parseNativeBtResult(raw: string | undefined): { ok: boolean; mes
   }
 }
 
+export async function runDisconnectAction(params: {
+  store: AppStore;
+  hostId: string;
+  hostName: string;
+  deviceId: string;
+  deviceName: string;
+  address: string;
+  setBanner: (banner: HandoffBannerState) => void;
+}): Promise<void> {
+  const { store, hostId, hostName, deviceId, deviceName, address, setBanner } = params;
+  const myHostId = store.getLocalHostId();
+  const bridge = getNativeBridge();
+
+  if (myHostId && hostId === myHostId && address && bridge?.disconnectBluetoothDevice) {
+    const disc = parseNativeBtResult(bridge.disconnectBluetoothDevice(address));
+    setBanner({
+      deviceName,
+      fromName: hostName,
+      toName: 'Desconectado',
+      status: disc.message,
+      tone: disc.ok ? 'ok' : 'warn',
+    });
+    if (!disc.ok) bridge.openBluetoothSettings?.();
+    void store.reportLocalDevices();
+    return;
+  }
+
+  setBanner({
+    deviceName,
+    fromName: hostName,
+    toName: 'Desconectando',
+    status: `Enviando orden de desconexión a ${hostName}...`,
+    tone: 'info',
+  });
+  const res = await store.triggerAction('devices', 'disconnect_device', {
+    hostId,
+    deviceId,
+  });
+  setBanner({
+    deviceName,
+    fromName: hostName,
+    toName: 'Desconectado',
+    status: res.ok
+      ? res.message || `Orden de desconexión enviada a ${hostName}`
+      : res.error || `No se pudo desconectar en ${hostName}`,
+    tone: res.ok ? 'ok' : 'warn',
+  });
+  void store.triggerAction('devices', 'refresh');
+}
+
 export async function runConnectStep(params: {
   store: AppStore;
   targetHostId: string;
@@ -40,6 +99,7 @@ export async function runConnectStep(params: {
   toName: string;
   sourceNote: string;
   attempts: number;
+  undoTarget?: HandoffUndoTarget;
   setBanner: (banner: HandoffBannerState) => void;
 }): Promise<void> {
   const {
@@ -53,6 +113,7 @@ export async function runConnectStep(params: {
     toName,
     sourceNote,
     attempts,
+    undoTarget,
     setBanner,
   } = params;
   const bridge = getNativeBridge();
@@ -62,7 +123,12 @@ export async function runConnectStep(params: {
     targetIsLocalPc,
     address,
   };
-  const setStatus = (status: string, tone: 'info' | 'ok' | 'warn', showRetry = false) => {
+  const setStatus = (
+    status: string,
+    tone: 'info' | 'ok' | 'warn',
+    showRetry = false,
+    showUndo = false
+  ) => {
     setBanner({
       deviceName,
       fromName,
@@ -70,6 +136,7 @@ export async function runConnectStep(params: {
       status,
       tone,
       retryTarget: showRetry ? retryTarget : undefined,
+      undoTarget: showUndo ? undoTarget : undefined,
     });
   };
 
@@ -88,7 +155,7 @@ export async function runConnectStep(params: {
         address,
       });
       if (connRes.ok) {
-        setStatus(`Listo en ${toName}: ${connRes.message || 'Conectado'}`, 'ok');
+        setStatus(`Listo en ${toName}: ${connRes.message || 'Conectado'}`, 'ok', false, Boolean(undoTarget));
         void store.triggerAction('devices', 'refresh');
         return;
       }
@@ -110,14 +177,15 @@ export async function runConnectStep(params: {
             ? `${remoteRes.message || `Orden de conexión enviada a ${toName}`}`
             : `${sourceNote ? `${sourceNote} · ` : ''}${remoteRes.error || 'No se pudo enviar orden.'}`,
           remoteRes.ok ? 'ok' : 'warn',
-          !remoteRes.ok
+          !remoteRes.ok,
+          remoteRes.ok && Boolean(undoTarget)
         );
         return;
       }
       if (address && bridge?.connectBluetoothDevice) {
         const conn = parseNativeBtResult(bridge.connectBluetoothDevice(address));
         if (conn.ok) {
-          setStatus(`Conexión iniciada en ${toName}.`, 'ok');
+          setStatus(`Conexión iniciada en ${toName}.`, 'ok', false, Boolean(undoTarget));
           void store.reportLocalDevices();
           return;
         }
@@ -197,6 +265,14 @@ export async function runRealHandoff(params: {
     );
     await new Promise((resolve) => setTimeout(resolve, 2500));
 
+    const undoTarget: HandoffUndoTarget = {
+      sourceHostId: targetHostId,
+      targetHostId: sourceHostId,
+      deviceId: data.targetDeviceId || deviceId,
+      fromName: toName,
+      toName: fromName,
+    };
+
     await runConnectStep({
       store,
       targetHostId,
@@ -208,6 +284,7 @@ export async function runRealHandoff(params: {
       toName,
       sourceNote,
       attempts: data.targetIsLocalPc ? 2 : 3,
+      undoTarget,
       setBanner,
     });
 

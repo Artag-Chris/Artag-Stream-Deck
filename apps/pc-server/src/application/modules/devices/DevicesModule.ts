@@ -21,6 +21,8 @@ import type {
 import type { DevicesPort } from '../../../domain/ports/out/DevicesPort.js';
 
 const POLL_INTERVAL_MS = 30_000;
+const HOST_STALE_MS = 120_000;
+const COMMAND_TTL_MS = 25_000;
 const MAX_ALERTS = 30;
 
 function validCategory(value: unknown): PeripheralCategory {
@@ -124,6 +126,7 @@ export class DevicesModule implements DeckModulePort {
     if (enableAutoPoll) {
       void this.refreshLocalHost();
       this.pollTimer = setInterval(() => {
+        this.pruneStaleState();
         if (!this.shouldAutoPoll()) return;
         void this.refreshLocalHost();
       }, POLL_INTERVAL_MS);
@@ -158,6 +161,54 @@ export class DevicesModule implements DeckModulePort {
   private patchState(partial: Partial<DevicesState>): void {
     this.state = { ...this.state, ...partial };
     this.emit();
+  }
+
+  private pruneStaleState(now = Date.now()): void {
+    let changed = false;
+    const nextHosts = this.state.hosts.map((host) => {
+      if (host.id === this.localHostId) return host;
+      const shouldBeOnline = now - host.updatedAt <= HOST_STALE_MS;
+      if (host.online === shouldBeOnline) return host;
+      changed = true;
+      return { ...host, online: shouldBeOnline };
+    });
+    const cutoff = now - COMMAND_TTL_MS;
+    const nextCommands = this.state.pendingCommands.filter((c) => c.createdAt > cutoff);
+    if (nextCommands.length !== this.state.pendingCommands.length) {
+      changed = true;
+    }
+    if (changed) {
+      this.patchState({
+        hosts: nextHosts,
+        pendingCommands: nextCommands,
+        updatedAt: now,
+      });
+    }
+  }
+
+  private queueRemoteCommand(params: {
+    targetHostId: string;
+    action: DeviceRemoteCommand['action'];
+    address: string;
+    deviceId?: string;
+    deviceName: string;
+  }): DeviceRemoteCommand {
+    const now = Date.now();
+    const cmd: DeviceRemoteCommand = {
+      id: `cmd_${now}_${Math.random().toString(36).slice(2, 7)}`,
+      targetHostId: params.targetHostId,
+      action: params.action,
+      address: params.address,
+      deviceId: params.deviceId,
+      deviceName: params.deviceName,
+      createdAt: now,
+    };
+    const cutoff = now - COMMAND_TTL_MS;
+    this.patchState({
+      pendingCommands: [...this.state.pendingCommands.filter((c) => c.createdAt > cutoff), cmd],
+      updatedAt: now,
+    });
+    return cmd;
   }
 
   private sortHosts(hosts: HostDevice[]): HostDevice[] {
@@ -242,13 +293,17 @@ export class DevicesModule implements DeckModulePort {
     const nextHosts = this.sortHosts([
       ...this.state.hosts.filter((h) => h.id !== normalizedHost.id),
       normalizedHost,
-    ]);
+    ]).map((h) => {
+      if (h.id === this.localHostId || h.id === normalizedHost.id) return h;
+      const online = Date.now() - h.updatedAt <= HOST_STALE_MS;
+      return h.online === online ? h : { ...h, online };
+    });
     const addedAlerts = this.evaluateAlerts(normalizedHost);
     const nextAlerts =
       addedAlerts.length > 0
         ? [...addedAlerts, ...this.state.alerts].slice(0, MAX_ALERTS)
         : this.state.alerts;
-    const cutoff = Date.now() - 25_000;
+    const cutoff = Date.now() - COMMAND_TTL_MS;
     const nextCommands = this.state.pendingCommands.filter((c) => c.createdAt > cutoff);
 
     this.patchState({
@@ -464,6 +519,28 @@ export class DevicesModule implements DeckModulePort {
             data: res,
           };
         }
+        if (device.address) {
+          const cmd = this.queueRemoteCommand({
+            targetHostId: host.id,
+            action: 'disconnect',
+            address: device.address,
+            deviceId: device.id,
+            deviceName: device.name,
+          });
+          return {
+            ok: true,
+            message: `Orden de desconexión enviada a ${host.name}`,
+            data: {
+              queuedCommandId: cmd.id,
+              delegateToClient: true,
+              step: 'disconnect',
+              hostId: host.id,
+              deviceId: device.id,
+              deviceName: device.name,
+              address: device.address,
+            },
+          };
+        }
         return {
           ok: true,
           data: {
@@ -511,22 +588,14 @@ export class DevicesModule implements DeckModulePort {
             data: res,
           };
         }
-        // Delegate connect to remote Android target via pendingCommands
         if (addressPayload || device?.address) {
-          const cmd: DeviceRemoteCommand = {
-            id: `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          const cmd = this.queueRemoteCommand({
             targetHostId: host.id,
             action: 'connect',
             address: addressPayload || device?.address || '',
             deviceId: device?.id || deviceId,
             deviceName:
               device?.name || (typeof payload.deviceName === 'string' ? payload.deviceName : ''),
-            createdAt: Date.now(),
-          };
-          const cutoff = Date.now() - 25_000;
-          this.patchState({
-            pendingCommands: [...this.state.pendingCommands.filter((c) => c.createdAt > cutoff), cmd],
-            updatedAt: Date.now(),
           });
           return {
             ok: true,
@@ -610,19 +679,12 @@ export class DevicesModule implements DeckModulePort {
         const requesterHostId =
           typeof payload.requesterHostId === 'string' ? payload.requesterHostId.trim() : '';
         if (requesterHostId && requesterHostId !== srcHost.id && (matchAddress || dstDevice?.address)) {
-          const cmd: DeviceRemoteCommand = {
-            id: `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          const cmd = this.queueRemoteCommand({
             targetHostId: srcHost.id,
             action: 'disconnect',
             address: matchAddress || dstDevice?.address || '',
             deviceId: srcDevice.id,
             deviceName: srcDevice.name,
-            createdAt: Date.now(),
-          };
-          const cutoff = Date.now() - 25_000;
-          this.patchState({
-            pendingCommands: [...this.state.pendingCommands.filter((c) => c.createdAt > cutoff), cmd],
-            updatedAt: Date.now(),
           });
           return {
             ok: true,
@@ -667,7 +729,21 @@ export class DevicesModule implements DeckModulePort {
           typeof payload.criticalBatteryThreshold === 'number'
             ? Math.max(2, Math.min(low - 1, Math.round(payload.criticalBatteryThreshold)))
             : Math.min(this.state.criticalBatteryThreshold, low - 1);
+        const nextHosts = this.state.hosts.map((host) => ({
+          ...host,
+          peripherals: host.peripherals.map((dev) => ({
+            ...dev,
+            batteryStatus: computeStatus(
+              dev.batteryPercent,
+              dev.transport,
+              low,
+              critical,
+              dev.batteryStatus === 'charging' ? 'charging' : undefined,
+            ),
+          })),
+        }));
         this.patchState({
+          hosts: nextHosts,
           lowBatteryThreshold: low,
           criticalBatteryThreshold: critical,
           updatedAt: Date.now(),
