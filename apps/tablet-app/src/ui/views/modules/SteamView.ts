@@ -2,6 +2,7 @@ import type { SteamFriend, SteamGame } from '@artag/contracts';
 import type { AppStore } from '../../../application/AppStore';
 import { ModsModalController } from '../../components/ModsModal';
 import { ICONS } from '../../icons';
+import '../../styles/agents.css';
 import '../../styles/steam.css';
 
 type LibraryTab = 'all' | 'installed' | 'download';

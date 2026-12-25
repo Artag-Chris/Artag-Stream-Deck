@@ -1,0 +1,348 @@
+/* Shared module primitives: always loaded via main.css so lazy-loaded views render identically in any order. */
+
+.yt-subbar {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: clamp(5px, 1dvh, 10px) clamp(6px, 1.2dvw, 12px);
+  padding: 0;
+}
+
+.back-btn,
+.chip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(4px, 0.8dvw, 8px);
+  min-height: clamp(32px, 4.4dvh, 42px);
+  padding: clamp(5px, 0.9dvh, 9px) clamp(8px, 1.4dvw, 14px);
+  border-radius: clamp(9px, 1.2dvw, 12px);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: clamp(0.72rem, 1.15dvw, 0.88rem);
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.back-btn:active,
+.chip-btn:active {
+  transform: scale(0.95);
+}
+
+.back-btn:disabled,
+.chip-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.btn-svg {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: clamp(14px, 1.6dvw, 18px);
+  height: clamp(14px, 1.6dvw, 18px);
+  flex-shrink: 0;
+}
+
+.btn-svg svg {
+  width: 100%;
+  height: 100%;
+}
+
+.yt-brand {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: clamp(5px, 0.9dvw, 10px);
+  font-size: clamp(0.88rem, 1.6dvw, 1.15rem);
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.yt-logo,
+.yt-logo svg {
+  display: inline-flex;
+  width: clamp(20px, 2.4dvw, 28px);
+  height: clamp(20px, 2.4dvw, 28px);
+  flex-shrink: 0;
+}
+
+.yt-subbar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: clamp(4px, 0.8dvw, 8px);
+  margin-left: auto;
+  min-width: 0;
+}
+
+.np-status {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  font-size: clamp(0.6rem, 0.85dvw, 0.72rem);
+  font-weight: 700;
+  padding: 2px clamp(6px, 0.9dvw, 9px);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.np-status.live {
+  background: rgba(34, 197, 94, 0.2);
+  color: #86efac;
+}
+
+.np-status.paused {
+  background: rgba(99, 102, 241, 0.2);
+  color: #c7d2fe;
+}
+
+.np-status.warn {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+}
+
+.yt-results-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: var(--muted);
+  font-size: clamp(0.74rem, 1.1dvw, 0.88rem);
+  padding: clamp(10px, 2dvh, 20px);
+}
+
+/* Shared card/topbar layout used by OBS and Share Hub */
+.obs-topbar {
+  display: flex;
+  align-items: center;
+  gap: clamp(6px, 1.4dvw, 12px);
+  width: 100%;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.obs-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: clamp(3px, 0.8dvw, 6px);
+  min-height: clamp(34px, 4.6dvh, 42px);
+  padding: clamp(6px, 1dvh, 10px) clamp(8px, 1.8dvw, 14px);
+  border-radius: clamp(8px, 1.4dvw, 12px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(30, 41, 59, 0.72);
+  color: #f8fafc;
+  font-size: clamp(0.74rem, 1.3dvw, 0.88rem);
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.obs-back-btn svg {
+  width: clamp(14px, 1.9dvw, 18px);
+  height: clamp(14px, 1.9dvw, 18px);
+}
+
+.obs-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: clamp(6px, 1.2dvw, 10px);
+  min-width: 0;
+  flex: 1;
+}
+
+.obs-badge {
+  width: clamp(30px, 4.2dvw, 42px);
+  height: clamp(30px, 4.2dvw, 42px);
+  border-radius: clamp(8px, 1.4dvw, 12px);
+  background: linear-gradient(135deg, rgba(124, 58, 237, 0.35), rgba(79, 70, 229, 0.25));
+  border: 1px solid rgba(167, 139, 250, 0.55);
+  color: #ddd6fe;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.obs-badge svg {
+  width: 58%;
+  height: 58%;
+}
+
+.obs-title-text {
+  min-width: 0;
+}
+
+.obs-title {
+  margin: 0;
+  font-size: clamp(0.92rem, 2.1dvw, 1.3rem);
+  font-weight: 800;
+  line-height: 1.1;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.obs-subtitle {
+  margin: 1px 0 0;
+  font-size: clamp(0.66rem, 1.25dvw, 0.8rem);
+  color: rgba(255, 255, 255, 0.65);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.obs-head-actions {
+  display: flex;
+  align-items: center;
+  gap: clamp(5px, 1dvw, 8px);
+  flex-shrink: 0;
+}
+
+.obs-icon-btn {
+  width: clamp(34px, 4.4dvw, 40px);
+  height: clamp(34px, 4.4dvw, 40px);
+  border-radius: clamp(8px, 1.4dvw, 12px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(30, 41, 59, 0.72);
+  color: #e2e8f0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.obs-icon-btn svg {
+  width: 48%;
+  height: 48%;
+}
+
+.obs-alert {
+  padding: clamp(6px, 1dvh, 10px) clamp(10px, 2dvw, 14px);
+  border-radius: clamp(8px, 1.4dvw, 12px);
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+  font-size: clamp(0.7rem, 1.35dvw, 0.84rem);
+  flex-shrink: 0;
+}
+
+.obs-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: clamp(6px, 1.2dvw, 10px);
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.obs-card-head h2 {
+  margin: 0;
+  font-size: clamp(0.8rem, 1.5dvw, 0.96rem);
+  font-weight: 700;
+  color: #f8fafc;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.obs-pill {
+  font-size: clamp(0.62rem, 1.15dvw, 0.74rem);
+  padding: clamp(2px, 0.4dvh, 4px) clamp(7px, 1.2dvw, 10px);
+  border-radius: 999px;
+  background: rgba(124, 58, 237, 0.22);
+  border: 1px solid rgba(167, 139, 250, 0.45);
+  color: #ddd6fe;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.obs-empty {
+  font-size: clamp(0.74rem, 1.4dvw, 0.86rem);
+  color: rgba(255, 255, 255, 0.55);
+  padding: clamp(8px, 1.6dvh, 14px) 0;
+}
+
+.cam-select {
+  min-width: 0;
+  min-height: clamp(34px, 4.6dvh, 42px);
+  padding: clamp(6px, 0.9dvh, 9px) clamp(8px, 1.4dvw, 12px);
+  border-radius: clamp(8px, 1.2dvw, 10px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 23, 42, 0.88);
+  color: #f8fafc;
+  font-size: clamp(0.74rem, 1.2dvw, 0.86rem);
+  font-family: inherit;
+}
+
+/* Phone portrait: keep topbars compact and prevent horizontal overflow */
+@media (max-width: 600px) and (orientation: portrait) {
+  .yt-subbar {
+    gap: clamp(4px, 0.8dvh, 6px) 6px;
+  }
+
+  .yt-subbar-actions {
+    width: 100%;
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+
+  .obs-back-btn span {
+    display: none;
+  }
+
+  .obs-badge {
+    width: clamp(28px, 8dvw, 34px);
+    height: clamp(28px, 8dvw, 34px);
+  }
+
+  .back-btn,
+  .chip-btn {
+    min-height: clamp(32px, 4.6dvh, 38px);
+    padding: clamp(4px, 0.7dvh, 7px) clamp(7px, 2dvw, 11px);
+    font-size: clamp(0.7rem, 2.8dvw, 0.8rem);
+  }
+}
+
+/* Short landscape (phones rotated): tighten vertical padding */
+@media (max-height: 500px) and (orientation: landscape) {
+  .yt-subbar,
+  .obs-topbar {
+    gap: 4px 8px;
+  }
+
+  .back-btn,
+  .chip-btn,
+  .obs-back-btn {
+    min-height: clamp(28px, 7dvh, 34px);
+    padding: 3px clamp(7px, 1.2dvw, 11px);
+    font-size: clamp(0.68rem, 1.1dvw, 0.78rem);
+  }
+
+  .obs-badge,
+  .obs-icon-btn {
+    width: clamp(28px, 7dvh, 34px);
+    height: clamp(28px, 7dvh, 34px);
+  }
+}
