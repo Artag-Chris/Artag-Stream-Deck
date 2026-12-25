@@ -2,6 +2,8 @@ import {
   INITIAL_DEVICES_STATE,
   type ActionResult,
   type DeviceInspection,
+  type DeviceProfile,
+  type DeviceProfileRule,
   type DeviceRemoteCommand,
   type DevicesActionType,
   type DevicesState,
@@ -16,6 +18,7 @@ import type {
 } from '../../../domain/ports/out/DeckModulePort.js';
 import type { DevicesPort } from '../../../domain/ports/out/DevicesPort.js';
 import type { DeviceOverridesPort } from '../../../domain/ports/out/DeviceOverridesPort.js';
+import type { DeviceProfilesPort } from '../../../domain/ports/out/DeviceProfilesPort.js';
 import {
   applyDeviceOverride,
   buildOverrideKey,
@@ -50,6 +53,8 @@ export class DevicesModule implements DeckModulePort {
       'connect_device',
       'handoff_device',
       'set_device_override',
+      'save_profile',
+      'delete_profile',
       'ack_command',
       'open_bt_settings',
       'set_thresholds',
@@ -62,6 +67,7 @@ export class DevicesModule implements DeckModulePort {
   private state: DevicesState = {
     ...INITIAL_DEVICES_STATE,
     hosts: [],
+    profiles: [],
     alerts: [],
     pendingCommands: [],
   };
@@ -77,7 +83,14 @@ export class DevicesModule implements DeckModulePort {
     enableAutoPoll = true,
     private readonly shouldAutoPoll: () => boolean = () => true,
     private readonly overridesPort?: DeviceOverridesPort,
+    private readonly profilesPort?: DeviceProfilesPort,
   ) {
+    if (this.profilesPort) {
+      this.state = {
+        ...this.state,
+        profiles: this.profilesPort.list(),
+      };
+    }
     if (enableAutoPoll) {
       void this.refreshLocalHost();
       this.pollTimer = setInterval(() => {
@@ -529,6 +542,56 @@ export class DevicesModule implements DeckModulePort {
         }));
         this.patchState({ hosts: nextHosts, updatedAt: Date.now() });
         return { ok: true, message: payload.reset === true ? 'Cambios restaurados' : 'Dispositivo actualizado' };
+      }
+
+      case 'save_profile': {
+        if (!this.profilesPort) {
+          return { ok: false, error: 'Almacenamiento de perfiles no disponible' };
+        }
+        const name = typeof payload.name === 'string' ? payload.name.trim().slice(0, 48) : '';
+        const rawRules = Array.isArray(payload.rules) ? payload.rules : [];
+        const rules: DeviceProfileRule[] = rawRules
+          .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
+          .map((r) => ({
+            deviceKey: typeof r.deviceKey === 'string' ? r.deviceKey.trim() : '',
+            deviceName: typeof r.deviceName === 'string' ? r.deviceName.trim() : '',
+            address: cleanBluetoothMac(typeof r.address === 'string' ? r.address : undefined) || undefined,
+            targetHostId: typeof r.targetHostId === 'string' ? r.targetHostId.trim() : '',
+          }))
+          .filter((r) => r.deviceKey && r.deviceName && r.targetHostId);
+        if (!name || !rules.length) {
+          return { ok: false, error: 'Indica un nombre y al menos un dispositivo' };
+        }
+        const id =
+          typeof payload.id === 'string' && payload.id.trim()
+            ? payload.id.trim()
+            : `prof_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const profile: DeviceProfile = {
+          id,
+          name,
+          rules,
+          createdAt: Date.now(),
+        };
+        this.profilesPort.save(profile);
+        this.patchState({
+          profiles: this.profilesPort.list(),
+          updatedAt: Date.now(),
+        });
+        return { ok: true, message: `Perfil "${name}" guardado`, data: { profile } };
+      }
+
+      case 'delete_profile': {
+        if (!this.profilesPort) {
+          return { ok: false, error: 'Almacenamiento de perfiles no disponible' };
+        }
+        const id = typeof payload.id === 'string' ? payload.id.trim() : '';
+        if (!id) return { ok: false, error: 'Falta id del perfil' };
+        this.profilesPort.delete(id);
+        this.patchState({
+          profiles: this.profilesPort.list(),
+          updatedAt: Date.now(),
+        });
+        return { ok: true, message: 'Perfil eliminado' };
       }
 
       case 'ack_command': {

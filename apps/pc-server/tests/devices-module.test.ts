@@ -383,4 +383,54 @@ describe('DevicesModule', () => {
     assert.equal(mod.getState().hosts[0].peripherals[0].name, 'hf-8252');
     assert.equal(mod.getState().hosts[0].peripherals[0].protected, false);
   });
+
+  it('saves, lists and deletes one-tap device profiles', async () => {
+    const saved: Array<any> = [];
+    const profilesPort = {
+      list: () => saved.map((p) => ({ ...p })),
+      save: (p: any) => {
+        const idx = saved.findIndex((x) => x.id === p.id);
+        if (idx >= 0) saved[idx] = p;
+        else saved.push(p);
+        return p;
+      },
+      delete: (id: string) => {
+        const idx = saved.findIndex((x) => x.id === id);
+        if (idx >= 0) saved.splice(idx, 1);
+      },
+    };
+    const pcHost: HostDevice = {
+      id: 'pc_chris',
+      name: 'PC Chris',
+      kind: 'pc',
+      online: true,
+      batteryPercent: null,
+      charging: null,
+      updatedAt: Date.now(),
+      peripherals: [],
+    };
+    const mod = new DevicesModule(createMockPort(pcHost), false, () => true, undefined, profilesPort);
+    await mod.onOpen();
+
+    const saveRes = await mod.executeAction('save_profile', {
+      name: 'Modo Juego PC',
+      rules: [
+        {
+          deviceKey: 'mac:AABBCCDDEEFF',
+          deviceName: 'Sleev One',
+          address: 'AA:BB:CC:DD:EE:FF',
+          targetHostId: 'pc_chris',
+        },
+      ],
+    });
+    assert.equal(saveRes.ok, true);
+    assert.equal(mod.getState().profiles.length, 1);
+    assert.equal(mod.getState().profiles[0].name, 'Modo Juego PC');
+    assert.equal(mod.getState().profiles[0].rules[0].address, 'AABBCCDDEEFF');
+
+    const id = mod.getState().profiles[0].id;
+    const delRes = await mod.executeAction('delete_profile', { id });
+    assert.equal(delRes.ok, true);
+    assert.equal(mod.getState().profiles.length, 0);
+  });
 });

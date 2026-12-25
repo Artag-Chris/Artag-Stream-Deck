@@ -55,6 +55,20 @@ export interface DeviceOverride {
   protected?: boolean;
 }
 
+export interface DeviceProfileRule {
+  deviceKey: string;
+  deviceName: string;
+  address?: string;
+  targetHostId: string;
+}
+
+export interface DeviceProfile {
+  id: string;
+  name: string;
+  rules: DeviceProfileRule[];
+  createdAt: number;
+}
+
 export interface HostDevice {
   id: string;
   name: string;
@@ -111,6 +125,7 @@ export interface DeviceRemoteCommand {
 
 export interface DevicesState {
   hosts: HostDevice[];
+  profiles: DeviceProfile[];
   lowBatteryThreshold: number;
   criticalBatteryThreshold: number;
   alerts: DeviceAlert[];
@@ -130,6 +145,8 @@ export type DevicesActionType =
   | 'connect_device'
   | 'handoff_device'
   | 'set_device_override'
+  | 'save_profile'
+  | 'delete_profile'
   | 'ack_command'
   | 'open_bt_settings'
   | 'set_thresholds'
@@ -138,6 +155,7 @@ export type DevicesActionType =
 
 export const INITIAL_DEVICES_STATE: DevicesState = {
   hosts: [],
+  profiles: [],
   lowBatteryThreshold: 20,
   criticalBatteryThreshold: 10,
   alerts: [],

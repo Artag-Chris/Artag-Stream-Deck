@@ -22,6 +22,12 @@ import {
   renderPickerModal,
   renderThresholdsPanel,
 } from './devices/devicesModals';
+import {
+  buildProfileRulesFromModal,
+  renderCreateProfileModal,
+  renderProfilesBar,
+  runDeviceProfile,
+} from './devices/devicesProfiles';
 
 export class DevicesViewController {
   private root: HTMLElement | null = null;
@@ -33,6 +39,7 @@ export class DevicesViewController {
   private handoffBanner: HandoffBannerState | null = null;
   private handoffBusy = false;
   private settingsOpen = false;
+  private profileModalOpen = false;
   private confirmRemoveHostId: string | null = null;
   private pickerState: {
     sourceHostId: string;
@@ -84,6 +91,7 @@ export class DevicesViewController {
       </div>
 
       <div class="dev-scroll-body" id="devScrollBody">
+        <div id="devProfilesMount"></div>
         <div id="devBatteryStripMount"></div>
         <div id="devSettingsMount"></div>
         <div id="devHandoffMount"></div>
@@ -94,6 +102,7 @@ export class DevicesViewController {
       </div>
       <div id="devPickerMount"></div>
       <div id="devEditMount"></div>
+      <div id="devProfileModalMount"></div>
     `;
 
     container.innerHTML = '';
@@ -174,6 +183,7 @@ export class DevicesViewController {
         : `${state.hosts.length} equipo${state.hosts.length === 1 ? '' : 's'} • ${totalActive}/${totalPeripherals} activos`;
     }
 
+    this.renderProfiles(store, state);
     this.renderBatteryStrip(store, state);
     this.renderSettings(store, state);
     this.renderHandoffBanner(store);
@@ -193,6 +203,72 @@ export class DevicesViewController {
     this.renderHosts(store, state);
     this.renderPicker(store, state);
     this.renderEditSheet(store, state);
+    this.renderProfileModal(store, state);
+  }
+
+  private renderProfiles(store: AppStore, state: DevicesState): void {
+    const mount = this.root?.querySelector<HTMLElement>('#devProfilesMount');
+    if (!mount) return;
+    mount.innerHTML = renderProfilesBar(state.profiles || [], state.hosts);
+    mount.querySelector('#devAddProfileBtn')?.addEventListener('click', () => {
+      this.profileModalOpen = true;
+      this.renderProfileModal(store, store.getDevicesState());
+    });
+    mount.querySelectorAll<HTMLButtonElement>('[data-del-profile]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.delProfile;
+        if (id) void store.triggerAction('devices', 'delete_profile', { id });
+      });
+    });
+    mount.querySelectorAll<HTMLButtonElement>('[data-run-profile]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (this.handoffBusy) return;
+        const id = btn.dataset.runProfile;
+        const profile = state.profiles.find((p) => p.id === id);
+        if (!profile) return;
+        this.handoffBusy = true;
+        void runDeviceProfile({
+          store,
+          profile,
+          setBanner: (next) => this.setBannerAndScroll(store, next),
+        }).finally(() => {
+          this.handoffBusy = false;
+        });
+      });
+    });
+  }
+
+  private renderProfileModal(store: AppStore, state: DevicesState): void {
+    const mount = this.root?.querySelector<HTMLElement>('#devProfileModalMount');
+    if (!mount) return;
+    if (!this.profileModalOpen) {
+      mount.innerHTML = '';
+      return;
+    }
+    mount.innerHTML = renderCreateProfileModal(state.hosts);
+    const close = () => {
+      this.profileModalOpen = false;
+      mount.innerHTML = '';
+    };
+    mount.querySelector('#devCloseProfileBtn')?.addEventListener('click', close);
+    mount.querySelector('#devProfileBackdrop')?.addEventListener('click', (e) => {
+      if (e.target === mount.querySelector('#devProfileBackdrop')) close();
+    });
+    mount.querySelector('#devSaveProfileBtn')?.addEventListener('click', () => {
+      const name = mount.querySelector<HTMLInputElement>('#devProfileNameInput')?.value.trim() || '';
+      const rules = buildProfileRulesFromModal(mount);
+      if (!name || !rules.length) {
+        this.setBannerAndScroll(store, {
+          deviceName: 'Nuevo perfil',
+          fromName: 'Validación',
+          toName: 'Incompleto',
+          status: 'Escribe un nombre y selecciona al menos un periférico transferible.',
+          tone: 'warn',
+        });
+        return;
+      }
+      void store.triggerAction('devices', 'save_profile', { name, rules }).then(close);
+    });
   }
 
   private renderBatteryStrip(store: AppStore, state: DevicesState): void {
