@@ -20,15 +20,28 @@ public class MainActivity extends BridgeActivity {
     private ShareBridge shareBridge;
     private BluetoothBridge bluetoothBridge;
 
+    private ShareBridge getShareBridge() {
+        if (shareBridge == null) {
+            shareBridge = new ShareBridge(this);
+        }
+        return shareBridge;
+    }
+
+    private BluetoothBridge getBluetoothBridge() {
+        if (bluetoothBridge == null) {
+            bluetoothBridge = new BluetoothBridge(this);
+        }
+        return bluetoothBridge;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        shareBridge = getShareBridge();
+        bluetoothBridge = getBluetoothBridge();
         super.onCreate(savedInstanceState);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
         DeckAlertService.ensureChannels(this);
-
-        shareBridge = new ShareBridge(this);
-        bluetoothBridge = new BluetoothBridge(this);
-        shareBridge.captureShareIntent(getIntent());
+        getShareBridge().captureShareIntent(getIntent());
 
         if (getBridge() != null && getBridge().getWebView() != null) {
             getBridge().getWebView().addJavascriptInterface(new NativeBridge(), "ArtagNative");
@@ -39,7 +52,7 @@ public class MainActivity extends BridgeActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (shareBridge.captureShareIntent(intent) && getBridge() != null && getBridge().getWebView() != null) {
+        if (getShareBridge().captureShareIntent(intent) && getBridge() != null && getBridge().getWebView() != null) {
             getBridge().getWebView().post(() ->
                 getBridge().getWebView().evaluateJavascript(
                     "window.dispatchEvent(new CustomEvent('artag-shared-intent'));", null
