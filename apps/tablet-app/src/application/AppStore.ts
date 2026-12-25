@@ -10,15 +10,11 @@ import {
   INITIAL_SYSTEM_STATE,
   INITIAL_YOUTUBE_STATE,
   type ActionResult,
-  type AgentCompletionNotification,
   type AgentHarnessConfigValue,
   type AgentHarnessStatus,
   type AgentPendingRequest,
   type AgentRequestOption,
   type AgentsState,
-  type CameraItem,
-  type CameraMotionEvent,
-  type CameraMotionNotification,
   type CamerasState,
   type DevicesState,
   type MacrosState,
@@ -28,21 +24,30 @@ import {
   type ShareState,
   type SteamState,
   type SystemState,
-  type SystemTelemetry,
   type YouTubeState,
 } from '@artag/contracts';
-import type { ConnectionStatus, DeckClientPort } from '../domain/DeckClientPort';
+import type { DeckClientPort } from '../domain/DeckClientPort';
+import { AlertsCoordinator } from './store/alertsCoordinator';
+import { playCompletionAlert } from './store/audioAlert';
+import { DEFAULT_MODULES, normalizeIncomingModules } from './store/defaultModules';
+import { DeviceCommandsCoordinator } from './store/deviceCommands';
+import { loadPromptOutbox, persistPromptOutbox } from './store/promptOutbox';
+import {
+  executeDirectRelayCameraAction,
+  fetchDirectRelayCameras,
+  fetchRelayNeighbors,
+  loadWolRelayConfig,
+  persistWolRelayConfig,
+  syncNativeRelayService,
+  testWolRelay,
+} from './store/relayCoordinator';
 import {
   STORAGE_ACTIVE_ID_KEY,
   STORAGE_MODULE_ORDER_KEY,
   STORAGE_PROFILES_KEY,
-  STORAGE_PROMPT_OUTBOX_KEY,
   STORAGE_SOUND_ALERTS_KEY,
-  STORAGE_WOL_RELAY_KEY,
   loadProfiles,
 } from './store/storage';
-import { DeviceCommandsCoordinator } from './store/deviceCommands';
-import { AlertsCoordinator } from './store/alertsCoordinator';
 import {
   buildHttpBaseUrl,
   buildWolRelayBaseUrl,
@@ -111,64 +116,7 @@ export class AppStore {
       activeView: 'home',
       moduleOrder: this.loadModuleOrder(),
       reorderMode: false,
-      modules: [
-        {
-          id: 'youtube',
-          name: 'YouTube',
-          subtitle: 'Reproductor, volumen y búsqueda',
-          icon: 'youtube',
-          accentColor: '#ff0033',
-          category: 'media',
-          capabilities: [],
-          available: true,
-        },
-        {
-          id: 'steam',
-          name: 'Steam',
-          subtitle: 'Biblioteca, lanzar y cerrar juegos',
-          icon: 'steam',
-          accentColor: '#1b9fff',
-          category: 'streaming',
-          capabilities: [],
-          available: true,
-        },
-        {
-          id: 'system',
-          name: 'Utilidades PC',
-          subtitle: 'Control Windows, Specs y Gaming HUD',
-          icon: 'system',
-          accentColor: '#10b981',
-          category: 'system',
-          capabilities: [],
-          available: true,
-        },
-        {
-          id: 'cameras',
-          name: 'Cámaras & Sensor',
-          subtitle: 'Cámaras IP/Proxmox en vivo y alertas de movimiento',
-          icon: 'camera',
-          accentColor: '#10b981',
-          category: 'streaming',
-          capabilities: ['live_view', 'add_camera', 'motion_sensor', 'alerts'],
-          available: true,
-        },
-        {
-          id: 'macros',
-          name: 'Macros & Lanzador',
-          subtitle: 'Botones rápidos: apps, URLs, carpetas y atajos',
-          icon: 'macros',
-          accentColor: '#f59e0b',
-          category: 'productivity',
-          capabilities: [
-            'refresh',
-            'run_macro',
-            'save_macro',
-            'delete_macro',
-            'reorder_macros',
-          ],
-          available: true,
-        },
-      ],
+      modules: DEFAULT_MODULES,
       moduleStates: {
         youtube: { ...INITIAL_YOUTUBE_STATE },
         steam: { ...INITIAL_STEAM_STATE },
@@ -186,8 +134,8 @@ export class AppStore {
       soundAlertsEnabled: localStorage.getItem(STORAGE_SOUND_ALERTS_KEY) !== 'false',
       activeAlert: null,
       activePendingPrompt: null,
-      promptOutbox: this.loadPromptOutbox(),
-      wolRelay: this.loadWolRelayConfig(),
+      promptOutbox: loadPromptOutbox(),
+      wolRelay: loadWolRelayConfig(),
       authNeeded: false,
     };
 
@@ -203,34 +151,11 @@ export class AppStore {
 
     this.client.onMessage((msg) => {
       if (msg.type === 'hello') {
-        const normalizedModules = msg.modules.map((m) =>
-          m.id === 'antigravity'
-            ? {
-                ...m,
-                id: 'agents',
-                name: 'Agentes IA',
-                subtitle: 'Antigravity y OpenCode: chat, permisos y alertas',
-                icon: 'agents',
-              }
-            : m
-        );
+        const normalizedModules = normalizeIncomingModules(msg.modules);
         const incomingModules = normalizedModules.some((m) => m.id === 'cameras')
           ? normalizedModules
-          : [
-              ...normalizedModules,
-              {
-                id: 'cameras',
-                name: 'Cámaras & Sensor',
-                subtitle: 'Cámaras IP/Proxmox en vivo y alertas de movimiento',
-                icon: 'camera',
-                accentColor: '#10b981',
-                category: 'streaming' as const,
-                capabilities: ['live_view', 'add_camera', 'motion_sensor', 'alerts'],
-                available: true,
-              },
-            ];
+          : [...normalizedModules, DEFAULT_MODULES[3]];
 
-        // Dynamically adapt visible modules to what the connected PC supports
         const requestedView =
           this.state.activeView === 'antigravity' ? 'agents' : this.state.activeView;
         const activeViewValid =
@@ -242,10 +167,9 @@ export class AppStore {
           INITIAL_AGENTS_STATE) as AgentsState;
         this.seedAgentTracking(initialAgentsState);
 
-        const incomingCamState = (rawStates.cameras as CamerasState | undefined) || undefined;
         this.alerts.seedInitial(
           msg.states.steam as SteamState | undefined,
-          incomingCamState,
+          rawStates.cameras as CamerasState | undefined,
           msg.states.devices as DevicesState | undefined
         );
 
@@ -276,121 +200,101 @@ export class AppStore {
       } else if (msg.type === 'telemetry') {
         this.patch({ telemetry: msg.telemetry });
       } else if (msg.type === 'module:state') {
-        const canonicalId = msg.moduleId === 'antigravity' ? 'agents' : msg.moduleId;
-        const nextStates = {
-          ...this.state.moduleStates,
-          [canonicalId]: msg.state,
-        };
-        let nextAlert = this.state.activeAlert;
-        let nextPrompt = this.state.activePendingPrompt;
-        if (canonicalId === 'agents') {
-          const ag = (msg.state || INITIAL_AGENTS_STATE) as AgentsState;
-          if (!this.agentStateSeeded) {
-            this.seedAgentTracking(ag);
-          }
-
-          const notifications = Array.isArray(ag.notifications) ? ag.notifications : [];
-          for (const n of notifications) {
-            if (!n?.id || this.seenAgentNotifIds.has(n.id)) continue;
-            this.seenAgentNotifIds.add(n.id);
-            this.triggerCompletionAlert(
-              n.title,
-              n.detail || 'Toca para abrir Artag Stream Deck y ver el resultado.'
-            );
-            const alert: ActiveAlert = {
-              id: n.id,
-              conversationId: n.conversationId,
-              harnessId: n.harnessId,
-              harnessName: n.harnessName,
-              title: n.title,
-              detail: n.detail,
-              finishedAt: n.finishedAt,
-            };
-            if (!nextAlert && this.queuedAlerts.length === 0) {
-              nextAlert = alert;
-            } else {
-              this.queuedAlerts.push(alert);
-            }
-          }
-
-          const requests = Array.isArray(ag.pendingRequests) ? ag.pendingRequests : [];
-          for (const req of requests) {
-            if (!req?.id) continue;
-            const key = this.promptKey(req);
-            if (this.seenAgentRequestKeys.has(key)) continue;
-            this.seenAgentRequestKeys.add(key);
-            if (this.handledPromptIds.has(key)) continue;
-            this.triggerCompletionAlert(
-              `⚡ ${req.title || `${req.harnessName || 'Agente'} necesita tu respuesta`}`,
-              req.detail || 'Toca para elegir una opción en Artag Stream Deck'
-            );
-          }
-
-          if (nextPrompt) {
-            const key = this.promptKey(nextPrompt);
-            const stillPending = requests.some((r) => this.promptKey(r) === key);
-            if (this.handledPromptIds.has(key) || !stillPending) {
-              nextPrompt = null;
-            }
-          }
-          if (!nextPrompt) {
-            nextPrompt = this.nextAvailablePending(ag);
-          }
-        } else if (msg.moduleId === 'steam') {
-          nextAlert = this.alerts.handleSteamState(
-            msg.state as SteamState,
-            nextAlert,
-            (t, d) => this.triggerCompletionAlert(t, d)
-          );
-        } else if (msg.moduleId === 'cameras') {
-          nextAlert = this.alerts.handleCamerasState(
-            msg.state as CamerasState,
-            nextAlert,
-            (t, d) => this.triggerCompletionAlert(t, d)
-          );
-        } else if (msg.moduleId === 'devices') {
-          const devSt = msg.state as DevicesState;
-          nextAlert = this.alerts.handleDevicesState(
-            devSt,
-            nextAlert,
-            (t, d) => this.triggerCompletionAlert(t, d)
-          );
-          this.deviceCommands.executePendingCommands(
-            devSt?.pendingCommands || [],
-            (mod, act, payload) => this.triggerAction(mod, act, payload),
-            () => {
-              void this.reportLocalDevices();
-            }
-          );
-        }
-        this.patch({
-          moduleStates: nextStates,
-          activeAlert: nextAlert,
-          activePendingPrompt: nextPrompt,
-        });
+        this.handleModuleStateMessage(msg.moduleId, msg.state);
       } else if (msg.type === 'modules:list:result') {
-        const normalizedModules = msg.modules.map((m) =>
-          m.id === 'antigravity'
-            ? {
-                ...m,
-                id: 'agents',
-                name: 'Agentes IA',
-                subtitle: 'Antigravity y OpenCode: chat, permisos y alertas',
-                icon: 'agents',
-              }
-            : m
-        );
-        this.patch({ modules: normalizedModules });
+        this.patch({ modules: normalizeIncomingModules(msg.modules) });
       }
+    });
+  }
+
+  private handleModuleStateMessage(moduleId: string, state: unknown): void {
+    const canonicalId = moduleId === 'antigravity' ? 'agents' : moduleId;
+    const nextStates = { ...this.state.moduleStates, [canonicalId]: state };
+    let nextAlert = this.state.activeAlert;
+    let nextPrompt = this.state.activePendingPrompt;
+
+    if (canonicalId === 'agents') {
+      const ag = (state || INITIAL_AGENTS_STATE) as AgentsState;
+      if (!this.agentStateSeeded) this.seedAgentTracking(ag);
+
+      for (const n of Array.isArray(ag.notifications) ? ag.notifications : []) {
+        if (!n?.id || this.seenAgentNotifIds.has(n.id)) continue;
+        this.seenAgentNotifIds.add(n.id);
+        this.triggerCompletionAlert(
+          n.title,
+          n.detail || 'Toca para abrir Artag Stream Deck y ver el resultado.'
+        );
+        const alert: ActiveAlert = {
+          id: n.id,
+          conversationId: n.conversationId,
+          harnessId: n.harnessId,
+          harnessName: n.harnessName,
+          title: n.title,
+          detail: n.detail,
+          finishedAt: n.finishedAt,
+        };
+        if (!nextAlert && this.queuedAlerts.length === 0) nextAlert = alert;
+        else this.queuedAlerts.push(alert);
+      }
+
+      const requests = Array.isArray(ag.pendingRequests) ? ag.pendingRequests : [];
+      for (const req of requests) {
+        if (!req?.id) continue;
+        const key = this.promptKey(req);
+        if (this.seenAgentRequestKeys.has(key)) continue;
+        this.seenAgentRequestKeys.add(key);
+        if (this.handledPromptIds.has(key)) continue;
+        this.triggerCompletionAlert(
+          `${req.title || `${req.harnessName || 'Agente'} necesita tu respuesta`}`,
+          req.detail || 'Toca para elegir una opción en Artag Stream Deck'
+        );
+      }
+
+      if (nextPrompt) {
+        const key = this.promptKey(nextPrompt);
+        const stillPending = requests.some((r) => this.promptKey(r) === key);
+        if (this.handledPromptIds.has(key) || !stillPending) nextPrompt = null;
+      }
+      if (!nextPrompt) nextPrompt = this.nextAvailablePending(ag);
+    } else if (moduleId === 'steam') {
+      nextAlert = this.alerts.handleSteamState(
+        state as SteamState,
+        nextAlert,
+        (t, d) => this.triggerCompletionAlert(t, d)
+      );
+    } else if (moduleId === 'cameras') {
+      nextAlert = this.alerts.handleCamerasState(
+        state as CamerasState,
+        nextAlert,
+        (t, d) => this.triggerCompletionAlert(t, d)
+      );
+    } else if (moduleId === 'devices') {
+      const devSt = state as DevicesState;
+      nextAlert = this.alerts.handleDevicesState(
+        devSt,
+        nextAlert,
+        (t, d) => this.triggerCompletionAlert(t, d)
+      );
+      this.deviceCommands.executePendingCommands(
+        devSt?.pendingCommands || [],
+        (mod, act, payload) => this.triggerAction(mod, act, payload),
+        () => {
+          void this.reportLocalDevices();
+        }
+      );
+    }
+
+    this.patch({
+      moduleStates: nextStates,
+      activeAlert: nextAlert,
+      activePendingPrompt: nextPrompt,
     });
   }
 
   start(): void {
     const active = this.getActiveProfile();
-    if (active) {
-      this.connectProfile(active);
-    }
-    this.syncNativeRelayService();
+    if (active) this.connectProfile(active);
+    syncNativeRelayService(this.state.wolRelay);
     this.startDirectRelayPolling();
     getNativeBridge()?.requestNotificationPermission?.();
   }
@@ -434,10 +338,10 @@ export class AppStore {
         this.persistProfiles(next, this.state.activeProfileId);
         this.client.disconnect();
         this.patch({ profiles: next, authNeeded: true });
-        this.showToast('🔑 Falta vincular este dispositivo con un código de 6 dígitos del PC', true);
+        this.showToast('Falta vincular este dispositivo con un código de 6 dígitos del PC', true);
       }
     } catch {
-      // PC offline or unreachable right now — keep normal WebSocket auto-reconnect
+      // PC offline or unreachable right now
     }
   }
 
@@ -449,11 +353,6 @@ export class AppStore {
     return this.state.profiles.find((p) => p.id === this.state.activeProfileId);
   }
 
-  /**
-   * Construye una URL http(s) autenticada del servidor PC para recursos que se cargan
-   * fuera de fetch (p. ej. <img src> de capturas). El token viaja como query porque
-   * una etiqueta <img> no puede enviar cabeceras Authorization.
-   */
   getServerMediaUrl(relativePath: string): string | null {
     const profile = this.getActiveProfile();
     if (!profile) return null;
@@ -492,7 +391,6 @@ export class AppStore {
     );
   }
 
-  /** Compatibilidad con código existente: el módulo "Agentes IA" incluye Antigravity. */
   getAntigravityState(): AgentsState {
     return this.getAgentsState();
   }
@@ -573,29 +471,6 @@ export class AppStore {
     };
   }
 
-  private loadPromptOutbox(): QueuedPrompt[] {
-    try {
-      const raw = localStorage.getItem(STORAGE_PROMPT_OUTBOX_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as QueuedPrompt[];
-        if (Array.isArray(parsed)) {
-          return parsed.filter((x) => typeof x?.clientMsgId === 'string' && typeof x?.prompt === 'string');
-        }
-      }
-    } catch {
-      // ignore
-    }
-    return [];
-  }
-
-  private persistPromptOutbox(queue: QueuedPrompt[]): void {
-    try {
-      localStorage.setItem(STORAGE_PROMPT_OUTBOX_KEY, JSON.stringify(queue));
-    } catch {
-      // ignore
-    }
-  }
-
   enqueueAgentPrompt(prompt: string, harnessId?: string, conversationId?: string): void {
     const clean = prompt.trim();
     if (!clean) return;
@@ -611,11 +486,11 @@ export class AppStore {
       ...(conversationId?.trim() ? { conversationId: conversationId.trim() } : {}),
     };
     const next = [...this.state.promptOutbox, item];
-    this.persistPromptOutbox(next);
+    persistPromptOutbox(next);
     this.patch({ promptOutbox: next });
 
     if (this.state.connectionStatus !== 'connected') {
-      this.showToast(`⏳ En cola (${next.length}) — se enviará en orden al reconectar`);
+      this.showToast(`En cola (${next.length}) — se enviará en orden al reconectar`);
       return;
     }
     void this.flushPromptOutbox();
@@ -626,8 +501,7 @@ export class AppStore {
   }
 
   async flushPromptOutbox(): Promise<void> {
-    if (this.flushingOutbox) return;
-    if (this.state.connectionStatus !== 'connected') return;
+    if (this.flushingOutbox || this.state.connectionStatus !== 'connected') return;
     if (this.state.promptOutbox.length === 0) return;
 
     this.flushingOutbox = true;
@@ -648,20 +522,20 @@ export class AppStore {
 
         if (res.ok) {
           const remaining = this.state.promptOutbox.slice(1);
-          this.persistPromptOutbox(remaining);
+          persistPromptOutbox(remaining);
           this.patch({ promptOutbox: remaining });
           this.showToast(
             remaining.length > 0
-              ? `✓ Entregado (${remaining.length} más en cola...)`
-              : '✓ Prompt recibido en tu PC'
+              ? `Entregado (${remaining.length} más en cola...)`
+              : 'Prompt recibido en tu PC'
           );
         } else {
           const updated = this.state.promptOutbox.map((it, idx) =>
             idx === 0 ? { ...it, attempts: it.attempts + 1 } : it
           );
-          this.persistPromptOutbox(updated);
+          persistPromptOutbox(updated);
           this.patch({ promptOutbox: updated });
-          this.showToast('⏳ Reintentando envío en orden...', true);
+          this.showToast('Reintentando envío en orden...', true);
           this.outboxRetryTimer = setTimeout(() => {
             void this.flushPromptOutbox();
           }, 3000);
@@ -681,7 +555,7 @@ export class AppStore {
         if (Array.isArray(parsed)) return parsed.filter((x): x is string => typeof x === 'string');
       }
     } catch {
-      // ignore
+      // ignore invalid localStorage data
     }
     return [];
   }
@@ -711,8 +585,6 @@ export class AppStore {
 
     currentIds.splice(fromIdx, 1);
     currentIds.splice(toIdx, 0, fromId);
-
-    // Merge with any stored IDs from other PCs so other PCs keep their saved order too
     const extraStored = this.state.moduleOrder.filter((id) => !currentIds.includes(id));
     const mergedOrder = [...currentIds, ...extraStored];
 
@@ -735,9 +607,7 @@ export class AppStore {
     if (!current) return;
     if (current.conversationId === 'steam') {
       this.triggerAction('steam', 'dismiss_download_notification', undefined, true).catch(() => {});
-    } else if (current.conversationId === 'cameras') {
-      // Las alertas de movimiento no se descartan en el módulo de cámaras.
-    } else {
+    } else if (current.conversationId !== 'cameras') {
       this.triggerAction(
         'agents',
         'dismiss_notification',
@@ -819,37 +689,7 @@ export class AppStore {
   }
 
   private triggerCompletionAlert(title?: string, summary?: string): void {
-    getNativeBridge()?.notifyTaskDone?.(
-      title || 'Tarea terminada',
-      summary || 'Toca para abrir Artag Stream Deck y ver el resultado.'
-    );
-    if (typeof navigator !== 'undefined' && navigator.vibrate) {
-      navigator.vibrate([120, 80, 120, 80, 220]);
-    }
-    if (!this.state.soundAlertsEnabled) return;
-    try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      const now = ctx.currentTime;
-      const playTone = (freq: number, start: number, dur: number) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, start);
-        gain.gain.setValueAtTime(0.001, start);
-        gain.gain.exponentialRampToValueAtTime(0.18, start + 0.03);
-        gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(start);
-        osc.stop(start + dur);
-      };
-      playTone(587.33, now, 0.22); // D5
-      playTone(880.0, now + 0.18, 0.35); // A5
-    } catch {
-      // Audio playback blocked before user gesture
-    }
+    playCompletionAlert(this.state.soundAlertsEnabled, title, summary);
   }
 
   subscribe(listener: Listener): () => void {
@@ -893,15 +733,12 @@ export class AppStore {
     const updated = next.find((p) => p.id === profileId)!;
     this.persistProfiles(next, this.state.activeProfileId);
     if (profileId === this.state.activeProfileId) {
-      this.patch({
-        profiles: next,
-        serverHost: resolveProfileAddress(updated),
-      });
+      this.patch({ profiles: next, serverHost: resolveProfileAddress(updated) });
       this.connectProfile(updated);
       this.showToast(
         cleanRemote
-          ? `🌐 Conectando por IP Remota (${cleanRemote}) usando tu vinculación actual`
-          : `🏠 Volviendo a IP Local (${updated.address})`
+          ? `Conectando por IP Remota (${cleanRemote}) usando tu vinculación actual`
+          : `Volviendo a IP Local (${updated.address})`
       );
     } else {
       this.patch({ profiles: next });
@@ -922,13 +759,12 @@ export class AppStore {
     const updated = next.find((p) => p.id === profileId)!;
     this.persistProfiles(next, this.state.activeProfileId);
     if (profileId === this.state.activeProfileId) {
-      this.patch({
-        profiles: next,
-        serverHost: resolveProfileAddress(updated),
-      });
+      this.patch({ profiles: next, serverHost: resolveProfileAddress(updated) });
       this.connectProfile(updated);
       this.showToast(
-        nextMode === 'remote' ? `Modo Remoto activado (${updated.remoteAddress})` : `Modo Casa Wi-Fi (${updated.address})`
+        nextMode === 'remote'
+          ? `Modo Remoto activado (${updated.remoteAddress})`
+          : `Modo Casa Wi-Fi (${updated.address})`
       );
     } else {
       this.patch({ profiles: next });
@@ -974,7 +810,7 @@ export class AppStore {
         authNeeded: false,
       });
       this.connectProfile(updated);
-      this.showToast(`🔒 Vinculado de forma segura a ${updated.name}`);
+      this.showToast(`Vinculado de forma segura a ${updated.name}`);
       return true;
     } catch {
       this.showToast('No se pudo contactar el PC para vincular. Revisa la IP/red.', true);
@@ -990,29 +826,13 @@ export class AppStore {
     this.showToast(`Reconectando a ${active.name}...`);
   }
 
-  private loadWolRelayConfig(): WolRelayConfig {
-    try {
-      const raw = localStorage.getItem(STORAGE_WOL_RELAY_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<WolRelayConfig>;
-        return {
-          url: typeof parsed?.url === 'string' ? parsed.url : '',
-          token: typeof parsed?.token === 'string' ? parsed.token : '',
-        };
-      }
-    } catch {
-      // ignore
-    }
-    return { url: '', token: '' };
-  }
-
   setWolRelayConfig(url: string, token: string): void {
     const cleanUrl = url.trim().replace(/\/+$/, '');
     const cleanToken = token.trim();
     const next: WolRelayConfig = { url: cleanUrl, token: cleanToken };
-    localStorage.setItem(STORAGE_WOL_RELAY_KEY, JSON.stringify(next));
+    persistWolRelayConfig(next);
     this.patch({ wolRelay: next });
-    this.syncNativeRelayService();
+    syncNativeRelayService(next);
     if (this.state.connectionStatus === 'connected') {
       void this.client.executeAction('cameras', 'configure_relay', {
         url: cleanUrl,
@@ -1022,17 +842,7 @@ export class AppStore {
       void this.pollDirectRelayCameras();
     }
     this.showToast(
-      cleanUrl ? '⚡ Puente Proxmox 24/7 (WoL + Cámaras) guardado' : 'Puente Proxmox desactivado'
-    );
-  }
-
-  private syncNativeRelayService(): void {
-    const relayBase = buildWolRelayBaseUrl(this.state.wolRelay.url);
-    const relayTok = this.state.wolRelay.token.trim();
-    getNativeBridge()?.syncRelayBackgroundService?.(
-      relayBase,
-      relayTok,
-      Boolean(relayBase && relayTok)
+      cleanUrl ? 'Puente Proxmox 24/7 (WoL + Cámaras) guardado' : 'Puente Proxmox desactivado'
     );
   }
 
@@ -1045,119 +855,17 @@ export class AppStore {
   }
 
   async pollDirectRelayCameras(): Promise<void> {
-    const base = buildWolRelayBaseUrl(this.state.wolRelay.url);
-    const token = this.state.wolRelay.token.trim();
-    if (!base || !token) return;
-    // Also poll directly when PC is disconnected OR PC doesn't have cameras module synced yet
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 3500);
-    try {
-      const res = await fetch(`${base}/api/cameras/state`, {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: ctrl.signal,
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        ok?: boolean;
-        cameras?: CameraItem[];
-        events?: CameraMotionEvent[];
-        lastMotionNotification?: CameraMotionNotification | null;
-      };
-      if (!data.ok || !Array.isArray(data.cameras)) return;
-
-      const camSt: CamerasState = {
-        cameras: data.cameras,
-        events: Array.isArray(data.events) ? data.events : [],
-        lastMotionNotification: data.lastMotionNotification || null,
-        armedCount: data.cameras.filter((c) => c.motionArmed).length,
-        relayConnected: true,
-        relayUrl: base,
-        updatedAt: Date.now(),
-      };
-
-      const nextAlert = this.alerts.handleCamerasState(
-        camSt,
-        this.state.activeAlert,
-        (t, d) => this.triggerCompletionAlert(t, d)
-      );
-
-      this.patch({
-        moduleStates: {
-          ...this.state.moduleStates,
-          cameras: camSt,
-        },
-        activeAlert: nextAlert,
-      });
-    } catch {
-      // Relay temporarily unreachable
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  private async executeDirectRelayCameraAction(
-    action: string,
-    payload?: Record<string, unknown>
-  ): Promise<ActionResult | null> {
-    const base = buildWolRelayBaseUrl(this.state.wolRelay.url);
-    const token = this.state.wolRelay.token.trim();
-    if (!base || !token) return null;
-
-    const endpointMap: Record<string, { path: string; method: 'GET' | 'POST'; body?: unknown; msg?: string }> = {
-      refresh: { path: '/api/cameras/state', method: 'GET' },
-      upsert_camera: {
-        path: '/api/cameras/upsert',
-        method: 'POST',
-        body: payload || {},
-        msg: `Cámara "${String(payload?.name || 'Cámara')}" guardada en Proxmox 24/7`,
-      },
-      delete_camera: {
-        path: '/api/cameras/delete',
-        method: 'POST',
-        body: { id: payload?.id },
-        msg: 'Cámara eliminada',
-      },
-      set_armed: {
-        path: '/api/cameras/arm',
-        method: 'POST',
-        body: { id: payload?.id, armed: Boolean(payload?.armed) },
-        msg: payload?.armed ? '🛡️ Sensor 24/7 armado en Proxmox' : 'Sensor desarmado',
-      },
-      set_all_armed: {
-        path: '/api/cameras/arm',
-        method: 'POST',
-        body: { all: true, armed: Boolean(payload?.armed) },
-        msg: payload?.armed ? '🛡️ Todas las cámaras armadas 24/7' : 'Cámaras desarmadas',
-      },
-      clear_events: {
-        path: '/api/cameras/clear-events',
-        method: 'POST',
-        body: {},
-        msg: 'Historial de movimiento limpiado',
-      },
-    };
-
-    const spec = endpointMap[action];
-    if (!spec) return null;
-
-    try {
-      const res = await fetch(`${base}${spec.path}`, {
-        method: spec.method,
-        headers: {
-          Authorization: `Bearer ${token}`,
-          ...(spec.body ? { 'Content-Type': 'application/json' } : {}),
-        },
-        ...(spec.body ? { body: JSON.stringify(spec.body) } : {}),
-      });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
-      if (!res.ok || !data.ok) {
-        return { ok: false, error: data.error || `HTTP ${res.status}` };
-      }
-      await this.pollDirectRelayCameras();
-      return { ok: true, message: spec.msg };
-    } catch {
-      return { ok: false, error: 'No se pudo conectar con el servidor Proxmox 24/7' };
-    }
+    const camSt = await fetchDirectRelayCameras(this.state.wolRelay);
+    if (!camSt) return;
+    const nextAlert = this.alerts.handleCamerasState(
+      camSt,
+      this.state.activeAlert,
+      (t, d) => this.triggerCompletionAlert(t, d)
+    );
+    this.patch({
+      moduleStates: { ...this.state.moduleStates, cameras: camSt },
+      activeAlert: nextAlert,
+    });
   }
 
   buildMotionSnapshotUrl(snapshotId: string): string {
@@ -1169,57 +877,12 @@ export class AppStore {
   }
 
   async testWolRelayConnection(): Promise<void> {
-    const base = buildWolRelayBaseUrl(this.state.wolRelay.url);
-    const token = this.state.wolRelay.token.trim();
-    if (!base) {
-      this.showToast('Ingresa primero la IP/URL del puente Proxmox (ej: 100.x.y.z:3031)', true);
-      return;
-    }
-    try {
-      const pingRes = await fetch(`${base}/api/ping`);
-      const pingData = (await pingRes.json()) as { ok?: boolean; service?: string };
-      if (!pingRes.ok || !pingData.ok) {
-        this.showToast('El servidor respondió, pero no parece ser artag-wol-relay', true);
-        return;
-      }
-      if (!token) {
-        this.showToast('✓ Puente alcanzable, pero falta configurar el Token WoL', true);
-        return;
-      }
-      const arpRes = await fetch(`${base}/api/arp`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (arpRes.status === 401) {
-        this.showToast('Token WoL inválido (401 Unauthorized)', true);
-        return;
-      }
-      const arpData = (await arpRes.json()) as { ok?: boolean; neighbors?: WolNeighbor[] };
-      const count = arpData.neighbors?.length ?? 0;
-      this.showToast(`✓ Puente Proxmox listo (${count} equipos vistos en red local)`);
-    } catch {
-      this.showToast('No se pudo conectar al puente Proxmox. Verifica Tailscale/IP.', true);
-    }
+    const result = await testWolRelay(this.state.wolRelay);
+    this.showToast(result.message, result.isError);
   }
 
   async discoverRelayNeighbors(): Promise<WolNeighbor[]> {
-    const base = buildWolRelayBaseUrl(this.state.wolRelay.url);
-    const token = this.state.wolRelay.token.trim();
-    if (!base || !token) return [];
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 3500);
-    try {
-      const res = await fetch(`${base}/api/arp`, {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: ctrl.signal,
-      });
-      if (!res.ok) return [];
-      const data = (await res.json()) as { ok?: boolean; neighbors?: WolNeighbor[] };
-      return Array.isArray(data.neighbors) ? data.neighbors : [];
-    } catch {
-      return [];
-    } finally {
-      clearTimeout(timer);
-    }
+    return fetchRelayNeighbors(this.state.wolRelay);
   }
 
   setProfileMacAddress(profileId: string, macRaw: string): void {
@@ -1242,7 +905,7 @@ export class AppStore {
     this.patch({ profiles: next });
     this.showToast(
       cleanMac
-        ? `⚡ MAC Ethernet guardada para ${target.name} (${cleanMac})`
+        ? `MAC Ethernet guardada para ${target.name} (${cleanMac})`
         : `MAC eliminada de ${target.name}`
     );
   }
@@ -1272,22 +935,19 @@ export class AppStore {
           body: JSON.stringify({ mac: target.macAddress }),
         });
         const data = (await res.json()) as { ok?: boolean; error?: string };
-        if (res.ok && data.ok) {
-          relaySent = true;
-        } else {
-          relayError = data.error || `HTTP ${res.status}`;
-        }
+        if (res.ok && data.ok) relaySent = true;
+        else relayError = data.error || `HTTP ${res.status}`;
       } catch {
         relayError = 'sin conexión al puente Proxmox';
       }
     }
 
     if (relaySent) {
-      this.showToast(`⚡ Encendiendo ${target.name} vía Proxmox — esperando Windows (~30s)...`);
+      this.showToast(`Encendiendo ${target.name} vía Proxmox — esperando Windows (~30s)...`);
     } else if (localSent && !relayBase) {
-      this.showToast(`⚡ Señal Wake-on-LAN Wi-Fi enviada a ${target.name}...`);
+      this.showToast(`Señal Wake-on-LAN Wi-Fi enviada a ${target.name}...`);
     } else if (localSent && relayError) {
-      this.showToast(`⚡ Señal Wi-Fi enviada (Proxmox: ${relayError})`, true);
+      this.showToast(`Señal Wi-Fi enviada (Proxmox: ${relayError})`, true);
     } else {
       this.showToast(
         relayError
@@ -1394,7 +1054,7 @@ export class AppStore {
     if (bridge?.openAndroidApp) {
       const opened = bridge.openAndroidApp('com.limelight');
       if (opened) {
-        this.showToast('📱 Abriendo Moonlight para jugar en este dispositivo...');
+        this.showToast('Abriendo Moonlight para jugar en este dispositivo...');
       } else {
         this.showToast('Instala "Moonlight Game Streaming" desde Google Play primero', true);
       }
@@ -1411,9 +1071,7 @@ export class AppStore {
 
     if (canonicalId === 'cameras' && this.state.wolRelay.url && this.state.wolRelay.token) {
       void this.pollDirectRelayCameras();
-      if (this.state.connectionStatus !== 'connected') {
-        return;
-      }
+      if (this.state.connectionStatus !== 'connected') return;
     }
 
     if (this.state.connectionStatus !== 'connected') {
@@ -1423,12 +1081,7 @@ export class AppStore {
 
     const { result, state } = await this.client.openModule(canonicalId);
     if (state) {
-      this.patch({
-        moduleStates: {
-          ...this.state.moduleStates,
-          [canonicalId]: state,
-        },
-      });
+      this.patch({ moduleStates: { ...this.state.moduleStates, [canonicalId]: state } });
     }
     if (result.ok) {
       if (result.message) this.showToast(result.message);
@@ -1437,11 +1090,6 @@ export class AppStore {
     }
   }
 
-  /**
-   * Abre "Agentes IA" directamente en el harness indicado (y opcionalmente en una
-   * conversación concreta). Se usa desde el banner/modal de notificaciones.
-   */
-  /** Indica si la vista de Agentes IA debe abrir directo el workspace (p. ej. desde una alerta). */
   consumeAgentsDirectOpen(): boolean {
     const value = this.agentsDirectOpen;
     this.agentsDirectOpen = false;
@@ -1480,12 +1128,7 @@ export class AppStore {
       });
       const { result, state } = await this.client.openModule('agents');
       if (state) {
-        this.patch({
-          moduleStates: {
-            ...this.state.moduleStates,
-            agents: state,
-          },
-        });
+        this.patch({ moduleStates: { ...this.state.moduleStates, agents: state } });
       }
       if (!result.ok) {
         this.showToast(result.error || 'Error abriendo Agentes IA', true);
@@ -1512,9 +1155,13 @@ export class AppStore {
       this.state.wolRelay.url &&
       this.state.wolRelay.token
     ) {
-      const directRes = await this.executeDirectRelayCameraAction(action, payload);
+      const directRes = await executeDirectRelayCameraAction(
+        this.state.wolRelay,
+        action,
+        payload,
+        () => this.pollDirectRelayCameras()
+      );
       if (directRes) {
-        // Also keep connected PC synced if online
         if (this.state.connectionStatus === 'connected') {
           void this.client.executeAction('cameras', 'refresh').catch(() => {});
         }
@@ -1534,20 +1181,12 @@ export class AppStore {
 
     const res = await this.client.executeAction(moduleId, action, payload);
     if (!silent) {
-      if (res.ok && res.message) {
-        this.showToast(res.message);
-      } else if (!res.ok) {
-        this.showToast(res.error || 'Error ejecutando acción', true);
-      }
+      if (res.ok && res.message) this.showToast(res.message);
+      else if (!res.ok) this.showToast(res.error || 'Error ejecutando acción', true);
     }
     return res;
   }
 
-  /**
-   * Ejecuta una acción sin toast ni vibración (p. ej. eventos continuos de
-   * arrastre del escritorio remoto). Devuelve el resultado para poder mostrar
-   * el error en la vista que lo solicitó.
-   */
   async triggerActionQuiet(
     moduleId: string,
     action: string,
@@ -1561,9 +1200,7 @@ export class AppStore {
 
   showToast(message: string, isError = false): void {
     if (this.toastTimer) clearTimeout(this.toastTimer);
-    this.patch({
-      toast: { message, isError, id: ++this.toastCounter },
-    });
+    this.patch({ toast: { message, isError, id: ++this.toastCounter } });
     this.toastTimer = setTimeout(() => {
       this.patch({ toast: null });
     }, 3000);
