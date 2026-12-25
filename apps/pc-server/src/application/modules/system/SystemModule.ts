@@ -86,11 +86,13 @@ export class SystemModule implements DeckModulePort {
     private readonly windowControl?: WindowControlPort,
     private readonly fileSystem?: FileSystemPort,
     private readonly screenshotPort?: ScreenshotPort,
-    private readonly remoteDesktop?: RemoteDesktopPort
+    private readonly remoteDesktop?: RemoteDesktopPort,
+    private readonly shouldAutoPoll: () => boolean = () => true
   ) {
     if (enableAutoPoll) {
       this.refreshAll().catch(() => {});
       this.pollTimer = setInterval(() => {
+        if (!this.shouldAutoPoll()) return;
         this.sampleLive().catch(() => {});
       }, 3000);
     }

@@ -9,6 +9,7 @@ import type {
 import type { AppStore } from '../../../application/AppStore';
 import { getNativeBridge } from '../../../application/AppStore';
 import { ICONS } from '../../icons';
+import '../../styles/devices.css';
 
 type FilterMode = 'all' | 'active' | 'inactive';
 

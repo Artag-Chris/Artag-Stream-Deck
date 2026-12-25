@@ -124,7 +124,8 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
     windowControl,
     fileSystem,
     screenshotPort,
-    remoteDesktopPort
+    remoteDesktopPort,
+    () => (gatewayRef ? gatewayRef.getClientCount() > 0 : false)
   );
   modules.push(systemModule);
 

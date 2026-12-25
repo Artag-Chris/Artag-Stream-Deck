@@ -1,0 +1,778 @@
+/* ── Devices Module (Responsive Portrait & Landscape) ─────────────── */
+.devices-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 10px 12px 0;
+  gap: 10px;
+}
+
+.dev-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.dev-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: inherit;
+  border-radius: 10px;
+  padding: 8px 12px;
+  min-height: 40px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.dev-back-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+.dev-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+.dev-title-text {
+  min-width: 0;
+}
+
+.dev-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: rgba(6, 182, 212, 0.18);
+  color: #22d3ee;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.dev-badge svg {
+  width: 19px;
+  height: 19px;
+}
+
+.dev-title {
+  margin: 0;
+  font-size: 1.08rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dev-subtitle,
+.dev-muted {
+  margin: 2px 0 0;
+  font-size: 0.76rem;
+  opacity: 0.72;
+}
+
+.dev-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.dev-icon-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: inherit;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.dev-icon-btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+.dev-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.dev-filter-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dev-filter-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: inherit;
+  border-radius: 999px;
+  padding: 6px 12px;
+  min-height: 34px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dev-filter-btn.active {
+  background: rgba(6, 182, 212, 0.22);
+  border-color: rgba(6, 182, 212, 0.55);
+  color: #67e8f9;
+}
+
+.dev-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dev-mini-btn {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: inherit;
+  border-radius: 8px;
+  padding: 5px 10px;
+  min-height: 32px;
+  font-size: 0.72rem;
+  opacity: 0.85;
+  cursor: pointer;
+}
+
+/* Main scroll area — works cleanly in portrait & landscape on Android WebView */
+.dev-scroll-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  overscroll-behavior-y: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 2px 2px 28px;
+}
+
+.dev-handoff-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  font-size: 0.8rem;
+}
+
+.dev-handoff-banner strong {
+  display: block;
+  margin-bottom: 4px;
+  color: #7dd3fc;
+}
+
+.dev-handoff-banner p {
+  margin: 0;
+  line-height: 1.35;
+  opacity: 0.92;
+}
+
+.dev-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dev-alert-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 0.82rem;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.dev-alert-item.critical {
+  border-color: rgba(239, 68, 68, 0.5);
+  background: rgba(239, 68, 68, 0.14);
+}
+
+.dev-alert-dismiss {
+  background: transparent;
+  border: none;
+  color: inherit;
+  opacity: 0.75;
+  cursor: pointer;
+  padding: 4px;
+}
+
+.dev-alert-dismiss svg {
+  width: 15px;
+  height: 15px;
+}
+
+.dev-error {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  font-size: 0.82rem;
+}
+
+.dev-hosts-list {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  align-items: start;
+}
+
+.dev-host-card,
+.dev-inspect-card {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 16px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.dev-host-toggle {
+  width: 100%;
+  background: transparent;
+  border: none;
+  color: inherit;
+  padding: 13px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dev-host-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.dev-host-meta {
+  min-width: 0;
+}
+
+.dev-host-title h2,
+.dev-inspect-head h3 {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dev-chevron {
+  display: inline-block;
+  font-size: 0.9rem;
+  opacity: 0.7;
+  transition: transform 0.16s ease;
+  flex-shrink: 0;
+}
+
+.dev-chevron.open {
+  transform: rotate(90deg);
+}
+
+.dev-host-icon {
+  font-size: 1.3rem;
+  flex-shrink: 0;
+}
+
+.dev-online-pill {
+  font-size: 0.7rem;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.dev-online-pill.on {
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+}
+
+.dev-online-pill.off {
+  background: rgba(148, 163, 184, 0.18);
+  color: #cbd5e1;
+}
+
+.dev-host-body {
+  padding: 0 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.dev-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+}
+
+.dev-group-toggle {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  color: inherit;
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dev-group-title {
+  flex: 1;
+  text-align: left;
+}
+
+.dev-group-count {
+  font-size: 0.7rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-weight: 700;
+}
+
+.dev-group-count.on {
+  background: rgba(16, 185, 129, 0.2);
+  color: #34d399;
+}
+
+.dev-group-count.off {
+  background: rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+}
+
+.dev-peripherals {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dev-item {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.dev-item.is-inactive {
+  opacity: 0.68;
+}
+
+.dev-item-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.dev-cat-icon {
+  font-size: 1.2rem;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.dev-item-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.dev-item-name {
+  font-size: 0.88rem;
+  font-weight: 600;
+  display: block;
+  word-break: break-word;
+}
+
+.dev-item-tags {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 5px;
+}
+
+.dev-tag {
+  font-size: 0.66rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.dev-tag.status-on {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+
+.dev-tag.status-off {
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+}
+
+.dev-tag.transport-bluetooth,
+.dev-tag.transport-ble {
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+}
+
+.dev-tag.transport-dongle_24g {
+  background: rgba(168, 85, 247, 0.18);
+  color: #d8b4fe;
+}
+
+.dev-tag.storage {
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+}
+
+.dev-tag.mono {
+  font-family: monospace;
+  opacity: 0.8;
+}
+
+.dev-item-right {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dev-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dev-batt {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.dev-batt-bar {
+  width: 44px;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.dev-batt-bar span {
+  display: block;
+  height: 100%;
+  background: #34d399;
+}
+
+.dev-batt.low .dev-batt-bar span {
+  background: #fbbf24;
+}
+
+.dev-batt.critical .dev-batt-bar span {
+  background: #f87171;
+}
+
+.dev-batt.charging .dev-batt-bar span {
+  background: #38bdf8;
+}
+
+.dev-batt-pct {
+  font-size: 0.78rem;
+  font-weight: 600;
+  min-width: 32px;
+  text-align: right;
+}
+
+.dev-batt-muted {
+  font-size: 0.74rem;
+  opacity: 0.65;
+}
+
+.dev-handoff-btn {
+  background: rgba(56, 189, 248, 0.15);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  color: #7dd3fc;
+  border-radius: 8px;
+  padding: 6px 10px;
+  min-height: 32px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dev-inspect-btn {
+  background: rgba(6, 182, 212, 0.14);
+  border: 1px solid rgba(6, 182, 212, 0.32);
+  color: #67e8f9;
+  border-radius: 8px;
+  padding: 6px 10px;
+  min-height: 32px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dev-inspect-card {
+  padding: 13px 14px;
+  gap: 10px;
+}
+
+.dev-inspect-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.dev-inspect-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+}
+
+.dev-kv {
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.78rem;
+}
+
+.dev-kv span {
+  opacity: 0.65;
+  font-size: 0.68rem;
+}
+
+.dev-storage-note {
+  font-size: 0.78rem;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.dev-storage-note.has-storage {
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.dev-raw-props {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+  font-size: 0.72rem;
+  font-family: monospace;
+}
+
+.dev-raw-row {
+  display: flex;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.2);
+}
+
+.dev-raw-key {
+  opacity: 0.7;
+  min-width: 110px;
+}
+
+.dev-raw-val {
+  word-break: break-all;
+}
+
+.dev-empty,
+.dev-empty-host {
+  padding: 14px;
+  text-align: center;
+  opacity: 0.7;
+  font-size: 0.82rem;
+}
+
+/* Landscape / wider screens: 2-column host cards */
+@media (min-width: 780px) and (orientation: landscape) {
+  .devices-view {
+    padding: 12px 18px 0;
+  }
+
+  .dev-hosts-list {
+    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  }
+}
+
+/* Portrait compact phones & tablets */
+@media (max-width: 520px) {
+  .dev-back-btn span {
+    display: none;
+  }
+
+  .dev-toolbar-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+.dev-handoff-banner.tone-ok {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.45);
+}
+.dev-handoff-banner.tone-ok strong {
+  color: #6ee7b7;
+}
+.dev-handoff-banner.tone-warn {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.45);
+}
+.dev-handoff-banner.tone-warn strong {
+  color: #fcd34d;
+}
+
+.dev-connect-btn {
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.42);
+  color: #6ee7b7;
+  border-radius: 8px;
+  padding: 6px 10px;
+  min-height: 32px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dev-retry-btn {
+  margin-top: 8px;
+}
+
+/* Target host picker modal for multi-device handoff */
+.dev-picker-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 23, 0.72);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 1200;
+}
+
+.dev-picker-sheet {
+  width: 100%;
+  max-width: 420px;
+  background: #0f172a;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 18px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+}
+
+.dev-picker-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.dev-picker-head h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.dev-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 55vh;
+  overflow-y: auto;
+}
+
+.dev-picker-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dev-picker-option:active {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.dev-picker-icon {
+  font-size: 1.4rem;
+}
+
+.dev-picker-meta {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.dev-picker-meta strong {
+  font-size: 0.92rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
