@@ -1,7 +1,6 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { execFileSync } from 'child_process';
 import type {
   AgentHarnessConfigField,
   AgentHarnessConfigValue,
@@ -12,6 +11,7 @@ import type {
   HarnessConfigSnapshot,
   HarnessConfigUpdateResult,
 } from '../../../../domain/ports/out/HarnessConfigPort.js';
+import { writeSecretJsonAtomic } from '../../../utils/secureFile.js';
 
 type ConfigValues = Record<string, AgentHarnessConfigValue>;
 
@@ -213,30 +213,15 @@ function readJsonFile<T>(filePath: string, fallback: T): T {
 }
 
 function writeJsonFile(filePath: string, data: unknown, secret = false): void {
+  if (secret) {
+    writeSecretJsonAtomic(filePath, data);
+    return;
+  }
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
   const tmp = `${filePath}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: secret ? 0o600 : 0o644 });
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o644 });
   fs.renameSync(tmp, filePath);
-  if (secret) {
-    try {
-      fs.chmodSync(filePath, 0o600);
-    } catch {
-      // ignore on filesystems without POSIX permissions
-    }
-    if (process.platform === 'win32') {
-      try {
-        const user = process.env.USERNAME || os.userInfo().username;
-        execFileSync(
-          'icacls',
-          [filePath, '/inheritance:r', '/grant:r', `${user}:F`],
-          { stdio: 'ignore', timeout: 3000 }
-        );
-      } catch {
-        // best effort: never block saving local configuration
-      }
-    }
-  }
 }
 
 export interface LocalHarnessConfigOptions {

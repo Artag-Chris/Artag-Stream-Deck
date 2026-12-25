@@ -13,8 +13,12 @@ import type { WindowControlPort } from '../../../domain/ports/out/WindowControlP
 import type {
   AgentHarnessPort,
   AgentHarnessEvent,
-  AgentRequestAnswer,
 } from '../../../domain/ports/out/AgentHarnessPort.js';
+import {
+  extractRequestId,
+  formatRequestAnswerMessage,
+  resolveRequestAnswer,
+} from './harnessRequestActions.js';
 import type { HarnessConfigPort } from '../../../domain/ports/out/HarnessConfigPort.js';
 import type { AgentAnnotationsPort } from '../../../domain/ports/out/AgentAnnotationsPort.js';
 import {
@@ -958,14 +962,7 @@ export class HarnessModule implements DeckModulePort {
   }
 
   private async actionRespondRequest(payload: Record<string, unknown>): Promise<ActionResult> {
-    const requestId =
-      typeof payload.requestId === 'string' && payload.requestId.trim()
-        ? payload.requestId.trim()
-        : typeof payload.promptId === 'string' && payload.promptId.trim()
-          ? payload.promptId.trim()
-          : typeof payload.id === 'string' && payload.id.trim()
-            ? payload.id.trim()
-            : '';
+    const requestId = extractRequestId(payload);
     if (!requestId) return { ok: false, error: 'Falta ID de solicitud' };
 
     const found = this.findRequest(requestId, payload.harnessId);
@@ -987,30 +984,7 @@ export class HarnessModule implements DeckModulePort {
       return { ok: false, error: `${adapter.name} no permite responder solicitudes` };
     }
 
-    const validKinds = new Set(['approve', 'deny', 'choice', 'focus_pc', 'always', 'reject']);
-    const kindRaw = typeof payload.kind === 'string' ? payload.kind : '';
-    let kind: AgentRequestOption['kind'] | undefined = validKinds.has(kindRaw)
-      ? (kindRaw as AgentRequestOption['kind'])
-      : undefined;
-    let value = typeof payload.value === 'string' ? payload.value : undefined;
-    const optionId = typeof payload.optionId === 'string' ? payload.optionId : undefined;
-    let fieldKey = typeof payload.fieldKey === 'string' ? payload.fieldKey : undefined;
-    const multi = payload.multi === true;
-
-    if (!kind) {
-      const option = request.options?.find(
-        (o) =>
-          (optionId && o.id === optionId) ||
-          (value !== undefined && o.value === value && (!fieldKey || o.fieldKey === fieldKey))
-      );
-      kind = option?.kind ?? (request.kind === 'question' ? 'choice' : 'approve');
-      if (option) {
-        if (value === undefined) value = option.value;
-        if (!fieldKey) fieldKey = option.fieldKey;
-      }
-    }
-
-    const answer: AgentRequestAnswer = { kind, value, optionId, fieldKey, multi };
+    const answer = resolveRequestAnswer(request, payload);
     runtime.handlingRequestIds.add(requestId);
     try {
       await adapter.respondRequest(request, answer);
@@ -1029,28 +1003,11 @@ export class HarnessModule implements DeckModulePort {
     this.publish();
 
     this.quickPoll(runtime, 600);
-    const message =
-      kind === 'approve'
-        ? `Comando aprobado en ${adapter.name}`
-        : kind === 'always'
-          ? `Permiso concedido siempre en ${adapter.name}`
-          : kind === 'deny' || kind === 'reject'
-            ? `Comando rechazado en ${adapter.name}`
-            : kind === 'choice'
-              ? `Opción enviada a ${adapter.name}`
-              : `Ventana de ${adapter.name} enfocada`;
-    return { ok: true, message };
+    return { ok: true, message: formatRequestAnswerMessage(answer.kind, adapter.name) };
   }
 
   private actionDismissRequest(payload: Record<string, unknown>): ActionResult {
-    const requestId =
-      typeof payload.requestId === 'string' && payload.requestId.trim()
-        ? payload.requestId.trim()
-        : typeof payload.promptId === 'string' && payload.promptId.trim()
-          ? payload.promptId.trim()
-          : typeof payload.id === 'string' && payload.id.trim()
-            ? payload.id.trim()
-            : '';
+    const requestId = extractRequestId(payload);
     if (!requestId) return { ok: false, error: 'Falta ID de solicitud' };
     const found = this.findRequest(requestId, payload.harnessId);
     if (!found) {
