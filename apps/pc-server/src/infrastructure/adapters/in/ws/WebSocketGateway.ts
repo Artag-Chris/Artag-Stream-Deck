@@ -85,6 +85,7 @@ function timingSafeEqualStr(a: string, b: string): boolean {
 
 const WS_SUBPROTOCOL = 'artag-deck';
 const WS_TOKEN_PROTOCOL_PREFIX = 'artag.token.';
+const MAX_WS_SUBPROTOCOL_TOKEN_LEN = 512;
 
 function extractSubprotocolToken(req: http.IncomingMessage): string {
   const raw = req.headers['sec-websocket-protocol'];
@@ -93,7 +94,13 @@ function extractSubprotocolToken(req: http.IncomingMessage): string {
   for (const part of header.split(',')) {
     const trimmed = part.trim();
     if (trimmed.startsWith(WS_TOKEN_PROTOCOL_PREFIX)) {
-      return decodeURIComponent(trimmed.slice(WS_TOKEN_PROTOCOL_PREFIX.length)).trim();
+      const encoded = trimmed.slice(WS_TOKEN_PROTOCOL_PREFIX.length);
+      if (!encoded || encoded.length > MAX_WS_SUBPROTOCOL_TOKEN_LEN) return '';
+      try {
+        return decodeURIComponent(encoded).trim();
+      } catch {
+        return '';
+      }
     }
   }
   return '';
@@ -145,6 +152,7 @@ export class WebSocketGateway {
   private readonly clients = new Set<WebSocket>();
   private readonly aliveClients = new WeakMap<WebSocket, boolean>();
   private readonly clientRoles = new WeakMap<WebSocket, DeviceRole>();
+  private readonly clientDeviceIds = new WeakMap<WebSocket, string>();
   private readonly clientRates = new WeakMap<WebSocket, { windowStart: number; count: number }>();
   private readonly bridgeToken = (process.env.ARTAG_BRIDGE_TOKEN || '').trim();
   private telemetryTimer: ReturnType<typeof setInterval> | null = null;
@@ -433,19 +441,19 @@ export class WebSocketGateway {
       return;
     }
 
-    // Generar nuevo código de emparejamiento (solo loopback validado o admin)
+    // Generar nuevo código de emparejamiento (solo loopback validado o admin; default: control)
     if (req.method === 'POST' && urlPath === '/api/pair/code') {
       if (origin && !ALLOWED_ORIGINS.has(origin)) {
         this.sendJson(res, 403, { ok: false, error: 'Origen no permitido' });
         return;
       }
       if (!this.requireHttpRole(req, res, parsedUrl, 'admin')) return;
-      let role: DeviceRole = 'admin';
+      let role: DeviceRole = 'control';
       try {
         const body = await readJsonBody(req);
         if (body.role !== undefined) role = normalizeDeviceRole(body.role, 'control');
       } catch {
-        // default to admin if body is empty
+        // default to least-privilege control if body is empty
       }
       const info = this.auth.createPairingCode(undefined, role);
       if (process.stdout.isTTY) {
@@ -457,7 +465,7 @@ export class WebSocketGateway {
       return;
     }
 
-    // Cambiar rol de un dispositivo vinculado (solo admin)
+    // Cambiar rol de un dispositivo vinculado (solo admin, aplica en vivo a sockets abiertos)
     if (req.method === 'POST' && /^\/api\/devices\/[^/]+\/role$/.test(urlPath)) {
       if (!this.requireHttpRole(req, res, parsedUrl, 'admin')) return;
       const deviceId = decodeURIComponent(
@@ -474,6 +482,7 @@ export class WebSocketGateway {
           return;
         }
         const ok = this.auth.setDeviceRole(deviceId, body.role);
+        if (ok) this.updateDeviceSocketsRole(deviceId, body.role);
         this.sendJson(res, ok ? 200 : 404, { ok, role: body.role });
       } catch (err) {
         this.sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : 'Solicitud inválida' });
@@ -498,11 +507,12 @@ export class WebSocketGateway {
       return;
     }
 
-    // Revocar dispositivo vinculado (solo admin)
+    // Revocar dispositivo vinculado (solo admin, cierra sockets abiertos del dispositivo)
     if (req.method === 'DELETE' && urlPath.startsWith('/api/devices/')) {
       if (!this.requireHttpRole(req, res, parsedUrl, 'admin')) return;
       const deviceId = decodeURIComponent(urlPath.slice('/api/devices/'.length));
       const revoked = this.auth.revokeDevice(deviceId);
+      if (revoked) this.disconnectDeviceSockets(deviceId);
       this.sendJson(res, revoked ? 200 : 404, { ok: revoked });
       return;
     }
@@ -608,12 +618,9 @@ export class WebSocketGateway {
       return;
     }
 
-    // Capturas de pantalla del PC: lista y descarga autenticada para vista previa en el dispositivo
+    // Capturas de pantalla del PC: lista y descarga autenticada (requiere rol control)
     if (req.method === 'GET' && urlPath === '/api/screenshots') {
-      if (!this.isHttpAuthorized(req, parsedUrl)) {
-        this.sendJson(res, 401, { ok: false, error: 'No autorizado' });
-        return;
-      }
+      if (!this.requireHttpRole(req, res, parsedUrl, 'control')) return;
       if (!this.screenshotPort) {
         this.sendJson(res, 404, { ok: false, error: 'Capturas no disponibles' });
         return;
@@ -624,10 +631,7 @@ export class WebSocketGateway {
     }
 
     if (req.method === 'GET' && urlPath.startsWith('/api/screenshots/')) {
-      if (!this.isHttpAuthorized(req, parsedUrl)) {
-        this.sendJson(res, 401, { ok: false, error: 'No autorizado' });
-        return;
-      }
+      if (!this.requireHttpRole(req, res, parsedUrl, 'control')) return;
       if (!this.screenshotPort) {
         this.sendJson(res, 404, { ok: false, error: 'Capturas no disponibles' });
         return;
@@ -692,10 +696,36 @@ export class WebSocketGateway {
     res.end(JSON.stringify(body));
   }
 
+  private disconnectDeviceSockets(deviceId: string): void {
+    for (const ws of this.clients) {
+      if (this.clientDeviceIds.get(ws) === deviceId) {
+        this.clients.delete(ws);
+        try {
+          ws.close(4001, 'Dispositivo revocado');
+        } catch {
+          try {
+            ws.terminate();
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+  }
+
+  private updateDeviceSocketsRole(deviceId: string, role: DeviceRole): void {
+    for (const ws of this.clients) {
+      if (this.clientDeviceIds.get(ws) === deviceId) {
+        this.clientRoles.set(ws, role);
+      }
+    }
+  }
+
   private handleClientConnection(ws: WebSocket, device: PairedDevice | null): void {
     this.clients.add(ws);
     this.aliveClients.set(ws, true);
-    this.clientRoles.set(ws, device ? normalizeDeviceRole(device.role, 'admin') : 'admin');
+    this.clientRoles.set(ws, device ? normalizeDeviceRole(device.role, 'control') : 'admin');
+    if (device?.id) this.clientDeviceIds.set(ws, device.id);
     const label = device ? device.name : 'dev-unauthenticated';
     console.log(`[Client] Dispositivo conectado: ${label} (activos: ${this.clients.size})`);
 

@@ -220,6 +220,29 @@ test('WebSocketGateway: blocks non-extension origins on /ws/bridge and validates
     });
     assert.equal(protoWs.ok, true);
     assert.equal(protoWs.protocol, 'artag-deck');
+
+    const malformedProto = await new Promise<{ ok: boolean; status?: number }>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/client`, [
+        'artag-deck',
+        'artag.token.%',
+      ]);
+      ws.once('open', () => {
+        ws.close();
+        resolve({ ok: true });
+      });
+      ws.once('unexpected-response', (_req, res) => {
+        resolve({ ok: false, status: res.statusCode });
+      });
+      ws.once('error', () => resolve({ ok: false }));
+    });
+    assert.equal(malformedProto.ok, false);
+    assert.equal(malformedProto.status, 401);
+
+    const viewerScreenshots = await httpRequest(port, 'GET', '/api/screenshots', {
+      Host: 'evil.example',
+      Authorization: 'Bearer viewer-token',
+    });
+    assert.equal(viewerScreenshots.status, 403);
   } finally {
     gateway.stop();
   }

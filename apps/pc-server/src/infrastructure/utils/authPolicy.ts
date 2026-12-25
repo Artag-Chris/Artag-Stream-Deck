@@ -6,7 +6,7 @@ const ROLE_LEVEL: Record<DeviceRole, number> = {
   admin: 3,
 };
 
-export function normalizeDeviceRole(value: unknown, fallback: DeviceRole = 'admin'): DeviceRole {
+export function normalizeDeviceRole(value: unknown, fallback: DeviceRole = 'control'): DeviceRole {
   if (value === 'admin' || value === 'control' || value === 'viewer') return value;
   return fallback;
 }
@@ -15,36 +15,74 @@ export function hasRequiredRole(role: DeviceRole, required: DeviceRole): boolean
   return (ROLE_LEVEL[role] ?? 0) >= (ROLE_LEVEL[required] ?? 99);
 }
 
-const ADMIN_ONLY_ACTIONS = new Set([
-  'system:shutdown',
-  'system:restart',
-  'system:sleep',
-  'system:hibernate',
-  'system:sign_out',
+export const ADMIN_ONLY_ACTIONS = new Set([
+  'system:shutdown_pc',
+  'system:restart_pc',
+  'system:sleep_pc',
+  'system:lock_pc',
+  'system:schedule_shutdown',
+  'system:cancel_shutdown',
+  'system:open_terminal',
+  'system:empty_recycle_bin',
+  'system:restart_sunshine',
+  'system:fs_delete',
+  'system:fs_copy',
+  'system:fs_move',
+  'system:fs_mkdir',
+  'system:fs_rename',
+  'system:fs_open_on_pc',
+  'agents:update_harness_config',
+  'agents:respond_pending_request',
+  'agents:respond_pending_prompt',
+  'antigravity:update_harness_config',
+  'antigravity:respond_pending_request',
+  'antigravity:respond_pending_prompt',
   'devices:remove_host',
   'devices:set_thresholds',
-  'agents:update_config',
-  'cameras:configure_relay',
+  'devices:disconnect_device',
+  'devices:set_device_override',
   'share:delete_file',
   'share:pair',
   'share:create_pair_code',
+  'share:open_item',
+  'cameras:configure_relay',
+  'cameras:delete_camera',
+  'macros:run_macro',
+  'macros:save_macro',
+  'macros:delete_macro',
+  'macros:reorder_macros',
+  'steam:install_mods',
+  'steam:uninstall_mod',
+  'recomp:install_mods',
+  'recomp:uninstall_mod',
 ]);
 
-const VIEWER_ALLOWED_ACTION_NAMES = new Set([
-  'refresh',
-  'scan',
-  'list',
-  'get_state',
-  'select_conversation',
-  'select_tab',
-  'select_host',
-  'select_profile',
-  'fs_list',
+export const VIEWER_ALLOWED_ACTIONS = new Set([
+  'youtube:refresh',
+  'youtube:select_tab',
+  'steam:refresh_library',
+  'steam:refresh_friends',
+  'recomp:refresh_library',
+  'system:refresh_hardware',
+  'agents:refresh',
+  'agents:select_conversation',
+  'agents:select_harness',
+  'agents:get_harness_config',
+  'antigravity:refresh',
+  'antigravity:select_conversation',
+  'antigravity:select_harness',
+  'antigravity:get_harness_config',
+  'devices:refresh',
+  'share:refresh',
+  'share:list_files',
+  'cameras:refresh',
+  'macros:refresh',
+  'obs:refresh',
 ]);
 
 export function requiredRoleForAction(moduleId: string, action: string): DeviceRole {
   const key = `${moduleId}:${action}`;
   if (ADMIN_ONLY_ACTIONS.has(key)) return 'admin';
-  if (VIEWER_ALLOWED_ACTION_NAMES.has(action)) return 'viewer';
+  if (VIEWER_ALLOWED_ACTIONS.has(key)) return 'viewer';
   return 'control';
 }
