@@ -121,31 +121,6 @@
   flex-shrink: 0;
 }
 
-.st-tab {
-  flex: 1;
-  min-width: 0;
-  background: var(--surface-2);
-  color: var(--muted);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: clamp(6px, 1dvh, 9px) clamp(6px, 1vw, 10px);
-  font-size: clamp(0.7rem, 1.2vw, 0.84rem);
-  font-weight: 700;
-  cursor: pointer;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: all 0.15s ease;
-}
-.st-tab.active {
-  background: rgba(27, 159, 255, 0.18);
-  color: #e0f2fe;
-  border-color: rgba(27, 159, 255, 0.55);
-}
-.st-tab:active {
-  transform: scale(0.96);
-}
-
 .steam-filter-bar {
   display: flex;
   align-items: center;
@@ -726,20 +701,30 @@
 
   .steam-deck-grid,
   .recomp-deck-grid {
+    flex: 0 0 auto;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     grid-template-rows: none;
-    grid-auto-rows: minmax(clamp(56px, 8dvh, 76px), auto);
-    gap: clamp(5px, 1.4vw, 8px);
+    grid-auto-rows: auto;
+    gap: clamp(6px, 1.4vw, 9px);
   }
 
   .steam-deck-grid .deck-key,
   .recomp-deck-grid .deck-key {
-    padding: clamp(6px, 1dvh, 9px) 4px;
+    min-height: clamp(58px, 7.2dvh, 74px);
+    padding: clamp(8px, 1.1dvh, 11px) 6px;
+    gap: 5px;
+    border-radius: 13px;
+  }
+
+  .steam-deck-grid .key-icon,
+  .recomp-deck-grid .key-icon {
+    width: clamp(20px, 3vw, 26px);
+    height: clamp(20px, 3vw, 26px);
   }
 
   .steam-deck-grid .key-label,
   .recomp-deck-grid .key-label {
-    font-size: clamp(0.64rem, 2.2vw, 0.78rem);
+    font-size: clamp(0.68rem, 1.7vw, 0.8rem);
     line-height: 1.15;
     text-align: center;
   }
@@ -807,6 +792,36 @@
   .steam-tabs-row .st-tab {
     font-size: clamp(0.66rem, 2.7vw, 0.76rem);
     padding: 6px 4px;
+  }
+
+  .steam-deck-grid,
+  .recomp-deck-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .steam-deck-grid .deck-key,
+  .recomp-deck-grid .deck-key {
+    flex-direction: row;
+    justify-content: center;
+    min-height: clamp(44px, 5.8dvh, 52px);
+    padding: 6px 8px;
+    gap: 7px;
+    border-radius: 12px;
+  }
+
+  .steam-deck-grid .key-icon,
+  .recomp-deck-grid .key-icon {
+    width: 18px;
+    height: 18px;
+  }
+
+  .steam-deck-grid .key-label,
+  .recomp-deck-grid .key-label {
+    font-size: clamp(0.72rem, 3vw, 0.8rem);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
 

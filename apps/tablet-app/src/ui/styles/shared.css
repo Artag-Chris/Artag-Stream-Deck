@@ -362,6 +362,82 @@
   text-align: center;
 }
 
+/* Shared tab button used by Steam, RecompLauncher and System */
+.st-tab {
+  flex: 1;
+  min-width: 0;
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: clamp(6px, 1dvh, 9px) clamp(6px, 1vw, 10px);
+  font-size: clamp(0.7rem, 1.2vw, 0.84rem);
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: all 0.15s ease;
+}
+.st-tab.active {
+  background: rgba(27, 159, 255, 0.18);
+  color: #e0f2fe;
+  border-color: rgba(27, 159, 255, 0.55);
+}
+.st-tab:active {
+  transform: scale(0.96);
+}
+
+/* Shared volume card used by YouTube and System */
+.yt-volume-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: clamp(12px, 1.6dvw, 18px);
+  padding: clamp(8px, 1.3dvh, 12px) clamp(10px, 1.5dvw, 16px);
+  display: flex;
+  flex-direction: column;
+  gap: clamp(5px, 0.9dvh, 8px);
+  flex-shrink: 0;
+}
+
+.vol-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: clamp(0.74rem, 1.15dvw, 0.84rem);
+  color: var(--muted);
+}
+.vol-header strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.vol-controls {
+  display: flex;
+  align-items: center;
+  gap: clamp(6px, 1.1dvw, 12px);
+}
+
+.vol-step-btn {
+  width: clamp(36px, 4.6dvw, 46px);
+  height: clamp(36px, 4.6dvw, 46px);
+  border-radius: clamp(10px, 1.3dvw, 13px);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.vol-step-btn svg {
+  width: clamp(18px, 2.2dvw, 22px);
+  height: clamp(18px, 2.2dvw, 22px);
+}
+.vol-step-btn:active {
+  transform: scale(0.92);
+}
+
 /* Phone portrait: keep topbars compact and prevent horizontal overflow */
 @media (max-width: 600px) and (orientation: portrait) {
   .yt-subbar {
