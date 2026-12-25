@@ -11,6 +11,7 @@ import type {
 } from '@artag/contracts';
 import type { AppStore } from '../../../application/AppStore';
 import { ICONS } from '../../icons';
+import '../../styles/agents.css';
 
 type AgTab = 'all' | 'running' | 'pinned' | 'archived';
 

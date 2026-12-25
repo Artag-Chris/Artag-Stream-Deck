@@ -1,0 +1,594 @@
+/* ===== Share Hub Module (vw/dvh responsive, single smooth scroll) ===== */
+.share-view {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(8px, 1.4dvh, 14px);
+  width: 100%;
+  flex: 0 0 auto;
+  min-height: 100%;
+  padding-bottom: clamp(16px, 3dvh, 28px);
+  touch-action: pan-y;
+}
+
+.share-badge {
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.35), rgba(56, 189, 248, 0.22));
+  border-color: rgba(56, 189, 248, 0.6);
+  color: #bae6fd;
+}
+
+.share-layout {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: clamp(8px, 1.4vw, 14px);
+  align-items: start;
+}
+
+.share-col {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(8px, 1.4dvh, 14px);
+  min-width: 0;
+}
+
+.share-card {
+  background: rgba(17, 24, 39, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: clamp(12px, 1.8vw, 16px);
+  padding: clamp(10px, 1.6dvh, 14px) clamp(10px, 1.6vw, 14px);
+  display: flex;
+  flex-direction: column;
+  gap: clamp(8px, 1.2dvh, 11px);
+  min-width: 0;
+}
+
+.share-help {
+  margin: 0;
+  font-size: clamp(0.72rem, 1.4vw, 0.84rem);
+  color: rgba(255, 255, 255, 0.68);
+}
+
+.share-pair-grid {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr auto;
+  gap: clamp(6px, 1.2vw, 10px);
+}
+
+.share-input,
+.share-textarea {
+  width: 100%;
+  min-width: 0;
+  border-radius: clamp(9px, 1.4vw, 12px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 23, 42, 0.85);
+  color: #f8fafc;
+  padding: clamp(8px, 1.2dvh, 11px) clamp(10px, 1.5vw, 13px);
+  font-size: clamp(0.78rem, 1.5vw, 0.9rem);
+  font-family: inherit;
+  user-select: text;
+}
+
+.share-textarea {
+  resize: vertical;
+  min-height: clamp(64px, 11dvh, 110px);
+}
+
+.share-targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: clamp(5px, 1vw, 8px);
+}
+
+.share-target-pill {
+  padding: clamp(5px, 0.9dvh, 8px) clamp(9px, 1.6vw, 12px);
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(30, 41, 59, 0.65);
+  color: #cbd5e1;
+  font-size: clamp(0.7rem, 1.3vw, 0.82rem);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.share-target-pill.active {
+  background: rgba(14, 165, 233, 0.3);
+  border-color: rgba(56, 189, 248, 0.8);
+  color: #f0f9ff;
+}
+
+.share-send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: clamp(40px, 6dvh, 48px);
+  padding: clamp(8px, 1.2dvh, 11px) clamp(14px, 2vw, 18px);
+  border-radius: clamp(10px, 1.5vw, 12px);
+  border: 1px solid rgba(56, 189, 248, 0.7);
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.45), rgba(2, 132, 199, 0.4));
+  color: #ffffff;
+  font-size: clamp(0.8rem, 1.5vw, 0.92rem);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.share-send-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.share-devices-list,
+.share-inbox-list {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(6px, 1dvh, 9px);
+}
+
+.share-device-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: clamp(8px, 1.2dvh, 11px) clamp(10px, 1.5vw, 12px);
+  border-radius: 12px;
+  background: rgba(30, 41, 59, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.share-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: rgba(148, 163, 184, 0.5);
+  flex-shrink: 0;
+}
+
+.share-dot.online {
+  background: #22c55e;
+  box-shadow: 0 0 8px #22c55e;
+}
+
+.share-device-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.share-device-meta strong {
+  font-size: clamp(0.78rem, 1.5vw, 0.88rem);
+}
+
+.share-device-meta span {
+  font-size: clamp(0.66rem, 1.2vw, 0.76rem);
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.share-device-state {
+  font-size: clamp(0.64rem, 1.1vw, 0.74rem);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+
+.share-item-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: clamp(9px, 1.3dvh, 12px) clamp(10px, 1.5vw, 13px);
+  border-radius: 12px;
+  background: rgba(30, 41, 59, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.share-item-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: clamp(0.65rem, 1.2vw, 0.74rem);
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.share-item-title {
+  font-size: clamp(0.8rem, 1.5vw, 0.9rem);
+  color: #f8fafc;
+}
+
+.share-item-body {
+  font-size: clamp(0.76rem, 1.4vw, 0.86rem);
+  color: #e2e8f0;
+  word-break: break-word;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.share-item-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.share-mini-btn {
+  padding: clamp(5px, 0.8dvh, 7px) clamp(9px, 1.6vw, 12px);
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 23, 42, 0.75);
+  color: #e2e8f0;
+  font-size: clamp(0.7rem, 1.3vw, 0.78rem);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.share-mini-btn.primary {
+  background: rgba(14, 165, 233, 0.25);
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #bae6fd;
+}
+
+.share-mini-btn.danger {
+  margin-left: auto;
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+@media (orientation: portrait), (max-width: 820px) {
+  .share-layout,
+  .share-pair-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .share-layout {
+    grid-template-columns: 1fr 1fr;
+  }
+  .share-pair-grid {
+    grid-template-columns: 1.5fr 1fr auto;
+  }
+}
+
+/* ===== Share File Pickers & PC Directory Tree Modal ===== */
+.share-pick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(6px, 1.4vw, 10px);
+}
+
+.share-pick-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: clamp(10px, 1.6dvh, 14px) clamp(10px, 2vw, 14px);
+  border-radius: clamp(10px, 1.6vw, 14px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(30, 41, 59, 0.72);
+  color: #f8fafc;
+  text-align: left;
+  cursor: pointer;
+}
+
+.share-pick-btn.primary {
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.32), rgba(2, 132, 199, 0.25));
+  border-color: rgba(56, 189, 248, 0.7);
+}
+
+.share-pick-icon {
+  font-size: clamp(1.1rem, 2.4vw, 1.35rem);
+}
+
+.share-pick-label {
+  font-size: clamp(0.76rem, 1.5vw, 0.9rem);
+  font-weight: 700;
+}
+
+.share-pick-sub {
+  font-size: clamp(0.64rem, 1.2vw, 0.74rem);
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.share-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(14, 165, 233, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+}
+
+.share-progress-top {
+  display: flex;
+  justify-content: space-between;
+  font-size: clamp(0.7rem, 1.3vw, 0.8rem);
+  color: #e0f2fe;
+}
+
+.share-progress-bar {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.share-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #38bdf8, #0ea5e9);
+  transition: width 0.15s ease;
+}
+
+.share-manual-fold {
+  font-size: clamp(0.7rem, 1.3vw, 0.78rem);
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.share-manual-fold summary {
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+.share-manual-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.share-picker-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  background: rgba(2, 6, 23, 0.78);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(10px, 3vw, 24px);
+}
+
+.share-picker-modal {
+  width: min(640px, 96vw);
+  max-height: 86dvh;
+  background: #0f172a;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 16px;
+  padding: clamp(12px, 2dvh, 16px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.share-picker-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.share-picker-path {
+  flex: 1;
+  min-width: 120px;
+  font-size: clamp(0.68rem, 1.3vw, 0.78rem);
+  color: #93c5fd;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  min-height: 180px;
+  max-height: 60dvh;
+  padding-right: 2px;
+  touch-action: pan-y;
+}
+
+.share-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: clamp(9px, 1.3dvh, 12px) 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(30, 41, 59, 0.65);
+  color: #f8fafc;
+  text-align: left;
+  cursor: pointer;
+}
+
+.share-picker-row.file {
+  border-color: rgba(56, 189, 248, 0.25);
+}
+
+.share-picker-ico {
+  font-size: 1.05rem;
+  flex-shrink: 0;
+}
+
+.share-picker-name {
+  flex: 1;
+  min-width: 0;
+  font-size: clamp(0.76rem, 1.4vw, 0.86rem);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-picker-meta {
+  font-size: clamp(0.66rem, 1.2vw, 0.74rem);
+  color: rgba(255, 255, 255, 0.55);
+  flex-shrink: 0;
+}
+
+/* ===== Clipboard Sync (Share Hub F3) ===== */
+.share-sync-toggle {
+  padding: clamp(4px, 0.7dvh, 6px) clamp(10px, 2vw, 14px);
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  background: rgba(30, 41, 59, 0.75);
+  color: #cbd5e1;
+  font-size: clamp(0.68rem, 1.3vw, 0.78rem);
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.share-sync-toggle.active {
+  background: rgba(16, 185, 129, 0.25);
+  border-color: rgba(52, 211, 153, 0.8);
+  color: #6ee7b7;
+}
+
+.share-clip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.share-clip-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: clamp(180px, 32dvh, 300px);
+  overflow-y: auto;
+  touch-action: pan-y;
+}
+
+.share-clip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(30, 41, 59, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.share-clip-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.share-clip-preview {
+  font-size: clamp(0.72rem, 1.35vw, 0.82rem);
+  color: #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.share-storage-meta {
+  font-size: clamp(0.68rem, 1.3vw, 0.78rem);
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.share-card.warn {
+  border-color: rgba(245, 158, 11, 0.65);
+  background: rgba(120, 53, 15, 0.22);
+}
+
+/* ===== Share Hub Tabs & File Preview Modal ===== */
+.share-list-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(6px, 1.5vw, 10px);
+}
+
+.share-list-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: clamp(8px, 1.2dvh, 11px) clamp(8px, 2vw, 12px);
+  border-radius: clamp(10px, 1.6vw, 12px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(30, 41, 59, 0.6);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: clamp(0.76rem, 2.2vw, 0.88rem);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.share-list-tab.active {
+  background: rgba(14, 165, 233, 0.24);
+  border-color: rgba(56, 189, 248, 0.78);
+  color: #f0f9ff;
+}
+
+.share-preview-modal {
+  width: min(760px, 96vw);
+  max-height: 90dvh;
+}
+
+.share-preview-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-preview-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: clamp(140px, 28dvh, 240px);
+  max-height: 62dvh;
+  overflow: auto;
+  border-radius: 12px;
+  background: rgba(2, 6, 23, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 10px;
+}
+
+.share-preview-img {
+  max-width: 100%;
+  max-height: 58dvh;
+  object-fit: contain;
+  border-radius: 8px;
+}
+
+.share-preview-video {
+  width: 100%;
+  max-height: 58dvh;
+  border-radius: 8px;
+  background: #000;
+}
+
+.share-preview-audio {
+  width: min(460px, 100%);
+}
+
+.share-preview-pdf {
+  width: 100%;
+  height: 54dvh;
+  border: none;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.share-preview-text {
+  width: 100%;
+  max-height: 56dvh;
+  overflow: auto;
+  margin: 0;
+  padding: 10px;
+  font-size: clamp(0.68rem, 1.5vw, 0.78rem);
+  line-height: 1.45;
+  color: #e2e8f0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+

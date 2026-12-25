@@ -6,6 +6,7 @@ import type {
   ModTargetMode,
   ModsState,
 } from '@artag/contracts';
+import '../styles/mods.css';
 import type { AppStore } from '../../application/AppStore';
 
 export type ModsModalModuleId = 'steam' | 'recomp';

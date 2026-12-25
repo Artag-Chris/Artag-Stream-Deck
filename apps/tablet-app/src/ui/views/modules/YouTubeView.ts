@@ -1,6 +1,7 @@
 import type { YouTubeVideoResult } from '@artag/contracts';
 import { getNativeBridge, type AppStore } from '../../../application/AppStore';
 import { ICONS } from '../../icons';
+import '../../styles/youtube.css';
 
 const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{6,20}$/;
 

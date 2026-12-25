@@ -5,6 +5,7 @@ import {
   type DirectShareHubClient,
 } from '../../../infrastructure/DirectShareHubClient';
 import { ICONS } from '../../icons';
+import '../../styles/share.css';
 
 function escapeHtml(text: string): string {
   return text

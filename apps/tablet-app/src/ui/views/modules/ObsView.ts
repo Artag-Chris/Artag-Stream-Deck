@@ -1,6 +1,7 @@
 import type { ObsState } from '@artag/contracts';
 import type { AppStore } from '../../../application/AppStore';
 import { ICONS } from '../../icons';
+import '../../styles/obs.css';
 
 type ObsTab = 'control' | 'audio' | 'transition';
 

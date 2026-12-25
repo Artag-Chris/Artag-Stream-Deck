@@ -1,6 +1,7 @@
 import type { CameraItem, CameraStreamMode } from '@artag/contracts';
 import { buildWolRelayBaseUrl, type AppStore } from '../../../application/AppStore';
 import { ICONS } from '../../icons';
+import '../../styles/cameras.css';
 
 function escapeHtml(text: string): string {
   return text

@@ -1,6 +1,7 @@
 import type { FileEntry, FileRootEntry, ScreenshotInfo } from '@artag/contracts';
 import type { AppStore } from '../../../application/AppStore';
 import { ICONS } from '../../icons';
+import '../../styles/remote-desktop.css';
 
 type SystemTab = 'controls' | 'captures' | 'files' | 'status' | 'hud';
 

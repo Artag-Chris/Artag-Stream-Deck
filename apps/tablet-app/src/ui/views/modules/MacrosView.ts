@@ -1,6 +1,7 @@
 import type { MacroItem, MacroKind } from '@artag/contracts';
 import type { AppStore } from '../../../application/AppStore';
 import { getModuleIcon, ICONS } from '../../icons';
+import '../../styles/macros.css';
 
 interface KindMeta {
   label: string;
