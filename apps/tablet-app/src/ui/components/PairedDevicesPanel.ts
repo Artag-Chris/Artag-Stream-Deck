@@ -3,6 +3,7 @@ import {
   resolveProfileAddress,
   type AppStore,
 } from '../../application/AppStore';
+import '../styles/paired-devices.css';
 
 type DeviceRole = 'admin' | 'control' | 'viewer';
 
@@ -13,6 +14,24 @@ interface PairedDeviceDto {
   createdAt: number;
   lastUsedAt?: number;
 }
+
+const ROLE_META: Record<DeviceRole, { label: string; short: string; desc: string }> = {
+  viewer: {
+    label: 'Solo ver',
+    short: 'Viewer',
+    desc: 'Ver estado y métricas',
+  },
+  control: {
+    label: 'Controlar',
+    short: 'Control',
+    desc: 'YouTube, Steam, audio y apps',
+  },
+  admin: {
+    label: 'Admin',
+    short: 'Admin',
+    desc: 'Todo: energía, terminal y roles',
+  },
+};
 
 function escapeHtml(text: string): string {
   return text
@@ -28,8 +47,23 @@ function authHeaders(token?: string): Record<string, string> {
   return headers;
 }
 
+function formatLastSeen(ts?: number): string {
+  if (!ts) return 'Sin actividad reciente';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'Activo ahora';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `Hace ${diffMin} min`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `Hace ${diffHr} h`;
+  const diffDays = Math.floor(diffHr / 24);
+  return `Hace ${diffDays} d`;
+}
+
 export class PairedDevicesPanel {
   private loading = false;
+  private newCodeRole: DeviceRole = 'control';
+  private generatedCode: { code: string; role: DeviceRole; expiresAt: number } | null = null;
+  private confirmRevokeId: string | null = null;
 
   constructor(
     private readonly container: HTMLElement,
@@ -40,11 +74,11 @@ export class PairedDevicesPanel {
     if (this.loading) return;
     const profile = this.store.getActiveProfile();
     if (!profile) {
-      this.container.innerHTML = '<div class="obs-empty">Selecciona un PC activo primero.</div>';
+      this.container.innerHTML = '<div class="pd-empty">Selecciona un PC activo primero.</div>';
       return;
     }
     this.loading = true;
-    this.container.innerHTML = '<div class="obs-empty">Cargando dispositivos vinculados...</div>';
+    this.container.innerHTML = '<div class="pd-empty">Cargando dispositivos vinculados...</div>';
     const baseUrl = buildHttpBaseUrl(resolveProfileAddress(profile));
     try {
       const res = await fetch(`${baseUrl}/api/devices`, {
@@ -53,97 +87,160 @@ export class PairedDevicesPanel {
       if (!res.ok) {
         const msg =
           res.status === 403
-            ? 'Este dispositivo no tiene permisos de administrador.'
+            ? 'Este dispositivo no tiene permisos de Admin para gestionar roles.'
             : res.status === 401
-              ? 'Vincula este dispositivo primero para gestionar roles.'
-              : `Error HTTP ${res.status}`;
-        this.container.innerHTML = `<div class="obs-empty">${escapeHtml(msg)}</div>`;
+              ? 'Vincula este dispositivo primero para ver los equipos.'
+              : `No se pudo cargar (HTTP ${res.status}).`;
+        this.container.innerHTML = `<div class="pd-empty">${escapeHtml(msg)}</div>`;
         return;
       }
       const data = (await res.json()) as { ok?: boolean; devices?: PairedDeviceDto[] };
       const devices = Array.isArray(data.devices) ? data.devices : [];
       this.render(baseUrl, profile.token, devices);
     } catch {
-      this.container.innerHTML = '<div class="obs-empty">No se pudo contactar al PC.</div>';
+      this.container.innerHTML = '<div class="pd-empty">No se pudo contactar al PC.</div>';
     } finally {
       this.loading = false;
     }
   }
 
   private render(baseUrl: string, token: string | undefined, devices: PairedDeviceDto[]): void {
-    const rowsHtml = devices.length
+    const cardsHtml = devices.length
       ? devices
           .map((d) => {
             const role: DeviceRole =
               d.role === 'admin' || d.role === 'control' || d.role === 'viewer'
                 ? d.role
                 : 'control';
+            const meta = ROLE_META[role];
+            const isConfirming = this.confirmRevokeId === d.id;
             return `
-              <div class="pc-profile-row" data-dev-id="${escapeHtml(d.id)}" style="gap:0.5rem;align-items:center;">
-                <div class="pc-profile-info" style="flex:1;min-width:0;">
-                  <strong>${escapeHtml(d.name)}</strong>
-                  <span style="font-size:0.72rem;opacity:0.7;">${escapeHtml(d.id.slice(0, 8))}</span>
+              <div class="pd-card" data-dev-id="${escapeHtml(d.id)}">
+                <div class="pd-card-top">
+                  <div class="pd-card-meta">
+                    <span class="pd-card-name">${escapeHtml(d.name)}</span>
+                    <span class="pd-card-sub">${escapeHtml(formatLastSeen(d.lastUsedAt))} · ${escapeHtml(meta.desc)}</span>
+                  </div>
+                  <span class="pd-role-badge ${role}">${escapeHtml(meta.label)}</span>
                 </div>
-                <select class="modal-btn" data-role-select="${escapeHtml(d.id)}" style="padding:0.35rem 0.5rem;font-size:0.78rem;">
-                  <option value="viewer"${role === 'viewer' ? ' selected' : ''}>Viewer</option>
-                  <option value="control"${role === 'control' ? ' selected' : ''}>Control</option>
-                  <option value="admin"${role === 'admin' ? ' selected' : ''}>Admin</option>
-                </select>
-                <button type="button" class="modal-btn" data-revoke-id="${escapeHtml(d.id)}" style="padding:0.35rem 0.6rem;font-size:0.78rem;">Revocar</button>
+                <div class="pd-card-controls">
+                  <div class="pd-seg" role="group" aria-label="Rol de ${escapeHtml(d.name)}">
+                    ${(['viewer', 'control', 'admin'] as DeviceRole[])
+                      .map(
+                        (opt) =>
+                          `<button type="button" class="pd-seg-btn ${role === opt ? `active ${opt}` : ''}" data-set-role="${opt}" data-dev="${escapeHtml(d.id)}">${escapeHtml(ROLE_META[opt].short)}</button>`
+                      )
+                      .join('')}
+                  </div>
+                  <button type="button" class="pd-revoke-btn${isConfirming ? ' confirm' : ''}" data-revoke-id="${escapeHtml(d.id)}">
+                    ${isConfirming ? '¿Confirmar?' : 'Revocar'}
+                  </button>
+                </div>
               </div>
             `;
           })
           .join('')
-      : '<div class="obs-empty">No hay dispositivos vinculados todavía.</div>';
+      : '<div class="pd-empty">No hay dispositivos vinculados todavía.</div>';
+
+    const codeValid = this.generatedCode && this.generatedCode.expiresAt > Date.now();
+    const codeBoxHtml = codeValid
+      ? `
+        <div class="pd-code-box">
+          <div class="pd-code-info">
+            <span class="pd-code-label">Código para <strong>${escapeHtml(ROLE_META[this.generatedCode!.role].label)}</strong> · válido 5 min</span>
+            <span class="pd-code-digits">${escapeHtml(this.generatedCode!.code)}</span>
+          </div>
+          <button type="button" class="pd-copy-btn" id="pdCopyCodeBtn">Copiar</button>
+        </div>
+      `
+      : '';
 
     this.container.innerHTML = `
-      <div class="add-pc-row" style="margin-bottom:0.6rem;">
-        <select class="modal-btn" id="newPairRoleSelect" style="flex:1;">
-          <option value="control">Nuevo código: Control</option>
-          <option value="viewer">Nuevo código: Viewer (solo lectura)</option>
-          <option value="admin">Nuevo código: Admin</option>
-        </select>
-        <button type="button" class="modal-btn primary" id="genRolePairCodeBtn">Generar código</button>
+      <div class="pd-root">
+        <div class="pd-section">
+          <div class="pd-section-head">
+            <span class="pd-section-title">Vincular nuevo dispositivo</span>
+          </div>
+          <div class="pd-role-picker">
+            ${(['viewer', 'control', 'admin'] as DeviceRole[])
+              .map(
+                (r) => `
+                  <button type="button" class="pd-role-option ${this.newCodeRole === r ? `selected ${r}` : ''}" data-pick-role="${r}">
+                    <strong>${escapeHtml(ROLE_META[r].label)}</strong>
+                    <span>${escapeHtml(ROLE_META[r].desc)}</span>
+                  </button>
+                `
+              )
+              .join('')}
+          </div>
+          <button type="button" class="modal-btn primary pd-gen-btn" id="genRolePairCodeBtn">
+            Generar código de 6 dígitos
+          </button>
+          ${codeBoxHtml}
+        </div>
+
+        <div class="pd-section">
+          <div class="pd-section-head">
+            <span class="pd-section-title">Equipos vinculados</span>
+            <span class="pd-count-pill">${devices.length}</span>
+          </div>
+          <div class="pd-list">${cardsHtml}</div>
+        </div>
       </div>
-      <div id="newPairCodeResult" style="display:none;margin-bottom:0.6rem;font-size:0.85rem;padding:0.45rem 0.6rem;border-radius:8px;background:rgba(56,189,248,0.12);"></div>
-      <div style="display:flex;flex-direction:column;gap:0.45rem;">${rowsHtml}</div>
     `;
+
+    this.container.querySelectorAll<HTMLButtonElement>('[data-pick-role]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.newCodeRole = (btn.dataset.pickRole || 'control') as DeviceRole;
+        this.render(baseUrl, token, devices);
+      });
+    });
 
     this.container
       .querySelector<HTMLButtonElement>('#genRolePairCodeBtn')
       ?.addEventListener('click', async () => {
-        const roleSelect = this.container.querySelector<HTMLSelectElement>('#newPairRoleSelect');
-        const out = this.container.querySelector<HTMLElement>('#newPairCodeResult');
-        const role = (roleSelect?.value || 'control') as DeviceRole;
         try {
           const res = await fetch(`${baseUrl}/api/pair/code`, {
             method: 'POST',
             headers: authHeaders(token),
-            body: JSON.stringify({ role }),
+            body: JSON.stringify({ role: this.newCodeRole }),
           });
           const data = (await res.json()) as {
             ok?: boolean;
             code?: string;
-            role?: string;
+            role?: DeviceRole;
+            expiresAt?: number;
             error?: string;
           };
           if (!res.ok || !data.ok || !data.code) {
             this.store.showToast(data.error || 'No se pudo generar el código (requiere Admin)', true);
             return;
           }
-          if (out) {
-            out.style.display = 'block';
-            out.innerHTML = `Código (<strong>${escapeHtml(data.role || role)}</strong>): <strong style="letter-spacing:0.15em;">${escapeHtml(data.code)}</strong> (válido 5 min)`;
-          }
+          this.generatedCode = {
+            code: data.code,
+            role: data.role || this.newCodeRole,
+            expiresAt: data.expiresAt || Date.now() + 300_000,
+          };
+          this.render(baseUrl, token, devices);
         } catch {
           this.store.showToast('Error al generar el código de emparejamiento', true);
         }
       });
 
-    this.container.querySelectorAll<HTMLSelectElement>('[data-role-select]').forEach((sel) => {
-      sel.addEventListener('change', async () => {
-        const id = sel.dataset.roleSelect || '';
-        const role = sel.value as DeviceRole;
+    this.container.querySelector<HTMLButtonElement>('#pdCopyCodeBtn')?.addEventListener('click', () => {
+      if (!this.generatedCode) return;
+      if (navigator.clipboard) {
+        void navigator.clipboard.writeText(this.generatedCode.code).catch(() => {});
+      }
+      this.store.showToast(`Código ${this.generatedCode.code} copiado`);
+    });
+
+    this.container.querySelectorAll<HTMLButtonElement>('[data-set-role]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.dev || '';
+        const role = (btn.dataset.setRole || 'control') as DeviceRole;
+        const current = devices.find((d) => d.id === id);
+        if (!current || (current.role || 'control') === role) return;
         try {
           const res = await fetch(`${baseUrl}/api/devices/${encodeURIComponent(id)}/role`, {
             method: 'POST',
@@ -153,13 +250,13 @@ export class PairedDevicesPanel {
           const data = (await res.json()) as { ok?: boolean; error?: string };
           if (!res.ok || !data.ok) {
             this.store.showToast(data.error || 'No se pudo cambiar el rol', true);
-            void this.refresh();
             return;
           }
-          this.store.showToast(`Rol actualizado a ${role}`);
+          current.role = role;
+          this.store.showToast(`Rol de "${current.name}" actualizado a ${ROLE_META[role].label}`);
+          this.render(baseUrl, token, devices);
         } catch {
           this.store.showToast('Error actualizando rol', true);
-          void this.refresh();
         }
       });
     });
@@ -167,7 +264,12 @@ export class PairedDevicesPanel {
     this.container.querySelectorAll<HTMLButtonElement>('[data-revoke-id]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const id = btn.dataset.revokeId || '';
-        if (!confirm('¿Revocar este dispositivo y desconectarlo inmediatamente?')) return;
+        if (this.confirmRevokeId !== id) {
+          this.confirmRevokeId = id;
+          this.render(baseUrl, token, devices);
+          return;
+        }
+        this.confirmRevokeId = null;
         try {
           const res = await fetch(`${baseUrl}/api/devices/${encodeURIComponent(id)}`, {
             method: 'DELETE',
@@ -177,7 +279,7 @@ export class PairedDevicesPanel {
             this.store.showToast('No se pudo revocar el dispositivo', true);
             return;
           }
-          this.store.showToast('Dispositivo revocado');
+          this.store.showToast('Dispositivo revocado y desconectado');
           void this.refresh();
         } catch {
           this.store.showToast('Error al revocar dispositivo', true);
