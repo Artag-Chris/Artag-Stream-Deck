@@ -4,6 +4,7 @@ import { AppStore } from './application/AppStore';
 import { ICONS } from './ui/icons';
 import { renderHomeView, resetHomeRenderCache } from './ui/views/HomeView';
 import { DirectShareHubClient } from './infrastructure/DirectShareHubClient';
+import { PairedDevicesPanel } from './ui/components/PairedDevicesPanel';
 
 interface ModuleViewController {
   mount(container: HTMLElement, store: AppStore): void;
@@ -114,7 +115,7 @@ appRoot.innerHTML = `
         <form class="add-pc-form" id="settingsForm">
           <div class="add-pc-row">
             <input type="text" id="pcNameInput" placeholder="Nombre (ej: PC Hogar, Portátil)" required />
-            <input type="text" id="hostInput" placeholder="IP Local Wi-Fi (ej: 192.168.80.19:3030)" required />
+            <input type="text" id="hostInput" placeholder="IP Local Wi-Fi (ej: 192.168.1.10:3030)" required />
           </div>
           <div class="add-pc-row">
             <input type="text" id="remoteHostInput" placeholder="IP Tailscale o dominio remoto (opcional)" />
@@ -125,6 +126,13 @@ appRoot.innerHTML = `
             <button type="submit" class="modal-btn primary">Guardar y Conectar</button>
           </div>
         </form>
+      </details>
+
+      <details class="modal-fold" id="pairedDevicesFold">
+        <summary class="modal-fold-summary">
+          <span>Dispositivos vinculados y roles</span>
+        </summary>
+        <div id="pairedDevicesPanel" style="padding-top:0.5rem;"></div>
       </details>
 
       <details class="modal-fold" id="wolRelayFold">
@@ -325,8 +333,8 @@ function renderProfilesModal(): void {
     });
     row.querySelector<HTMLButtonElement>('[data-edit-remote]')?.addEventListener('click', () => {
       const nextRemote = prompt(
-        `IP de Tailscale o dominio remoto para "${prof.name}" (ej: 100.84.205.88:3030):`,
-        prof.remoteAddress || '100.71.105.6:3030'
+        `IP de Tailscale o dominio remoto para "${prof.name}" (deja vacío para limpiar):`,
+        prof.remoteAddress || ''
       );
       if (nextRemote !== null) {
         store.setProfileRemoteAddress(prof.id, nextRemote);
@@ -591,6 +599,15 @@ directShare.subscribe(() => {
 render();
 store.start();
 directShare.start();
+
+const pairedDevicesFold = document.getElementById('pairedDevicesFold') as HTMLDetailsElement | null;
+const pairedDevicesContainer = document.getElementById('pairedDevicesPanel');
+if (pairedDevicesFold && pairedDevicesContainer) {
+  const pairedPanel = new PairedDevicesPanel(pairedDevicesContainer, store);
+  pairedDevicesFold.addEventListener('toggle', () => {
+    if (pairedDevicesFold.open) void pairedPanel.refresh();
+  });
+}
 
 // Android Share Intent ("Compartir → Artag Stream Deck": texto, enlaces, fotos y archivos)
 function checkAndroidSharedIntent(): void {
