@@ -2,6 +2,7 @@ import type { AppStore } from '../../../application/AppStore';
 import { ICONS } from '../../icons';
 import '../../styles/remote-desktop.css';
 import '../../styles/system.css';
+import '../../styles/system-extras.css';
 import { ControlsTab, renderControlsPane } from './system/ControlsTab';
 import { FilesTab, renderFilesPane } from './system/FilesTab';
 import { HardwareTab, renderHudPane, renderStatusPane } from './system/HardwareTab';
