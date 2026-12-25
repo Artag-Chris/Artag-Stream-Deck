@@ -21,6 +21,7 @@ import type {
   ShareHubPort,
   ShareStateListener,
 } from '../../../../domain/ports/out/ShareHubPort.js';
+import { validateExternalHttpUrl } from '../../../utils/urlSecurity.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -273,7 +274,13 @@ export class HttpWsShareHubAdapter implements ShareHubPort {
     const safeName = path.basename(meta.item.fileName || 'download.bin').replace(/[<>:"/\\|?*]+/g, '_');
     const savedPath = path.join(downloadsDir, safeName);
 
-    const res = await fetch(meta.downloadUrl);
+    const requireHttps = Boolean(this.config.hubUrl && this.config.hubUrl.startsWith('https://'));
+    const validDownloadUrl = validateExternalHttpUrl(meta.downloadUrl, { requireHttps });
+    if (!validDownloadUrl) {
+      throw new Error('URL de descarga rechazada por seguridad');
+    }
+
+    const res = await fetch(validDownloadUrl.toString());
     if (!res.ok || !res.body) {
       throw new Error(`Error descargando de RustFS (HTTP ${res.status})`);
     }
@@ -298,8 +305,13 @@ export class HttpWsShareHubAdapter implements ShareHubPort {
       item: ShareItem;
       downloadUrl: string;
     }>(`/api/files/${encodeURIComponent(itemId)}/download`);
+    const requireHttps = Boolean(this.config.hubUrl && this.config.hubUrl.startsWith('https://'));
+    const validDownloadUrl = validateExternalHttpUrl(meta.downloadUrl, { requireHttps });
+    if (!validDownloadUrl) {
+      throw new Error('URL de descarga rechazada por seguridad');
+    }
     return {
-      downloadUrl: meta.downloadUrl,
+      downloadUrl: validDownloadUrl.toString(),
       fileName: meta.item.fileName || 'download.bin',
       fileSize: meta.item.fileSize ?? 0,
     };

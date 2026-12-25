@@ -28,6 +28,7 @@ import {
   stopOpenCodeChild,
   type ServiceJsonCache,
 } from './openCodeDiscovery.js';
+import { isLoopbackUrl, isSafeLocalExecutablePath } from '../../../utils/urlSecurity.js';
 import {
   mapOpenCodeForm,
   mapOpenCodePermission,
@@ -172,7 +173,7 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
     return { password: res.password, url: res.url };
   }
 
-  private resolvePassword(): string {
+  private resolvePassword(targetUrl?: string): string {
     if (this.options.password !== undefined) return this.options.password;
     let configured = '';
     try {
@@ -181,6 +182,7 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
       configured = '';
     }
     if (configured) return configured;
+    if (targetUrl && !isLoopbackUrl(targetUrl)) return '';
     return this.readServiceJson().password;
   }
 
@@ -285,7 +287,7 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
   }
 
   private async tryConnect(url: string): Promise<{ ok: boolean; error: string }> {
-    const password = this.resolvePassword();
+    const password = this.resolvePassword(url);
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (password) headers.Authorization = basicAuth(password);
     let res: Response;
@@ -425,7 +427,7 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
 
   private async quickHealthy(url: string): Promise<boolean> {
     const headers: Record<string, string> = { Accept: 'application/json' };
-    const password = this.resolvePassword();
+    const password = this.resolvePassword(url);
     if (password) headers.Authorization = basicAuth(password);
     try {
       const res = await this.rawFetch(`${url}/api/location`, { headers, timeoutMs: 1000 });
@@ -546,11 +548,22 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
     const desktopExe = resolveOpenCodeDesktopExe();
     if (desktopExe) {
       try {
-        const child = spawn(desktopExe, [], {
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: false,
-        });
+        const safeExe = isSafeLocalExecutablePath(desktopExe);
+        if (!safeExe) {
+          return { ok: false, message: 'Ruta de ejecutable de OpenCode no válida' };
+        }
+        const child =
+          process.platform === 'win32'
+            ? spawn('explorer.exe', [safeExe], {
+                detached: true,
+                stdio: 'ignore',
+                windowsHide: true,
+              })
+            : spawn(safeExe, [], {
+                detached: true,
+                stdio: 'ignore',
+                windowsHide: false,
+              });
         child.unref();
         await sleep(2500);
         await this.connect(true);

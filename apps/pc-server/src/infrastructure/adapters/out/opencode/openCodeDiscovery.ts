@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { execFile, execFileSync, type ChildProcess } from 'child_process';
+import { isSafeLocalExecutablePath } from '../../../utils/urlSecurity.js';
 import { normalizeUrl } from './openCodeUtils.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -75,7 +76,8 @@ export function resolveOpenCodeExe(homeDir: string): string | null {
   candidates.push(path.join(homeDir, '.opencode', 'bin', 'opencode.exe'));
   for (const c of candidates) {
     try {
-      if (c && fs.existsSync(c)) return c;
+      const safe = isSafeLocalExecutablePath(c);
+      if (safe) return safe;
     } catch {
       // ignore missing path
     }
@@ -89,8 +91,8 @@ export function resolveOpenCodeExe(homeDir: string): string | null {
         stdio: ['ignore', 'pipe', 'ignore'],
       }) as string;
       for (const line of out.split(/\r?\n/)) {
-        const trimmed = line.trim();
-        if (trimmed.toLowerCase().endsWith('.exe') && fs.existsSync(trimmed)) return trimmed;
+        const safe = isSafeLocalExecutablePath(line.trim());
+        if (safe) return safe;
       }
     } catch {
       // ignore lookup failure
@@ -111,7 +113,8 @@ export function resolveOpenCodeDesktopExe(): string | null {
   }
   for (const c of candidates) {
     try {
-      if (c && fs.existsSync(c)) return c;
+      const safe = isSafeLocalExecutablePath(c);
+      if (safe) return safe;
     } catch {
       // ignore missing path
     }

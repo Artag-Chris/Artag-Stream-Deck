@@ -12,6 +12,7 @@ import type {
   CamerasPort,
   UpsertCameraInput,
 } from '../../../../domain/ports/out/CamerasPort.js';
+import { validateExternalHttpUrl } from '../../../utils/urlSecurity.js';
 
 interface PersistedCamerasStore {
   cameras: CameraItem[];
@@ -159,11 +160,13 @@ export class LocalCamerasAdapter implements CamerasPort {
     const base = normalizeRelayBaseUrl(this.store.relayUrl);
     const token = this.store.relayToken.trim();
     if (!base || !token) return null;
+    const validBase = validateExternalHttpUrl(base);
+    if (!validBase) return null;
 
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 3500);
     try {
-      const res = await fetch(`${base}${endpoint}`, {
+      const res = await fetch(`${validBase.origin}${endpoint}`, {
         method,
         headers: {
           Authorization: `Bearer ${token}`,

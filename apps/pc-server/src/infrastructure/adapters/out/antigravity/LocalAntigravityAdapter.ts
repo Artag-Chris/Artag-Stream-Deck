@@ -19,6 +19,7 @@ import type {
   SendAgentPromptInput,
 } from '../../../../domain/ports/out/AgentHarnessPort.js';
 import type { HarnessConfigPort } from '../../../../domain/ports/out/HarnessConfigPort.js';
+import { validateLoopbackAddress } from '../../../utils/urlSecurity.js';
 
 interface RawConversation {
   id?: string;
@@ -228,6 +229,10 @@ export class LocalAntigravityAdapter implements AgentHarnessPort {
   private async callService<T>(method: string, body: Record<string, unknown>): Promise<T> {
     if (!this.hasRemoteService()) {
       throw new Error('Esta acción requiere iniciar el servidor desde una sesión activa de Antigravity');
+    }
+    const allowRemote = process.env.ARTAG_ALLOW_REMOTE_ANTIGRAVITY === '1';
+    if (!allowRemote && !validateLoopbackAddress(this.lsAddress)) {
+      throw new Error('Dirección remota de Antigravity rechazada por seguridad');
     }
 
     const res = await fetch(`http://${this.lsAddress}/product.v1.ConversationService/${method}`, {

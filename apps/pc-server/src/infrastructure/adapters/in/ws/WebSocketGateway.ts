@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import http from 'http';
 import os from 'os';
@@ -21,6 +22,14 @@ const ALLOWED_ORIGINS = new Set([
   'http://127.0.0.1:5173',
 ]);
 
+const EXTENSION_ORIGIN_RE = /^(chrome|moz|ms-browser)-extension:\/\/[a-z0-9-]+$/i;
+const MAX_CLIENT_WS_PAYLOAD_BYTES = 2 * 1024 * 1024;
+const MAX_BRIDGE_WS_PAYLOAD_BYTES = 5 * 1024 * 1024;
+const MAX_WS_BUFFERED_BYTES = 8 * 1024 * 1024;
+const CLIENT_RATE_WINDOW_MS = 1000;
+const CLIENT_RATE_MAX_MESSAGES = 60;
+const MIN_FREE_DISK_MARGIN_BYTES = 100 * 1024 * 1024;
+
 function isLoopbackAddress(remoteAddress?: string): boolean {
   if (!remoteAddress) return false;
   return (
@@ -30,9 +39,42 @@ function isLoopbackAddress(remoteAddress?: string): boolean {
   );
 }
 
+function isLoopbackHostHeader(hostHeader?: string): boolean {
+  if (!hostHeader) return false;
+  const trimmed = hostHeader.trim().toLowerCase();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(`http://${trimmed}`);
+    const host = parsed.hostname.toLowerCase();
+    return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
 function isAllowedOrigin(origin?: string): boolean {
-  if (!origin) return true; // Clientes nativos / CLI sin Origin
+  if (!origin) return true;
   return ALLOWED_ORIGINS.has(origin);
+}
+
+function isExtensionOrigin(origin?: string): boolean {
+  if (!origin) return false;
+  return EXTENSION_ORIGIN_RE.test(origin.trim());
+}
+
+function isLoopbackHttpAllowed(req: http.IncomingMessage): boolean {
+  if (!isLoopbackAddress(req.socket.remoteAddress)) return false;
+  if (!isLoopbackHostHeader(req.headers.host)) return false;
+  const origin = req.headers.origin;
+  if (origin && !ALLOWED_ORIGINS.has(origin)) return false;
+  return true;
+}
+
+function timingSafeEqualStr(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
 }
 
 function extractBearerToken(req: http.IncomingMessage, parsedUrl?: URL): string {
@@ -77,6 +119,8 @@ export class WebSocketGateway {
   private readonly bridgeWss: WebSocketServer;
   private readonly clients = new Set<WebSocket>();
   private readonly aliveClients = new WeakMap<WebSocket, boolean>();
+  private readonly clientRates = new WeakMap<WebSocket, { windowStart: number; count: number }>();
+  private readonly bridgeToken = (process.env.ARTAG_BRIDGE_TOKEN || '').trim();
   private telemetryTimer: ReturnType<typeof setInterval> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private unsubscribeState: (() => void) | null = null;
@@ -94,8 +138,14 @@ export class WebSocketGateway {
     this.httpServer = http.createServer((req, res) => {
       void this.handleHttp(req, res);
     });
-    this.clientWss = new WebSocketServer({ noServer: true });
-    this.bridgeWss = new WebSocketServer({ noServer: true });
+    this.clientWss = new WebSocketServer({
+      noServer: true,
+      maxPayload: MAX_CLIENT_WS_PAYLOAD_BYTES,
+    });
+    this.bridgeWss = new WebSocketServer({
+      noServer: true,
+      maxPayload: MAX_BRIDGE_WS_PAYLOAD_BYTES,
+    });
 
     this.httpServer.on('upgrade', (req, socket, head) => {
       const parsedUrl = new URL(req.url || '/', 'http://localhost');
@@ -124,10 +174,22 @@ export class WebSocketGateway {
           this.clientWss.emit('connection', ws, req, authedDevice);
         });
       } else if (urlPath === '/ws/bridge') {
-        if (!isLoopbackAddress(req.socket.remoteAddress)) {
+        if (
+          !isLoopbackAddress(req.socket.remoteAddress) ||
+          !isLoopbackHostHeader(req.headers.host) ||
+          !isExtensionOrigin(origin)
+        ) {
           socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
           socket.destroy();
           return;
+        }
+        if (this.bridgeToken) {
+          const provided = extractBearerToken(req, parsedUrl);
+          if (!provided || !timingSafeEqualStr(provided, this.bridgeToken)) {
+            socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+            socket.destroy();
+            return;
+          }
         }
         this.bridgeWss.handleUpgrade(req, socket, head, (ws) => {
           this.bridgeWss.emit('connection', ws, req);
@@ -222,7 +284,7 @@ export class WebSocketGateway {
 
   private isHttpAuthorized(req: http.IncomingMessage, parsedUrl: URL): boolean {
     if (!this.auth.isAuthRequired()) return true;
-    if (isLoopbackAddress(req.socket.remoteAddress)) return true;
+    if (isLoopbackHttpAllowed(req)) return true;
     const token = extractBearerToken(req, parsedUrl);
     return this.auth.verifyToken(token) !== null;
   }
@@ -257,9 +319,9 @@ export class WebSocketGateway {
       return;
     }
 
-    // Handoff interno (solo loopback): permite al servidor de sesión de usuario relevar al modo Pre-Login
+    // Handoff interno (solo loopback validado con Host/Origin)
     if (req.method === 'POST' && urlPath === '/api/internal/handoff') {
-      if (!isLoopbackAddress(req.socket.remoteAddress)) {
+      if (!isLoopbackHttpAllowed(req)) {
         this.sendJson(res, 403, { ok: false, error: 'Solo permitido desde loopback' });
         return;
       }
@@ -306,29 +368,40 @@ export class WebSocketGateway {
       return;
     }
 
-    // Generar nuevo código de emparejamiento (solo desde el propio PC o dispositivo ya autenticado)
+    // Generar nuevo código de emparejamiento (solo loopback validado o autenticado)
     if (req.method === 'POST' && urlPath === '/api/pair/code') {
+      if (origin && !ALLOWED_ORIGINS.has(origin)) {
+        this.sendJson(res, 403, { ok: false, error: 'Origen no permitido' });
+        return;
+      }
       if (!this.isHttpAuthorized(req, parsedUrl)) {
         this.sendJson(res, 401, { ok: false, error: 'No autorizado' });
         return;
       }
       const info = this.auth.createPairingCode();
-      console.log(`[Auth] Nuevo código de emparejamiento: ${info.code} (válido 5 min)`);
+      if (process.stdout.isTTY) {
+        console.log(`[Auth] Nuevo código de emparejamiento: ${info.code} (válido 5 min)`);
+      } else {
+        console.log('[Auth] Nuevo código de emparejamiento generado (válido 5 min)');
+      }
       this.sendJson(res, 200, { ok: true, code: info.code, expiresAt: info.expiresAt });
       return;
     }
 
-    // Listar dispositivos vinculados (solo loopback o autenticado)
+    // Listar dispositivos vinculados (activePairing solo visible desde loopback)
     if (req.method === 'GET' && urlPath === '/api/devices') {
       if (!this.isHttpAuthorized(req, parsedUrl)) {
         this.sendJson(res, 401, { ok: false, error: 'No autorizado' });
         return;
       }
-      this.sendJson(res, 200, {
+      const payload: Record<string, unknown> = {
         ok: true,
         devices: this.auth.listDevices(),
-        activePairing: this.auth.getActivePairingCode(),
-      });
+      };
+      if (isLoopbackHttpAllowed(req)) {
+        payload.activePairing = this.auth.getActivePairingCode();
+      }
+      this.sendJson(res, 200, payload);
       return;
     }
 
@@ -397,6 +470,22 @@ export class WebSocketGateway {
 
       const uploadsDir = path.join(os.homedir(), 'Downloads', 'ArtagShare');
       fs.mkdirSync(uploadsDir, { recursive: true });
+      if (declaredLen > 0 && typeof fs.statfsSync === 'function') {
+        try {
+          const statFs = fs.statfsSync(uploadsDir);
+          const freeBytes = Number(statFs.bavail) * Number(statFs.bsize);
+          if (Number.isFinite(freeBytes) && freeBytes - MIN_FREE_DISK_MARGIN_BYTES < declaredLen) {
+            this.sendJson(res, 507, {
+              ok: false,
+              error: 'Espacio insuficiente en disco para recibir el archivo',
+            });
+            req.resume();
+            return;
+          }
+        } catch {
+          // ignore statfs unsupported errors
+        }
+      }
       const savedPath = path.join(uploadsDir, safeName);
 
       try {
@@ -541,6 +630,20 @@ export class WebSocketGateway {
     });
 
     ws.on('message', async (raw) => {
+      const now = Date.now();
+      let rate = this.clientRates.get(ws);
+      if (!rate || now - rate.windowStart >= CLIENT_RATE_WINDOW_MS) {
+        rate = { windowStart: now, count: 0 };
+        this.clientRates.set(ws, rate);
+      }
+      rate.count += 1;
+      if (rate.count > CLIENT_RATE_MAX_MESSAGES) {
+        this.send(ws, {
+          type: 'error',
+          error: 'Demasiadas solicitudes por segundo',
+        });
+        return;
+      }
       try {
         const msg = JSON.parse(raw.toString('utf8')) as ClientToServerMessage;
         await this.handleClientMessage(ws, msg);
@@ -599,7 +702,7 @@ export class WebSocketGateway {
   }
 
   private send(ws: WebSocket, msg: ServerToClientMessage): void {
-    if (ws.readyState === ws.OPEN) {
+    if (ws.readyState === ws.OPEN && ws.bufferedAmount < MAX_WS_BUFFERED_BYTES) {
       ws.send(JSON.stringify(msg));
     }
   }
@@ -607,7 +710,7 @@ export class WebSocketGateway {
   private broadcast(msg: ServerToClientMessage): void {
     const raw = JSON.stringify(msg);
     for (const client of this.clients) {
-      if (client.readyState === client.OPEN) {
+      if (client.readyState === client.OPEN && client.bufferedAmount < MAX_WS_BUFFERED_BYTES) {
         client.send(raw);
       }
     }
