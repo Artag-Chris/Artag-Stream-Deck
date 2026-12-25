@@ -31,6 +31,9 @@ export interface PeripheralDevice {
   id: string;
   hostId: string;
   name: string;
+  originalName?: string;
+  alias?: string;
+  protected?: boolean;
   category: PeripheralCategory;
   transport: PeripheralTransport;
   connected: boolean;
@@ -44,6 +47,12 @@ export interface PeripheralDevice {
   pid?: string;
   hasStorage?: boolean;
   updatedAt: number;
+}
+
+export interface DeviceOverride {
+  alias?: string;
+  category?: PeripheralCategory;
+  protected?: boolean;
 }
 
 export interface HostDevice {
@@ -120,6 +129,7 @@ export type DevicesActionType =
   | 'disconnect_device'
   | 'connect_device'
   | 'handoff_device'
+  | 'set_device_override'
   | 'ack_command'
   | 'open_bt_settings'
   | 'set_thresholds'

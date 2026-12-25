@@ -32,6 +32,7 @@ import { LocalMacrosAdapter } from './infrastructure/adapters/out/macros/LocalMa
 import { ObsWebSocketAdapter } from './infrastructure/adapters/out/obs/ObsWebSocketAdapter.js';
 import { HttpWsShareHubAdapter } from './infrastructure/adapters/out/share/HttpWsShareHubAdapter.js';
 import { WindowsDevicesAdapter } from './infrastructure/adapters/out/devices/WindowsDevicesAdapter.js';
+import { LocalDeviceOverridesAdapter } from './infrastructure/adapters/out/devices/LocalDeviceOverridesAdapter.js';
 import { NodeTelemetryAdapter } from './infrastructure/adapters/out/telemetry/NodeTelemetryAdapter.js';
 import { LocalAuthAdapter } from './infrastructure/adapters/out/auth/LocalAuthAdapter.js';
 import { WebSocketGateway } from './infrastructure/adapters/in/ws/WebSocketGateway.js';
@@ -147,7 +148,12 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
     }
     shareModule = new ShareModule(shareHubAdapter);
     modules.push(shareModule);
-    devicesModule = new DevicesModule(devicesAdapter, true, () => (gatewayRef ? gatewayRef.getClientCount() > 0 : false));
+    devicesModule = new DevicesModule(
+      devicesAdapter,
+      true,
+      () => (gatewayRef ? gatewayRef.getClientCount() > 0 : false),
+      new LocalDeviceOverridesAdapter()
+    );
     modules.push(devicesModule);
   }
 

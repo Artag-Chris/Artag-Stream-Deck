@@ -14,6 +14,7 @@ import {
   hostKindIcon,
   isDeviceActive,
   renderDeviceRow,
+  renderEditDeviceSheet,
   renderInspectionPanel,
   renderThresholdsPanel,
   type FilterMode,
@@ -35,6 +36,10 @@ export class DevicesViewController {
     sourceHostName: string;
     deviceId: string;
     deviceName: string;
+  } | null = null;
+  private editState: {
+    hostId: string;
+    deviceId: string;
   } | null = null;
 
   mount(container: HTMLElement, store: AppStore): void {
@@ -84,6 +89,7 @@ export class DevicesViewController {
         <div class="dev-hosts-list" id="devHostsList"></div>
       </div>
       <div id="devPickerMount"></div>
+      <div id="devEditMount"></div>
     `;
 
     container.innerHTML = '';
@@ -181,6 +187,7 @@ export class DevicesViewController {
     this.renderInspection(state);
     this.renderHosts(store, state);
     this.renderPicker(store, state);
+    this.renderEditSheet(store, state);
   }
 
   private renderSettings(store: AppStore, state: DevicesState): void {
@@ -318,7 +325,7 @@ export class DevicesViewController {
         .map(
           (a) => `
           <div class="dev-alert-item ${a.kind === 'critical_battery' ? 'critical' : 'low'}">
-            <span>${a.kind === 'critical_battery' ? '🪫' : '🔋'} ${escapeHtml(a.message)}</span>
+            <span class="dev-alert-text">${ICONS.bell}<span>${escapeHtml(a.message)}</span></span>
             <button type="button" class="dev-alert-dismiss" data-dismiss="${escapeHtml(a.id)}" aria-label="Descartar">${ICONS.close}</button>
           </div>
         `
@@ -465,6 +472,15 @@ export class DevicesViewController {
         if (!key) return;
         this.sectionExpanded.set(key, !(this.sectionExpanded.get(key) ?? false));
         this.update(store);
+      });
+    });
+    listEl.querySelectorAll<HTMLButtonElement>('.dev-edit-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const hostId = btn.dataset.editHost || '';
+        const deviceId = btn.dataset.editDev || '';
+        if (!hostId || !deviceId) return;
+        this.editState = { hostId, deviceId };
+        this.renderEditSheet(store, store.getDevicesState());
       });
     });
     listEl.querySelectorAll<HTMLButtonElement>('.dev-inspect-btn').forEach((btn) => {
@@ -641,6 +657,57 @@ export class DevicesViewController {
           this.handoffBusy = false;
         });
       });
+    });
+  }
+
+  private renderEditSheet(store: AppStore, state: DevicesState): void {
+    const mount = this.root?.querySelector<HTMLElement>('#devEditMount');
+    if (!mount) return;
+    if (!this.editState) {
+      mount.innerHTML = '';
+      return;
+    }
+    const { hostId, deviceId } = this.editState;
+    const host = state.hosts.find((h) => h.id === hostId);
+    const dev = host?.peripherals.find((d) => d.id === deviceId);
+    if (!host || !dev) {
+      this.editState = null;
+      mount.innerHTML = '';
+      return;
+    }
+    mount.innerHTML = renderEditDeviceSheet(host, dev);
+    const close = () => {
+      this.editState = null;
+      mount.innerHTML = '';
+    };
+    mount.querySelector('#devCloseEditBtn')?.addEventListener('click', close);
+    mount.querySelector('#devEditBackdrop')?.addEventListener('click', (e) => {
+      if (e.target === mount.querySelector('#devEditBackdrop')) close();
+    });
+    mount.querySelector('#devResetEditBtn')?.addEventListener('click', () => {
+      void store
+        .triggerAction('devices', 'set_device_override', {
+          hostId,
+          deviceId,
+          reset: true,
+        })
+        .then(close);
+    });
+    mount.querySelector('#devSaveEditBtn')?.addEventListener('click', () => {
+      const alias = mount.querySelector<HTMLInputElement>('#devEditAliasInput')?.value ?? '';
+      const category = mount.querySelector<HTMLSelectElement>('#devEditCategorySelect')?.value ?? dev.category;
+      const isProtected = Boolean(
+        mount.querySelector<HTMLInputElement>('#devEditProtectedCheck')?.checked
+      );
+      void store
+        .triggerAction('devices', 'set_device_override', {
+          hostId,
+          deviceId,
+          alias,
+          category,
+          protected: isProtected,
+        })
+        .then(close);
     });
   }
 }

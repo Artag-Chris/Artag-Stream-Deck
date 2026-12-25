@@ -19,6 +19,7 @@ import type {
   StateChangeCallback,
 } from '../../../domain/ports/out/DeckModulePort.js';
 import type { DevicesPort } from '../../../domain/ports/out/DevicesPort.js';
+import type { DeviceOverridesPort } from '../../../domain/ports/out/DeviceOverridesPort.js';
 
 const POLL_INTERVAL_MS = 30_000;
 const HOST_STALE_MS = 120_000;
@@ -96,6 +97,7 @@ export class DevicesModule implements DeckModulePort {
       'disconnect_device',
       'connect_device',
       'handoff_device',
+      'set_device_override',
       'ack_command',
       'open_bt_settings',
       'set_thresholds',
@@ -122,6 +124,7 @@ export class DevicesModule implements DeckModulePort {
     private readonly devicesPort: DevicesPort,
     enableAutoPoll = true,
     private readonly shouldAutoPoll: () => boolean = () => true,
+    private readonly overridesPort?: DeviceOverridesPort,
   ) {
     if (enableAutoPoll) {
       void this.refreshLocalHost();
@@ -270,21 +273,51 @@ export class DevicesModule implements DeckModulePort {
     return newAlerts;
   }
 
+  private overrideKey(hostId: string, dev: Pick<PeripheralDevice, 'id' | 'address'>): string {
+    const cleanAddr = dev.address ? dev.address.replace(/[^0-9A-Fa-f]/g, '').toUpperCase() : '';
+    if (/^[0-9A-F]{12}$/.test(cleanAddr)) return `mac:${cleanAddr}`;
+    return `id:${hostId}:${dev.id}`;
+  }
+
+  private applyOverride(hostId: string, dev: PeripheralDevice): PeripheralDevice {
+    const originalName = dev.originalName || dev.name;
+    const ov = this.overridesPort?.get(this.overrideKey(hostId, dev));
+    if (!ov) {
+      return {
+        ...dev,
+        originalName,
+        name: originalName,
+        alias: undefined,
+        protected: false,
+      };
+    }
+    return {
+      ...dev,
+      originalName,
+      alias: ov.alias || undefined,
+      name: ov.alias || originalName,
+      category: ov.category || dev.category,
+      protected: Boolean(ov.protected),
+    };
+  }
+
   private upsertHost(host: HostDevice, isLocal: boolean): void {
     if (isLocal) {
       this.localHostId = host.id;
     }
-    const normalizedPeripherals = host.peripherals.map((dev) => ({
-      ...dev,
-      hostId: host.id,
-      batteryStatus: computeStatus(
-        dev.batteryPercent,
-        dev.transport,
-        this.state.lowBatteryThreshold,
-        this.state.criticalBatteryThreshold,
-        dev.batteryStatus,
-      ),
-    }));
+    const normalizedPeripherals = host.peripherals.map((dev) =>
+      this.applyOverride(host.id, {
+        ...dev,
+        hostId: host.id,
+        batteryStatus: computeStatus(
+          dev.batteryPercent,
+          dev.transport,
+          this.state.lowBatteryThreshold,
+          this.state.criticalBatteryThreshold,
+          dev.batteryStatus,
+        ),
+      }),
+    );
     const normalizedHost: HostDevice = {
       ...host,
       peripherals: normalizedPeripherals,
@@ -622,6 +655,42 @@ export class DevicesModule implements DeckModulePort {
             address: addressPayload || device?.address,
           },
         };
+      }
+
+      case 'set_device_override': {
+        if (!this.overridesPort) {
+          return { ok: false, error: 'Almacenamiento de alias no disponible' };
+        }
+        const hostId = typeof payload.hostId === 'string' ? payload.hostId.trim() : '';
+        const deviceId = typeof payload.deviceId === 'string' ? payload.deviceId.trim() : '';
+        const host = this.state.hosts.find((h) => h.id === hostId);
+        const device = host?.peripherals.find((p) => p.id === deviceId);
+        if (!host || !device) {
+          return { ok: false, error: 'Dispositivo no encontrado' };
+        }
+        const key = this.overrideKey(host.id, device);
+        if (payload.reset === true) {
+          this.overridesPort.delete(key);
+        } else {
+          this.overridesPort.set(key, {
+            alias: typeof payload.alias === 'string' ? payload.alias : undefined,
+            category:
+              typeof payload.category === 'string'
+                ? validCategory(payload.category)
+                : payload.category === null
+                  ? ('' as PeripheralCategory)
+                  : undefined,
+            protected: typeof payload.protected === 'boolean' ? payload.protected : undefined,
+          });
+        }
+        const nextHosts = this.state.hosts.map((h) => ({
+          ...h,
+          peripherals: h.peripherals.map((p) =>
+            this.overrideKey(h.id, p) === key ? this.applyOverride(h.id, p) : p,
+          ),
+        }));
+        this.patchState({ hosts: nextHosts, updatedAt: Date.now() });
+        return { ok: true, message: payload.reset === true ? 'Cambios restaurados' : 'Dispositivo actualizado' };
       }
 
       case 'ack_command': {

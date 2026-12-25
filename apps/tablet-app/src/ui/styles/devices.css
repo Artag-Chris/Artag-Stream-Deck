@@ -312,8 +312,18 @@
 }
 
 .dev-host-icon {
-  font-size: 1.3rem;
+  width: clamp(20px, 2.8dvh, 24px);
+  height: clamp(20px, 2.8dvh, 24px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #67e8f9;
   flex-shrink: 0;
+}
+
+.dev-host-icon svg {
+  width: 100%;
+  height: 100%;
 }
 
 .dev-online-pill {
@@ -414,9 +424,19 @@
 }
 
 .dev-cat-icon {
-  font-size: 1.2rem;
+  width: clamp(18px, 2.4dvh, 21px);
+  height: clamp(18px, 2.4dvh, 21px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.85;
   flex-shrink: 0;
-  margin-top: 1px;
+  margin-top: 2px;
+}
+
+.dev-cat-icon svg {
+  width: 100%;
+  height: 100%;
 }
 
 .dev-item-text {
@@ -760,7 +780,18 @@
 }
 
 .dev-picker-icon {
-  font-size: 1.4rem;
+  width: clamp(22px, 3dvh, 26px);
+  height: clamp(22px, 3dvh, 26px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #7dd3fc;
+  flex-shrink: 0;
+}
+
+.dev-picker-icon svg {
+  width: 100%;
+  height: 100%;
 }
 
 .dev-picker-meta {
@@ -886,4 +917,87 @@
 
 .dev-picker-option.is-offline {
   opacity: 0.62;
+}
+
+.dev-alert-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dev-alert-text svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  color: #fbbf24;
+}
+
+.dev-alert-item.critical .dev-alert-text svg {
+  color: #f87171;
+}
+
+.dev-tag.protected {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+}
+
+.dev-edit-btn {
+  width: clamp(30px, 4.2dvh, 34px);
+  height: clamp(30px, 4.2dvh, 34px);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.dev-edit-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.dev-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dev-edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: clamp(0.74rem, 1.15dvh, 0.82rem);
+}
+
+.dev-edit-field input,
+.dev-edit-field select {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: clamp(36px, 5dvh, 42px);
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #1e293b;
+  color: inherit;
+  font-size: clamp(0.84rem, 1.3dvh, 0.94rem);
+}
+
+.dev-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: clamp(0.76rem, 1.2dvh, 0.84rem);
+  cursor: pointer;
+}
+
+.dev-edit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }

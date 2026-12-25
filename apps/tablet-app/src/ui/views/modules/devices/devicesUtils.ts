@@ -20,23 +20,46 @@ export function escapeHtml(text: string): string {
 export function categoryIcon(cat: PeripheralCategory): string {
   switch (cat) {
     case 'audio':
-      return '🔊';
+      return ICONS.volumeUp;
     case 'gamepad':
-      return '🎮';
+      return ICONS.gamepad;
     case 'mouse':
-      return '🖱️';
+      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="6"/><line x1="12" y1="7" x2="12" y2="11"/></svg>`;
     case 'keyboard':
-      return '⌨️';
+      return ICONS.keyboard;
     case 'watch':
-      return '⌚';
+      return ICONS.clock;
     case 'display':
-      return '🖥️';
+      return ICONS.system;
     case 'storage':
-      return '💾';
+      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="7" y1="8" x2="17" y2="8"/><line x1="7" y1="12" x2="13" y2="12"/></svg>`;
     case 'phone':
-      return '📱';
+      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>`;
     default:
-      return '🔌';
+      return ICONS.bluetooth;
+  }
+}
+
+export function categoryLabel(cat: PeripheralCategory): string {
+  switch (cat) {
+    case 'audio':
+      return 'Audio';
+    case 'gamepad':
+      return 'Control / Gamepad';
+    case 'mouse':
+      return 'Mouse';
+    case 'keyboard':
+      return 'Teclado';
+    case 'watch':
+      return 'Reloj';
+    case 'display':
+      return 'Pantalla';
+    case 'storage':
+      return 'Almacenamiento';
+    case 'phone':
+      return 'Teléfono';
+    default:
+      return 'Otro';
   }
 }
 
@@ -60,13 +83,13 @@ export function transportLabel(t: PeripheralTransport): string {
 export function hostKindIcon(kind: HostDevice['kind']): string {
   switch (kind) {
     case 'pc':
-      return '🖥️';
+      return ICONS.system;
     case 'tablet':
-      return '📱';
+      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>`;
     case 'phone':
-      return '📲';
+      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>`;
     default:
-      return '💻';
+      return ICONS.devices;
   }
 }
 
@@ -122,6 +145,9 @@ const NON_TRANSFERABLE_NAME_PATTERNS = [
 ];
 
 export function canOfferHandoff(dev: PeripheralDevice): boolean {
+  if (dev.protected) {
+    return false;
+  }
   if (!dev.address || !/^[0-9A-Fa-f]{12}$/.test(dev.address)) {
     return false;
   }
@@ -198,6 +224,63 @@ export function renderInspectionPanel(ins: DeviceInspection): string {
   `;
 }
 
+const CATEGORY_OPTIONS: PeripheralCategory[] = [
+  'audio',
+  'gamepad',
+  'mouse',
+  'keyboard',
+  'watch',
+  'display',
+  'storage',
+  'phone',
+  'other',
+];
+
+export function renderEditDeviceSheet(host: HostDevice, dev: PeripheralDevice): string {
+  const original = dev.originalName || dev.name;
+  const hasOverride = Boolean(dev.alias || dev.protected);
+  return `
+    <div class="dev-picker-backdrop" id="devEditBackdrop">
+      <div class="dev-picker-sheet" role="dialog" aria-modal="true">
+        <div class="dev-picker-head">
+          <div>
+            <h3>Editar dispositivo</h3>
+            <p class="dev-muted">${escapeHtml(original)} • ${escapeHtml(host.name)}</p>
+          </div>
+          <button type="button" class="dev-icon-btn" id="devCloseEditBtn" aria-label="Cerrar">${ICONS.close}</button>
+        </div>
+        <div class="dev-edit-form">
+          <label class="dev-edit-field">
+            <span>Alias visible</span>
+            <input type="text" id="devEditAliasInput" maxlength="64" placeholder="${escapeHtml(original)}" value="${escapeHtml(dev.alias || '')}" />
+          </label>
+          <label class="dev-edit-field">
+            <span>Categoría</span>
+            <select id="devEditCategorySelect">
+              ${CATEGORY_OPTIONS.map(
+                (cat) =>
+                  `<option value="${cat}" ${dev.category === cat ? 'selected' : ''}>${categoryLabel(cat)}</option>`
+              ).join('')}
+            </select>
+          </label>
+          <label class="dev-check-row">
+            <input type="checkbox" id="devEditProtectedCheck" ${dev.protected ? 'checked' : ''} />
+            <span>Proteger (ocultar botones de desconectar y pasar)</span>
+          </label>
+        </div>
+        <div class="dev-edit-actions">
+          ${
+            hasOverride
+              ? `<button type="button" class="dev-mini-btn" id="devResetEditBtn">Restaurar</button>`
+              : `<span></span>`
+          }
+          <button type="button" class="dev-connect-btn" id="devSaveEditBtn">Guardar</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 export function renderDeviceRow(
   host: HostDevice,
   dev: PeripheralDevice,
@@ -227,6 +310,7 @@ export function renderDeviceRow(
           <div class="dev-item-tags">
             <span class="dev-tag status-${dev.connected ? 'on' : 'off'}">${dev.connected ? 'Activo' : 'No activo'}</span>
             <span class="dev-tag transport-${dev.transport}">${escapeHtml(transportLabel(dev.transport))}</span>
+            ${dev.protected ? `<span class="dev-tag protected">Protegido</span>` : ''}
             ${dev.hasStorage ? `<span class="dev-tag storage">SD / Storage</span>` : ''}
             ${dev.vid && dev.pid ? `<span class="dev-tag mono">${escapeHtml(dev.vid)}:${escapeHtml(dev.pid)}</span>` : ''}
           </div>
@@ -250,6 +334,9 @@ export function renderDeviceRow(
               : ''
           }
           ${handoffBtnHtml}
+          <button type="button" class="dev-edit-btn" data-edit-host="${escapeHtml(host.id)}" data-edit-dev="${escapeHtml(dev.id)}" title="Editar alias o categoría" aria-label="Editar">
+            ${ICONS.edit}
+          </button>
           <button type="button" class="dev-inspect-btn" data-host="${escapeHtml(host.id)}" data-dev="${escapeHtml(dev.id)}">
             Inspeccionar
           </button>

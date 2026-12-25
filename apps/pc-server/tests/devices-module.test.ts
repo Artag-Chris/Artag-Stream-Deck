@@ -298,4 +298,89 @@ describe('DevicesModule', () => {
     });
     assert.equal(mod.getState().hosts[0].peripherals[0].batteryStatus, 'low');
   });
+
+  it('persists alias, category and protected overrides by Bluetooth MAC across hosts', async () => {
+    const store = new Map<string, { alias?: string; category?: string; protected?: boolean }>();
+    const overridesPort = {
+      get: (key: string) => store.get(key) as any,
+      set: (key: string, patch: any) => {
+        const next = { ...(store.get(key) || {}), ...patch };
+        if (patch.alias === '') delete next.alias;
+        store.set(key, next);
+        return next;
+      },
+      delete: (key: string) => {
+        store.delete(key);
+      },
+    };
+    const pcHost: HostDevice = {
+      id: 'pc_chris',
+      name: 'PC Chris',
+      kind: 'pc',
+      online: true,
+      batteryPercent: null,
+      charging: null,
+      updatedAt: Date.now(),
+      peripherals: [
+        {
+          id: 'watch_pc',
+          hostId: 'pc_chris',
+          name: 'hf-8252',
+          category: 'other',
+          transport: 'bluetooth',
+          connected: true,
+          batteryPercent: 80,
+          batteryStatus: 'ok',
+          source: 'pnp',
+          address: '112233445566',
+          updatedAt: Date.now(),
+        },
+      ],
+    };
+
+    const mod = new DevicesModule(createMockPort(pcHost), false, () => true, overridesPort);
+    await mod.onOpen();
+
+    await mod.executeAction('report_host', {
+      id: 'phone_chris',
+      name: 'Celular',
+      kind: 'phone',
+      peripherals: [
+        {
+          id: 'watch_phone',
+          name: 'hf-8252',
+          category: 'other',
+          transport: 'bluetooth',
+          connected: false,
+          address: '11:22:33:44:55:66',
+        },
+      ],
+    });
+
+    const saveRes = await mod.executeAction('set_device_override', {
+      hostId: 'pc_chris',
+      deviceId: 'watch_pc',
+      alias: 'Reloj Chris',
+      category: 'watch',
+      protected: true,
+    });
+    assert.equal(saveRes.ok, true);
+
+    const pcDev = mod.getState().hosts[0].peripherals[0];
+    const phoneDev = mod.getState().hosts[1].peripherals[0];
+    assert.equal(pcDev.name, 'Reloj Chris');
+    assert.equal(pcDev.originalName, 'hf-8252');
+    assert.equal(pcDev.category, 'watch');
+    assert.equal(pcDev.protected, true);
+    assert.equal(phoneDev.name, 'Reloj Chris');
+    assert.equal(phoneDev.category, 'watch');
+
+    await mod.executeAction('set_device_override', {
+      hostId: 'pc_chris',
+      deviceId: 'watch_pc',
+      reset: true,
+    });
+    assert.equal(mod.getState().hosts[0].peripherals[0].name, 'hf-8252');
+    assert.equal(mod.getState().hosts[0].peripherals[0].protected, false);
+  });
 });
