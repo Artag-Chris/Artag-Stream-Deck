@@ -33,6 +33,11 @@ import { DEFAULT_MODULES, normalizeIncomingModules } from './store/defaultModule
 import { DeviceCommandsCoordinator } from './store/deviceCommands';
 import { loadPromptOutbox, persistPromptOutbox } from './store/promptOutbox';
 import {
+  checkProfileAuthStatus,
+  pairProfileRequest,
+  sendRelayWolRequest,
+} from './store/profileActions';
+import {
   executeDirectRelayCameraAction,
   fetchDirectRelayCameras,
   fetchRelayNeighbors,
@@ -314,34 +319,20 @@ export class AppStore {
     httpBase: string,
     token?: string
   ): Promise<void> {
-    try {
-      const pingRes = await fetch(`${httpBase}/api/ping`);
-      if (!pingRes.ok) return;
-      const pingData = (await pingRes.json()) as { ok?: boolean; authRequired?: boolean };
-      if (!pingData.ok || !pingData.authRequired) return;
-
-      if (!token) {
-        if (this.state.activeProfileId === profileId) {
-          this.client.disconnect();
-          this.patch({ authNeeded: true });
-        }
-        return;
-      }
-
-      const healthRes = await fetch(`${httpBase}/api/health`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (healthRes.status === 401 && this.state.activeProfileId === profileId) {
-        const next = this.state.profiles.map((p) =>
-          p.id === profileId ? { ...p, token: undefined } : p
-        );
-        this.persistProfiles(next, this.state.activeProfileId);
-        this.client.disconnect();
-        this.patch({ profiles: next, authNeeded: true });
-        this.showToast('Falta vincular este dispositivo con un código de 6 dígitos del PC', true);
-      }
-    } catch {
-      // PC offline or unreachable right now
+    const check = await checkProfileAuthStatus(httpBase, token);
+    if (check.status === 'needs_auth' && this.state.activeProfileId === profileId) {
+      this.client.disconnect();
+      this.patch({ authNeeded: true });
+      return;
+    }
+    if (check.status === 'unauthorized' && this.state.activeProfileId === profileId) {
+      const next = this.state.profiles.map((p) =>
+        p.id === profileId ? { ...p, token: undefined } : p
+      );
+      this.persistProfiles(next, this.state.activeProfileId);
+      this.client.disconnect();
+      this.patch({ profiles: next, authNeeded: true });
+      this.showToast('Falta vincular este dispositivo con un código de 6 dígitos del PC', true);
     }
   }
 
@@ -778,44 +769,27 @@ export class AppStore {
   ): Promise<boolean> {
     const target = this.state.profiles.find((p) => p.id === profileId);
     if (!target) return false;
-    const cleanCode = code.trim();
-    if (!/^\d{6}$/.test(cleanCode)) {
-      this.showToast('Ingresa un código válido de 6 dígitos', true);
+    const res = await pairProfileRequest(target, code, deviceName);
+    if (!res.ok) {
+      this.showToast(res.error, true);
       return false;
     }
 
-    const baseUrl = buildHttpBaseUrl(resolveProfileAddress(target));
-    try {
-      const res = await fetch(`${baseUrl}/api/pair`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: cleanCode, deviceName }),
-      });
-      const data = (await res.json()) as { ok?: boolean; token?: string; error?: string };
-      if (!res.ok || !data.ok || !data.token) {
-        this.showToast(data.error || 'No se pudo vincular el dispositivo', true);
-        return false;
-      }
-
-      const next = this.state.profiles.map((p) =>
-        p.id === profileId ? { ...p, token: data.token } : p
-      );
-      const updated = next.find((p) => p.id === profileId)!;
-      this.persistProfiles(next, updated.id);
-      this.patch({
-        profiles: next,
-        activeProfileId: updated.id,
-        serverHost: resolveProfileAddress(updated),
-        settingsOpen: false,
-        authNeeded: false,
-      });
-      this.connectProfile(updated);
-      this.showToast(`Vinculado de forma segura a ${updated.name}`);
-      return true;
-    } catch {
-      this.showToast('No se pudo contactar el PC para vincular. Revisa la IP/red.', true);
-      return false;
-    }
+    const next = this.state.profiles.map((p) =>
+      p.id === profileId ? { ...p, token: res.token } : p
+    );
+    const updated = next.find((p) => p.id === profileId)!;
+    this.persistProfiles(next, updated.id);
+    this.patch({
+      profiles: next,
+      activeProfileId: updated.id,
+      serverHost: resolveProfileAddress(updated),
+      settingsOpen: false,
+      authNeeded: false,
+    });
+    this.connectProfile(updated);
+    this.showToast(`Vinculado de forma segura a ${updated.name}`);
+    return true;
   }
 
   reconnectActiveProfile(): void {
@@ -919,39 +893,22 @@ export class AppStore {
     }
     this.haptic();
     const localSent = Boolean(getNativeBridge()?.sendLocalWol?.(target.macAddress));
-    const relayBase = buildWolRelayBaseUrl(this.state.wolRelay.url);
-    const relayToken = this.state.wolRelay.token.trim();
+    const relay = await sendRelayWolRequest(
+      this.state.wolRelay.url,
+      this.state.wolRelay.token,
+      target.macAddress
+    );
 
-    let relaySent = false;
-    let relayError = '';
-    if (relayBase && relayToken) {
-      try {
-        const res = await fetch(`${relayBase}/api/wol`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${relayToken}`,
-          },
-          body: JSON.stringify({ mac: target.macAddress }),
-        });
-        const data = (await res.json()) as { ok?: boolean; error?: string };
-        if (res.ok && data.ok) relaySent = true;
-        else relayError = data.error || `HTTP ${res.status}`;
-      } catch {
-        relayError = 'sin conexión al puente Proxmox';
-      }
-    }
-
-    if (relaySent) {
+    if (relay.sent) {
       this.showToast(`Encendiendo ${target.name} vía Proxmox — esperando Windows (~30s)...`);
-    } else if (localSent && !relayBase) {
+    } else if (localSent && !relay.hasRelay) {
       this.showToast(`Señal Wake-on-LAN Wi-Fi enviada a ${target.name}...`);
-    } else if (localSent && relayError) {
-      this.showToast(`Señal Wi-Fi enviada (Proxmox: ${relayError})`, true);
+    } else if (localSent && relay.error) {
+      this.showToast(`Señal Wi-Fi enviada (Proxmox: ${relay.error})`, true);
     } else {
       this.showToast(
-        relayError
-          ? `No se pudo enviar señal WoL (${relayError})`
+        relay.error
+          ? `No se pudo enviar señal WoL (${relay.error})`
           : 'Configura el Puente Wake-on-LAN Proxmox en Ajustes para encender desde fuera de casa',
         true
       );
