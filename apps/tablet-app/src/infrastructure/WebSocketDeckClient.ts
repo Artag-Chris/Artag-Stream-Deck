@@ -18,6 +18,7 @@ const RECONNECT_DELAY_MS = 2500;
 export class WebSocketDeckClient implements DeckClientPort {
   private ws: WebSocket | null = null;
   private wsUrl = '';
+  private wsToken = '';
   private status: ConnectionStatus = 'disconnected';
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -81,15 +82,12 @@ export class WebSocketDeckClient implements DeckClientPort {
       ? `${protocol}${hostPart}`
       : `${protocol}${hostPart}/ws/client`;
 
-    if (token && token.trim()) {
-      const sep = base.includes('?') ? '&' : '?';
-      return `${base}${sep}token=${encodeURIComponent(token.trim())}`;
-    }
     return base;
   }
 
   connect(address: string, token?: string): void {
     this.wsUrl = this.buildWsUrl(address, token);
+    this.wsToken = (token || '').trim();
     this.shouldReconnect = true;
     this.openSocket();
   }
@@ -219,7 +217,10 @@ export class WebSocketDeckClient implements DeckClientPort {
 
     let socket: WebSocket;
     try {
-      socket = new WebSocket(this.wsUrl);
+      const protocols = this.wsToken
+        ? ['artag-deck', `artag.token.${encodeURIComponent(this.wsToken)}`]
+        : undefined;
+      socket = protocols ? new WebSocket(this.wsUrl, protocols) : new WebSocket(this.wsUrl);
       this.ws = socket;
     } catch {
       this.setStatus('disconnected');

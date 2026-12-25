@@ -198,6 +198,28 @@ test('WebSocketGateway: blocks non-extension origins on /ws/bridge and validates
       Authorization: 'Bearer valid-token',
     });
     assert.equal(adminPairCode.status, 200);
+
+    const pingRes = await httpRequest(port, 'GET', '/api/ping', {
+      Host: `127.0.0.1:${port}`,
+    });
+    assert.equal(pingRes.status, 200);
+    const pingJson = JSON.parse(pingRes.body) as Record<string, unknown>;
+    assert.equal(pingJson.tlsEnabled, false);
+
+    const protoWs = await new Promise<{ ok: boolean; protocol?: string }>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/client`, [
+        'artag-deck',
+        'artag.token.valid-token',
+      ]);
+      ws.once('open', () => {
+        const protocol = ws.protocol;
+        ws.close();
+        resolve({ ok: true, protocol });
+      });
+      ws.once('error', () => resolve({ ok: false }));
+    });
+    assert.equal(protoWs.ok, true);
+    assert.equal(protoWs.protocol, 'artag-deck');
   } finally {
     gateway.stop();
   }

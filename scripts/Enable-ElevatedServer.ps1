@@ -1,22 +1,46 @@
-﻿# Ejecutar este script UNA VEZ en PowerShell como Administrador
+﻿# Configura la tarea programada 'ArtagStreamDeckServer'.
+# Uso:
+#   .\scripts\Enable-ElevatedServer.ps1          # Elevado (Bluetooth silencioso / WoL / Pre-Login)
+#   .\scripts\Enable-ElevatedServer.ps1 -Limited # Usuario estandar (menor privilegio)
+param(
+  [string]$InstallDir = '',
+  [switch]$Limited
+)
+
 $ErrorActionPreference = 'Stop'
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $isAdmin) {
-  Write-Host 'ERROR: Abre PowerShell como Administrador y vuelve a ejecutar este script.' -ForegroundColor Red
+if (-not $Limited -and -not $isAdmin) {
+  Write-Host 'ERROR: Abre PowerShell como Administrador o usa -Limited para menor privilegio.' -ForegroundColor Red
   exit 1
 }
 
-$runner = Join-Path $env:LOCALAPPDATA 'ArtagStreamDeck\run-server.cmd'
+if (-not $InstallDir) {
+  $pfCandidate = if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'ArtagStreamDeck' } else { '' }
+  $localCandidate = Join-Path $env:LOCALAPPDATA 'ArtagStreamDeck'
+  if ($pfCandidate -and (Test-Path (Join-Path $pfCandidate 'run-server.cmd'))) {
+    $InstallDir = $pfCandidate
+  } else {
+    $InstallDir = $localCandidate
+  }
+}
+
+$runner = Join-Path $InstallDir 'run-server.cmd'
 if (-not (Test-Path $runner)) {
-  Write-Host "ERROR: No se encontró $runner" -ForegroundColor Red
+  Write-Host "ERROR: No se encontro $runner" -ForegroundColor Red
   exit 1
+}
+
+if (-not $Limited -and $runner.StartsWith($env:LOCALAPPDATA, [StringComparison]::OrdinalIgnoreCase)) {
+  Write-Host '[ADVERTENCIA] run-server.cmd esta en %LOCALAPPDATA%. Se recomienda instalar en Program Files.' -ForegroundColor Yellow
+  Write-Host '              Restringiendo ACLs del script al usuario actual y Administradores...' -ForegroundColor Yellow
+  icacls $runner /inheritance:r /grant:r "*S-1-5-32-544:F" "*S-1-5-18:F" "$env:USERNAME:RX" | Out-Null
 }
 
 $taskName = 'ArtagStreamDeckServer'
 $startupLnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\ArtagStreamDeck.lnk'
 
-Write-Host '1) Deteniendo instancia actual no elevada...' -ForegroundColor Cyan
+Write-Host '1) Deteniendo instancia actual del servidor...' -ForegroundColor Cyan
 Get-CimInstance Win32_Process | Where-Object {
   ($_.Name -eq 'cmd.exe' -and $_.CommandLine -like '*run-server.cmd*') -or
   ($_.Name -eq 'node.exe' -and $_.CommandLine -like '*apps\pc-server\dist\index.js*')
@@ -29,10 +53,11 @@ if (Test-Path $startupLnk) {
   Remove-Item $startupLnk -Force
 }
 
-Write-Host "3) Creando tarea programada '$taskName' con privilegios elevados..." -ForegroundColor Cyan
+$runLevel = if ($Limited) { 'Limited' } else { 'Highest' }
+Write-Host "3) Registrando tarea '$taskName' (RunLevel: $runLevel)..." -ForegroundColor Cyan
 $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"$runner`""
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
-$principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest
+$principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel $runLevel
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
 
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
@@ -41,4 +66,4 @@ Write-Host "4) Iniciando '$taskName'..." -ForegroundColor Cyan
 Start-ScheduledTask -TaskName $taskName
 
 Start-Sleep -Seconds 2
-Write-Host 'Listo! Artag Stream Deck Server ahora corre como Administrador y arranca solo al iniciar sesión.' -ForegroundColor Green
+Write-Host "Listo! Artag Stream Deck Server corriendo con RunLevel $runLevel." -ForegroundColor Green

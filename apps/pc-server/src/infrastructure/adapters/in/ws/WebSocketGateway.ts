@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import http from 'http';
+import https from 'https';
 import os from 'os';
 import path from 'path';
 import { pipeline } from 'stream/promises';
@@ -82,12 +83,30 @@ function timingSafeEqualStr(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+const WS_SUBPROTOCOL = 'artag-deck';
+const WS_TOKEN_PROTOCOL_PREFIX = 'artag.token.';
+
+function extractSubprotocolToken(req: http.IncomingMessage): string {
+  const raw = req.headers['sec-websocket-protocol'];
+  if (!raw) return '';
+  const header = Array.isArray(raw) ? raw.join(',') : raw;
+  for (const part of header.split(',')) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(WS_TOKEN_PROTOCOL_PREFIX)) {
+      return decodeURIComponent(trimmed.slice(WS_TOKEN_PROTOCOL_PREFIX.length)).trim();
+    }
+  }
+  return '';
+}
+
 function extractBearerToken(req: http.IncomingMessage, parsedUrl?: URL): string {
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
     return authHeader.slice(7).trim();
   }
-  if (parsedUrl) {
+  const protoToken = extractSubprotocolToken(req);
+  if (protoToken) return protoToken;
+  if (parsedUrl && process.env.ARTAG_ALLOW_QUERY_TOKEN !== '0') {
     return (parsedUrl.searchParams.get('token') || '').trim();
   }
   return '';
@@ -119,7 +138,8 @@ function readJsonBody(req: http.IncomingMessage, maxBytes = 8192): Promise<Recor
 }
 
 export class WebSocketGateway {
-  private readonly httpServer: http.Server;
+  private readonly httpServer: http.Server | https.Server;
+  private readonly tlsEnabled: boolean;
   private readonly clientWss: WebSocketServer;
   private readonly bridgeWss: WebSocketServer;
   private readonly clients = new Set<WebSocket>();
@@ -141,12 +161,26 @@ export class WebSocketGateway {
     private readonly screenshotPort?: ScreenshotPort,
     private readonly remoteDesktopPort?: RemoteDesktopPort
   ) {
-    this.httpServer = http.createServer((req, res) => {
-      void this.handleHttp(req, res);
-    });
+    const certPath = (process.env.ARTAG_TLS_CERT || '').trim();
+    const keyPath = (process.env.ARTAG_TLS_KEY || '').trim();
+    if (certPath && keyPath && fs.existsSync(certPath) && fs.existsSync(keyPath)) {
+      this.httpServer = https.createServer(
+        { cert: fs.readFileSync(certPath), key: fs.readFileSync(keyPath) },
+        (req, res) => {
+          void this.handleHttp(req, res);
+        }
+      );
+      this.tlsEnabled = true;
+    } else {
+      this.httpServer = http.createServer((req, res) => {
+        void this.handleHttp(req, res);
+      });
+      this.tlsEnabled = false;
+    }
     this.clientWss = new WebSocketServer({
       noServer: true,
       maxPayload: MAX_CLIENT_WS_PAYLOAD_BYTES,
+      handleProtocols: (protocols) => (protocols.has(WS_SUBPROTOCOL) ? WS_SUBPROTOCOL : false),
     });
     this.bridgeWss = new WebSocketServer({
       noServer: true,
@@ -344,6 +378,7 @@ export class WebSocketGateway {
         service: 'artag-stream-deck-server',
         version: this.serverVersion,
         authRequired: this.auth.isAuthRequired(),
+        tlsEnabled: this.tlsEnabled,
         bootMode: this.bootMode,
       });
       return;
