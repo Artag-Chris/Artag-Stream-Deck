@@ -33,18 +33,24 @@ if (-not (Test-Path $runner)) {
 
 if (-not $Limited -and $runner.StartsWith($env:LOCALAPPDATA, [StringComparison]::OrdinalIgnoreCase)) {
   Write-Host '[ADVERTENCIA] La instalacion esta en %LOCALAPPDATA%. Se recomienda instalar en Program Files.' -ForegroundColor Yellow
-  Write-Host '              Restringiendo ACLs de scripts y dist al usuario actual (solo lectura) y Administradores...' -ForegroundColor Yellow
+  Write-Host '              Restringiendo ACLs de scripts, dist y dependencias al usuario actual (solo lectura) y Administradores...' -ForegroundColor Yellow
   $targets = @(
     $runner,
     (Join-Path $InstallDir 'start-hidden.vbs'),
-    (Join-Path $InstallDir 'apps\pc-server\dist')
+    (Join-Path $InstallDir 'run-boot-server.cmd'),
+    (Join-Path $InstallDir 'apps\pc-server\dist'),
+    (Join-Path $InstallDir 'packages\contracts\dist'),
+    (Join-Path $InstallDir 'node_modules')
   )
   foreach ($target in $targets) {
     if (Test-Path $target) {
       if ((Get-Item $target).PSIsContainer) {
-        icacls $target /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "$env:USERNAME:(OI)(CI)RX" | Out-Null
+        icacls $target /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "${env:USERNAME}:(OI)(CI)RX" | Out-Null
       } else {
-        icacls $target /inheritance:r /grant:r "*S-1-5-32-544:F" "*S-1-5-18:F" "$env:USERNAME:RX" | Out-Null
+        icacls $target /inheritance:r /grant:r "*S-1-5-32-544:F" "*S-1-5-18:F" "${env:USERNAME}:RX" | Out-Null
+      }
+      if ($LASTEXITCODE -ne 0) {
+        Write-Host "[ADVERTENCIA] No se pudo aplicar ACL a $target (exit $LASTEXITCODE)" -ForegroundColor Red
       }
     }
   }

@@ -336,7 +336,7 @@ export class WebSocketGateway {
     const token = extractBearerToken(req, parsedUrl);
     const device = this.auth.verifyToken(token);
     if (!device) return null;
-    return normalizeDeviceRole(device.role, 'admin');
+    return normalizeDeviceRole(device.role, 'control');
   }
 
   private requireHttpRole(
@@ -700,6 +700,8 @@ export class WebSocketGateway {
     for (const ws of this.clients) {
       if (this.clientDeviceIds.get(ws) === deviceId) {
         this.clients.delete(ws);
+        this.clientRoles.delete(ws);
+        this.clientDeviceIds.delete(ws);
         try {
           ws.close(4001, 'Dispositivo revocado');
         } catch {

@@ -11,7 +11,7 @@ $StartupDir = [Environment]::GetFolderPath('Startup')
 $Shortcut   = Join-Path $StartupDir 'ArtagStreamDeck.lnk'
 
 Write-Host '[*] Deteniendo tareas programadas y procesos de Artag Stream Deck...' -ForegroundColor Yellow
-foreach ($taskName in @('ArtagStreamDeckServer', 'ArtagStreamDeckBootServer')) {
+foreach ($taskName in @('ArtagStreamDeckServer', 'ArtagStreamDeckBootServer', 'ArtagStreamDeck-PreLogin')) {
   if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
     Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue | Out-Null
     Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
