@@ -41,6 +41,7 @@ import {
   STORAGE_WOL_RELAY_KEY,
   loadProfiles,
 } from './store/storage';
+import { DeviceCommandsCoordinator } from './store/deviceCommands';
 import {
   buildHttpBaseUrl,
   buildWolRelayBaseUrl,
@@ -93,8 +94,7 @@ export class AppStore {
   private readonly seenAgentNotifIds = new Set<string>();
   private readonly seenAgentRequestKeys = new Set<string>();
   private readonly seenDeviceAlertIds = new Set<string>();
-  private readonly executedDeviceCmdIds = new Set<string>();
-  private localHostId: string | null = null;
+  private readonly deviceCommands = new DeviceCommandsCoordinator();
   private devicesAlertsSeeded = false;
   private agentStateSeeded = false;
   private agentsDirectOpen = false;
@@ -396,31 +396,13 @@ export class AppStore {
               this.triggerCompletionAlert(title, a.message);
             }
           }
-          // Execute remote BT commands targeted specifically at this Android device
-          const cmds = devSt?.pendingCommands || [];
-          const myId = this.getLocalHostId();
-          if (myId && cmds.length) {
-            const bridge = getNativeBridge();
-            for (const cmd of cmds) {
-              if (!cmd?.id || cmd.targetHostId !== myId || this.executedDeviceCmdIds.has(cmd.id)) {
-                continue;
-              }
-              this.executedDeviceCmdIds.add(cmd.id);
-              try {
-                if (cmd.action === 'disconnect' && bridge?.disconnectBluetoothDevice) {
-                  bridge.disconnectBluetoothDevice(cmd.address);
-                } else if (cmd.action === 'connect' && bridge?.connectBluetoothDevice) {
-                  bridge.connectBluetoothDevice(cmd.address);
-                }
-              } catch {
-                // ignore
-              }
-              void this.triggerAction('devices', 'ack_command', { commandId: cmd.id });
-              setTimeout(() => {
-                void this.reportLocalDevices();
-              }, 1500);
+          this.deviceCommands.executePendingCommands(
+            devSt?.pendingCommands || [],
+            (mod, act, payload) => this.triggerAction(mod, act, payload),
+            () => {
+              void this.reportLocalDevices();
             }
-          }
+          );
         }
         this.patch({
           moduleStates: nextStates,
@@ -613,37 +595,14 @@ export class AppStore {
   }
 
   getLocalHostId(): string | null {
-    if (this.localHostId) return this.localHostId;
-    const bridge = getNativeBridge();
-    if (!bridge?.getLocalDevicesReport) return null;
-    try {
-      const raw = bridge.getLocalDevicesReport();
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as { id?: string };
-      if (parsed.id) {
-        this.localHostId = parsed.id;
-        return parsed.id;
-      }
-    } catch {
-      // ignore
-    }
-    return null;
+    return this.deviceCommands.getLocalHostId();
   }
 
   async reportLocalDevices(): Promise<void> {
-    if (this.state.connectionStatus !== 'connected') return;
-    const bridge = getNativeBridge();
-    if (!bridge?.getLocalDevicesReport) return;
-    try {
-      const raw = bridge.getLocalDevicesReport();
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      if (!parsed.id || !parsed.name) return;
-      this.localHostId = String(parsed.id);
-      await this.triggerAction('devices', 'report_host', parsed);
-    } catch {
-      // ignore local report errors
-    }
+    await this.deviceCommands.reportLocalDevices(
+      this.state.connectionStatus === 'connected',
+      (mod, act, payload) => this.triggerAction(mod, act, payload)
+    );
   }
 
   getActiveHttpEndpoint(): { baseUrl: string; token: string } | null {
