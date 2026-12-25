@@ -25,62 +25,22 @@ import type {
 } from '../../../domain/ports/out/AgentHarnessPort.js';
 import type { HarnessConfigPort, HarnessConfigSnapshot } from '../../../domain/ports/out/HarnessConfigPort.js';
 import type { AgentAnnotationsPort } from '../../../domain/ports/out/AgentAnnotationsPort.js';
+import {
+  MAX_DISMISSED_IDS,
+  MAX_NOTIFICATIONS,
+  MAX_PENDING_REQUESTS_PER_HARNESS,
+  MAX_PROCESSED_MSG_IDS,
+  OPTIMISTIC_RUNNING_WINDOW_MS,
+  RECONNECT_EXEMPT_KEYS,
+  errorMessage,
+  messageDedupeKey,
+  sleep,
+  type AnnotationKey,
+  type HarnessModuleOptions,
+  type HarnessRuntime,
+} from './harnessUtils.js';
 
-type AnnotationKey = 'pinned' | 'starred' | 'archived';
-
-interface HarnessRuntime {
-  adapter: AgentHarnessPort;
-  available: boolean;
-  mode: string;
-  detail: string;
-  checked: boolean;
-  updatedAt: number;
-  conversations: AgentConversation[];
-  models: AgentModelOption[];
-  agents: string[];
-  selectedConversationId: string | null;
-  selectedMessages: AgentMessage[];
-  selectedMessagesFor: string | null;
-  previousRunStates: Map<string, AgentRunState>;
-  pendingOutcome: Map<string, AgentTaskOutcome>;
-  optimisticRunningAt: Map<string, number>;
-  pendingRequests: AgentPendingRequest[];
-  dismissedRequestIds: Set<string>;
-  handlingRequestIds: Set<string>;
-  processedClientMsgIds: Set<string>;
-  sendChain: Promise<void>;
-  pollTimer: ReturnType<typeof setTimeout> | null;
-  quickPollTimer: ReturnType<typeof setTimeout> | null;
-  polling: Promise<void> | null;
-  unsubscribeEvents: (() => void) | null;
-}
-
-export interface HarnessModuleOptions {
-  enableAutoPoll?: boolean;
-  /** Pausa entre envíos consecutivos al mismo harness (protege portapapeles/foco). */
-  sendThrottleMs?: number;
-}
-
-const MAX_NOTIFICATIONS = 20;
-const MAX_PENDING_REQUESTS_PER_HARNESS = 30;
-const MAX_DISMISSED_IDS = 500;
-const MAX_PROCESSED_MSG_IDS = 200;
-const OPTIMISTIC_RUNNING_WINDOW_MS = 2500;
-const RECONNECT_EXEMPT_KEYS = new Set(['model', 'agent', 'delivery', 'pollIntervalMs', 'enabled']);
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function errorMessage(err: unknown, fallback: string): string {
-  if (err instanceof Error && err.message) return err.message;
-  if (typeof err === 'string' && err) return err;
-  return fallback;
-}
-
-function messageDedupeKey(harnessId: string, conversationId: string | undefined, clientMsgId: string): string {
-  return `${harnessId}:${conversationId || ''}:${clientMsgId}`;
-}
+export type { HarnessModuleOptions };
 
 export class HarnessModule implements DeckModulePort {
   readonly descriptor: ModuleDescriptor = {
