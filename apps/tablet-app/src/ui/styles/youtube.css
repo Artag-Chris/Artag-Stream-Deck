@@ -1,3 +1,466 @@
+/* YouTube Submenu View */
+.yt-view {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.yt-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.back-btn,
+.chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 9px 15px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.back-btn:active,
+.chip-btn:active {
+  transform: scale(0.95);
+}
+
+.btn-svg {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+}
+.btn-svg svg {
+  width: 18px;
+  height: 18px;
+}
+
+.yt-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 1.15rem;
+  font-weight: 800;
+}
+.yt-logo {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  color: #ff0033;
+}
+.yt-logo svg {
+  width: 28px;
+  height: 28px;
+}
+
+.yt-subbar-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.yt-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1.05fr 1fr;
+  gap: 14px;
+  min-height: 0;
+}
+
+/* Left Column: Now Playing + Search */
+.yt-left {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.now-playing-card {
+  display: flex;
+  gap: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 12px;
+  flex-shrink: 0;
+}
+
+.np-thumb {
+  width: 152px;
+  height: 86px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #0d101b;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.np-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.np-thumb-fallback {
+  width: 40px;
+  height: 40px;
+  color: #ff0033;
+  opacity: 0.7;
+}
+
+.np-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.np-status {
+  display: inline-flex;
+  align-self: flex-start;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--muted);
+}
+.np-status.live {
+  background: rgba(34, 197, 94, 0.2);
+  color: #86efac;
+}
+.np-status.paused {
+  background: rgba(99, 102, 241, 0.2);
+  color: #c7d2fe;
+}
+.np-status.warn {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+}
+
+.np-title {
+  font-size: 0.98rem;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.np-channel {
+  font-size: 0.8rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.np-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.74rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.np-progress-track {
+  flex: 1;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.np-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #ff0033, #fb7185);
+  transition: width 0.5s linear;
+}
+
+/* Search Panel */
+.yt-search-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 12px;
+}
+
+.yt-search-form {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.yt-search-form input {
+  flex: 1;
+  background: #0a0d16;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 11px 14px;
+  font-size: 0.95rem;
+  outline: none;
+  user-select: text;
+}
+.yt-search-form input:focus {
+  border-color: #ff0033;
+}
+
+.search-submit {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: #ff0033;
+  color: #fff;
+  border: none;
+  border-radius: 12px;
+  padding: 0 16px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.search-submit:active {
+  transform: scale(0.95);
+}
+
+.yt-results {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 4px;
+}
+
+.yt-results-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.88rem;
+  padding: 20px;
+}
+
+.yt-result-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 8px;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.yt-result-item:active {
+  transform: scale(0.98);
+  border-color: #ff0033;
+}
+
+.res-thumb {
+  position: relative;
+  width: 112px;
+  height: 63px;
+  border-radius: 9px;
+  overflow: hidden;
+  background: #000;
+  flex-shrink: 0;
+}
+.res-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.res-dur {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  background: rgba(0, 0, 0, 0.82);
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+
+.res-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.res-title {
+  font-size: 0.88rem;
+  font-weight: 700;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.res-channel {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+/* Right Column: Deck Grid + Volume */
+.yt-right {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.yt-deck-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  gap: 12px;
+  min-height: 0;
+}
+
+.deck-key {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: linear-gradient(160deg, rgba(28, 34, 52, 0.96), rgba(16, 20, 34, 0.98));
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--key-accent, #6366f1);
+  border-radius: 18px;
+  color: var(--text);
+  cursor: pointer;
+  overflow: hidden;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.32);
+  transition: transform 0.1s ease, box-shadow 0.15s ease;
+}
+
+.deck-key::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 0%, var(--key-accent, #6366f1), transparent 72%);
+  opacity: 0.14;
+  pointer-events: none;
+}
+
+.deck-key.primary-key {
+  background: linear-gradient(160deg, rgba(255, 0, 51, 0.25), rgba(20, 22, 36, 0.98));
+}
+
+.deck-key.is-active {
+  border-color: var(--key-accent);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--key-accent) 40%, transparent);
+}
+.deck-key.is-active::after {
+  opacity: 0.3;
+}
+
+.deck-key:active,
+.deck-key.pressed {
+  transform: scale(0.94);
+}
+
+.key-icon {
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.key-icon svg {
+  width: 28px;
+  height: 28px;
+}
+
+.key-label {
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+/* Volume Card */
+.yt-volume-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.vol-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+.vol-header strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.vol-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.vol-step-btn {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.vol-step-btn svg {
+  width: 22px;
+  height: 22px;
+}
+.vol-step-btn:active {
+  transform: scale(0.92);
+}
+
+#ytVolSlider {
+  flex: 1;
+  height: 10px;
+  accent-color: #ff0033;
+  cursor: pointer;
+}
+
+
 /* ============================================================
    YOUTUBE VIEW 2.0 — VIEWPORT-FITTED + CARRUSEL DE VENTANAS
    ============================================================ */

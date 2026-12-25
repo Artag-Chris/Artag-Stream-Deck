@@ -2,6 +2,7 @@ import type { RecompGame } from '@artag/contracts';
 import type { AppStore } from '../../../application/AppStore';
 import { ModsModalController } from '../../components/ModsModal';
 import { ICONS } from '../../icons';
+import '../../styles/recomp.css';
 
 type RecompTab = 'installed' | 'catalog';
 
