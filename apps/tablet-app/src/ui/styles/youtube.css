@@ -342,67 +342,6 @@
   min-height: 0;
 }
 
-.deck-key {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  background: linear-gradient(160deg, rgba(28, 34, 52, 0.96), rgba(16, 20, 34, 0.98));
-  border: 1px solid var(--border);
-  border-top: 3px solid var(--key-accent, #6366f1);
-  border-radius: 18px;
-  color: var(--text);
-  cursor: pointer;
-  overflow: hidden;
-  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.32);
-  transition: transform 0.1s ease, box-shadow 0.15s ease;
-}
-
-.deck-key::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(circle at 50% 0%, var(--key-accent, #6366f1), transparent 72%);
-  opacity: 0.14;
-  pointer-events: none;
-}
-
-.deck-key.primary-key {
-  background: linear-gradient(160deg, rgba(255, 0, 51, 0.25), rgba(20, 22, 36, 0.98));
-}
-
-.deck-key.is-active {
-  border-color: var(--key-accent);
-  box-shadow: 0 0 18px color-mix(in srgb, var(--key-accent) 40%, transparent);
-}
-.deck-key.is-active::after {
-  opacity: 0.3;
-}
-
-.deck-key:active,
-.deck-key.pressed {
-  transform: scale(0.94);
-}
-
-.key-icon {
-  width: 30px;
-  height: 30px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.key-icon svg {
-  width: 28px;
-  height: 28px;
-}
-
-.key-label {
-  font-size: 0.9rem;
-  font-weight: 700;
-}
-
 /* Volume Card */
 .yt-volume-card {
   background: var(--surface);
