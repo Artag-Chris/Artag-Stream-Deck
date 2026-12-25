@@ -1,27 +1,52 @@
 import fs from 'fs';
 import os from 'os';
-import path from 'path';
-import { execFile, spawn, type ChildProcess } from 'child_process';
+import { spawn, type ChildProcess } from 'child_process';
 import type {
   AgentConversation,
   AgentMessage,
   AgentModelOption,
   AgentPendingRequest,
-  AgentRequestOption,
   AgentRunState,
   AgentTaskOutcome,
 } from '@artag/contracts';
 import type {
   AgentConversationAnnotations,
+  AgentFocusHints,
   AgentHarnessEvent,
   AgentHarnessPort,
   AgentRequestAnswer,
   AgentRuntimeStatus,
-  AgentFocusHints,
   CreateAgentConversationInput,
   SendAgentPromptInput,
 } from '../../../../domain/ports/out/AgentHarnessPort.js';
 import type { HarnessConfigPort } from '../../../../domain/ports/out/HarnessConfigPort.js';
+import {
+  discoverOpenCodeProcessPorts,
+  readOpenCodeServiceJson,
+  resolveOpenCodeExe,
+  stopOpenCodeChild,
+  type ServiceJsonCache,
+} from './openCodeDiscovery.js';
+import {
+  mapOpenCodeForm,
+  mapOpenCodePermission,
+  mapOpenCodeQuestion,
+  mapOpenCodeSession,
+} from './openCodeMappers.js';
+import { runOpenCodeSseLoop } from './openCodeSse.js';
+import {
+  MAX_MODELS_FALLBACK,
+  MAX_MODEL_OPTIONS,
+  basicAuth,
+  dedupeStrings,
+  normalizeOpenCodeMessage,
+  normalizeOpenCodeOutcome,
+  normalizeUrl,
+  parseOpenCodeSseBlock,
+  sleep,
+  translateOpenCodeEvent,
+  type ParsedSseEvent,
+} from './openCodeUtils.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Raw = Record<string, any>;
@@ -31,11 +56,8 @@ export type OpenCodeHarnessEventType = string;
 
 export interface LocalOpenCodeOptions {
   homeDir?: string;
-  /** URL fija (tests o configuración explícita). */
   baseUrl?: string;
-  /** Contraseña forzada (tests). Si se omite se usa config/service.json. */
   password?: string;
-  /** No buscar procesos/servidores: usar solo options.baseUrl o config.url. */
   skipDiscovery?: boolean;
   skipProcessDiscovery?: boolean;
   spawnTimeoutMs?: number;
@@ -43,30 +65,8 @@ export interface LocalOpenCodeOptions {
   modelsCacheMs?: number;
   sseEnabled?: boolean;
   fetchImpl?: typeof fetch;
-  /** Fuerza dialecto (tests); en producción se detecta por API. */
   forceDialect?: OpenCodeDialect;
 }
-
-import {
-  MAX_DETAIL_LEN,
-  MAX_MODELS_FALLBACK,
-  MAX_MODEL_OPTIONS,
-  MAX_TEXT_LEN,
-  basicAuth,
-  dedupeStrings,
-  extractTextFromParts,
-  normalizeOpenCodeMessage,
-  normalizeOpenCodeOutcome,
-  normalizeUrl,
-  optionText,
-  optionValue,
-  parseOpenCodeSseBlock,
-  sleep,
-  summarizeMetadata,
-  toIsoTime,
-  translateOpenCodeEvent,
-  type ParsedSseEvent,
-} from './openCodeUtils.js';
 
 export {
   normalizeOpenCodeMessage,
@@ -97,7 +97,7 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
   private generation = 0;
   private disposed = false;
 
-  private serviceCache: { mtimeMs: number; password: string; url: string } | null = null;
+  private serviceCache: ServiceJsonCache | null = null;
   private processPortsCache: { at: number; ports: number[] } | null = null;
   private serveChild: ChildProcess | null = null;
   private serveError = '';
@@ -120,10 +120,6 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
     this.homeDir = options.homeDir || os.homedir();
     this.fetchFn = options.fetchImpl || ((input, init) => fetch(input, init));
   }
-
-  // ---------------------------------------------------------------------------
-  // Configuración
-  // ---------------------------------------------------------------------------
 
   private cfgValue(key: string): unknown {
     try {
@@ -162,36 +158,17 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
   }
 
   private delivery(): 'steer' | 'queue' {
-    const d = this.cfgString('delivery', 'steer');
-    return d === 'queue' ? 'queue' : 'steer';
+    return this.cfgString('delivery', 'steer') === 'queue' ? 'queue' : 'steer';
   }
 
   private directory(): string {
-    const dir = this.cfgString('directory', '');
-    if (dir) return dir;
-    return '';
+    return this.cfgString('directory', '');
   }
 
   private readServiceJson(): { password: string; url: string } {
-    const filePath = path.join(this.homeDir, '.config', 'opencode', 'service.json');
-    try {
-      const stat = fs.statSync(filePath);
-      if (this.serviceCache && this.serviceCache.mtimeMs === stat.mtimeMs) {
-        return { password: this.serviceCache.password, url: this.serviceCache.url };
-      }
-      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Raw;
-      const password = typeof parsed.password === 'string' ? parsed.password : '';
-      let url = '';
-      if (typeof parsed.url === 'string') url = normalizeUrl(parsed.url);
-      else if (typeof parsed.address === 'string') url = normalizeUrl(parsed.address);
-      else if (typeof parsed.port === 'number') {
-        url = normalizeUrl(`http://${typeof parsed.host === 'string' ? parsed.host : '127.0.0.1'}:${parsed.port}`);
-      }
-      this.serviceCache = { mtimeMs: stat.mtimeMs, password, url };
-      return { password, url };
-    } catch {
-      return { password: '', url: '' };
-    }
+    const res = readOpenCodeServiceJson(this.homeDir, this.serviceCache);
+    this.serviceCache = res.cache;
+    return { password: res.password, url: res.url };
   }
 
   private resolvePassword(): string {
@@ -206,10 +183,6 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
     return this.readServiceJson().password;
   }
 
-  // ---------------------------------------------------------------------------
-  // Descubrimiento y conexión
-  // ---------------------------------------------------------------------------
-
   private async discoverProcessPorts(): Promise<number[]> {
     if (process.platform !== 'win32' || this.options.skipDiscovery || this.options.skipProcessDiscovery) {
       return [];
@@ -218,24 +191,7 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
     if (this.processPortsCache && now - this.processPortsCache.at < 5000) {
       return this.processPortsCache.ports;
     }
-    const script =
-      "$ErrorActionPreference='SilentlyContinue'; Get-Process -Name 'opencode-cli','opencode-desktop','opencode' -ErrorAction SilentlyContinue | ForEach-Object { Get-NetTCPConnection -OwningProcess $_.Id -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty LocalPort } | Sort-Object -Unique; exit 0";
-    const ports = await new Promise<number[]>((resolve) => {
-      execFile(
-        'powershell.exe',
-        ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script],
-        { timeout: 2500, windowsHide: true, maxBuffer: 64 * 1024 },
-        (err, stdout) => {
-          // Aunque PowerShell devuelva código de error (p. ej. si falta un proceso),
-          // stdout puede contener los puertos válidos.
-          const parsed = String(stdout || '')
-            .split(/\r?\n/)
-            .map((l) => Number(l.trim()))
-            .filter((n) => Number.isInteger(n) && n > 0 && n <= 65535);
-          resolve(Array.from(new Set(parsed)));
-        }
-      );
-    });
+    const ports = await discoverOpenCodeProcessPorts();
     this.processPortsCache = { at: now, ports };
     return ports;
   }
@@ -258,7 +214,6 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
       return [`http://127.0.0.1:${port}`];
     }
 
-    // Auto: URL explícita, service.json de Rune, procesos abiertos y puerto por defecto
     const list: string[] = [];
     if (fixedBase) list.push(fixedBase);
     if (configuredUrl) list.push(configuredUrl);
@@ -360,9 +315,7 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
           headers,
           timeoutMs: 2500,
         });
-        if (probe.status === 404) dialect = 'rune';
-        else if (probe.ok) dialect = 'cli';
-        else dialect = 'rune';
+        dialect = probe.status === 404 ? 'rune' : probe.ok ? 'cli' : 'rune';
       } catch {
         return { ok: false, error: `No se pudo detectar el dialecto de OpenCode en ${url}` };
       }
@@ -371,10 +324,9 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
     this.baseUrl = url;
     this.dialect = dialect;
     this.activePassword = password;
-    this.serverDirectory =
-      typeof location.directory === 'string' ? location.directory : '';
+    this.serverDirectory = typeof location.directory === 'string' ? location.directory : '';
     this.lastConnectError = '';
-    this.startEventStream(url, dialect);
+    this.startEventStream(url);
     return { ok: true, error: '' };
   }
 
@@ -398,9 +350,8 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
       if (mode === 'auto' && this.cfgBool('autoStart', false) && !this.options.skipDiscovery) {
         const port = this.port();
         const started = await this.ensureServe(port);
-        const autoUrl = `http://127.0.0.1:${port}`;
         if (started) {
-          const attempt = await this.tryConnect(autoUrl);
+          const attempt = await this.tryConnect(`http://127.0.0.1:${port}`);
           if (attempt.ok) return true;
           errors.push(attempt.error);
         } else if (this.serveError) {
@@ -426,7 +377,7 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
       this.stopServeChild();
     }
 
-    const exe = this.resolveOpencodeExe();
+    const exe = resolveOpenCodeExe(this.homeDir);
     if (!exe) {
       this.serveError = 'No se encontró el ejecutable opencode para iniciar el servidor';
       return false;
@@ -438,15 +389,11 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
     }
     try {
       const cwd = configuredDir || this.serverDirectory || this.homeDir;
-      const child = spawn(
-        exe,
-        ['serve', '--port', String(port), '--hostname', '127.0.0.1'],
-        {
-          cwd: fs.existsSync(cwd) ? cwd : this.homeDir,
-          windowsHide: true,
-          stdio: 'ignore',
-        }
-      );
+      const child = spawn(exe, ['serve', '--port', String(port), '--hostname', '127.0.0.1'], {
+        cwd: fs.existsSync(cwd) ? cwd : this.homeDir,
+        windowsHide: true,
+        stdio: 'ignore',
+      });
       this.serveChild = child;
       child.on('exit', () => {
         if (this.serveChild === child) this.serveChild = null;
@@ -469,58 +416,10 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
     }
   }
 
-  private resolveOpencodeExe(): string | null {
-    const candidates: string[] = [];
-    if (process.env.OPENCODE_BIN) candidates.push(process.env.OPENCODE_BIN);
-    if (process.env.APPDATA) {
-      candidates.push(
-        path.join(process.env.APPDATA, 'npm', 'node_modules', 'opencode-ai', 'bin', 'opencode.exe')
-      );
-    }
-    candidates.push(path.join(this.homeDir, '.opencode', 'bin', 'opencode.exe'));
-    for (const c of candidates) {
-      try {
-        if (c && fs.existsSync(c)) return c;
-      } catch {
-        // ignore
-      }
-    }
-    if (process.platform === 'win32') {
-      try {
-        // where.exe es un binario del sistema: no usa PowerShell.
-        const out = require('child_process').execFileSync('where.exe', ['opencode'], {
-          encoding: 'utf8',
-          timeout: 2000,
-          windowsHide: true,
-          stdio: ['ignore', 'pipe', 'ignore'],
-        }) as string;
-        for (const line of out.split(/\r?\n/)) {
-          const trimmed = line.trim();
-          if (trimmed.toLowerCase().endsWith('.exe') && fs.existsSync(trimmed)) return trimmed;
-        }
-      } catch {
-        // ignore
-      }
-    }
-    return null;
-  }
-
   private stopServeChild(): void {
     const child = this.serveChild;
     this.serveChild = null;
-    if (!child || !child.pid) return;
-    try {
-      child.kill();
-    } catch {
-      // ignore
-    }
-    if (process.platform === 'win32') {
-      try {
-        execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {});
-      } catch {
-        // ignore
-      }
-    }
+    stopOpenCodeChild(child);
   }
 
   private async quickHealthy(url: string): Promise<boolean> {
@@ -545,10 +444,6 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
     return false;
   }
 
-  // ---------------------------------------------------------------------------
-  // Eventos SSE (reconciliación inmediata; el polling sigue siendo la verdad)
-  // ---------------------------------------------------------------------------
-
   subscribeEvents(listener: (event: AgentHarnessEvent) => void): () => void {
     this.eventListeners.add(listener);
     return () => {
@@ -561,12 +456,12 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
       try {
         listener(ev);
       } catch {
-        // ignorar errores de listeners
+        // ignore listener errors
       }
     }
   }
 
-  private startEventStream(baseUrl: string, dialect: OpenCodeDialect): void {
+  private startEventStream(baseUrl: string): void {
     if (this.options.sseEnabled === false || this.disposed) return;
     if (this.sseBaseUrl === baseUrl && this.sseAbort && !this.sseAbort.signal.aborted) return;
     this.sseAbort?.abort();
@@ -576,45 +471,14 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
     const gen = this.generation;
     this.liveStatus.clear();
 
-    const run = async () => {
-      let backoff = 900;
-      while (!this.disposed && gen === this.generation && !controller.signal.aborted) {
-        try {
-          const headers: Record<string, string> = { Accept: 'text/event-stream' };
-          if (this.activePassword) headers.Authorization = basicAuth(this.activePassword);
-          const res = await this.fetchFn(`${baseUrl}/api/event`, {
-            headers,
-            signal: controller.signal,
-          });
-          if (!res.ok || !res.body) throw new Error(`SSE HTTP ${res.status}`);
-          backoff = 900;
-          const reader = res.body.getReader();
-          const decoder = new TextDecoder();
-          let buffer = '';
-          // eslint-disable-next-line no-constant-condition
-          while (true) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            let boundary = /\r?\n\r?\n/.exec(buffer);
-            while (boundary && boundary.index !== undefined) {
-              const block = buffer.slice(0, boundary.index);
-              buffer = buffer.slice(boundary.index + boundary[0].length);
-              const rawEvent = parseOpenCodeSseBlock(block);
-              if (rawEvent) this.handleSseEvent(rawEvent);
-              boundary = /\r?\n\r?\n/.exec(buffer);
-            }
-          }
-        } catch {
-          if (controller.signal.aborted || this.disposed) break;
-        }
-        if (this.disposed || gen !== this.generation || controller.signal.aborted) break;
-        await sleep(backoff);
-        backoff = Math.min(backoff * 2, 7000);
-      }
-    };
-    this.sseTask = run().catch(() => {});
-    void dialect;
+    this.sseTask = runOpenCodeSseLoop({
+      baseUrl,
+      password: this.activePassword,
+      fetchFn: this.fetchFn,
+      signal: controller.signal,
+      isActive: () => !this.disposed && gen === this.generation,
+      onEvent: (rawEvent) => this.handleSseEvent(rawEvent),
+    }).catch(() => {});
   }
 
   private handleSseEvent(rawEvent: Raw): void {
@@ -641,24 +505,17 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
       if (sessionId) {
         this.liveStatus.set(sessionId, { state: 'idle', at: now });
         if (outcome) this.liveOutcome.set(sessionId, outcome);
-        else if (type === 'session.idle') {
-          // session.idle no trae outcome; si había uno en vuelo se conserva
-        }
       }
-    } else if (type === 'form.created' && formSessionId) {
-      this.formSessions.add(formSessionId);
-    } else if ((type === 'form.replied' || type === 'form.cancelled') && formSessionId) {
-      // se confirmará en el siguiente listado de formularios
+    } else if (
+      (type === 'form.created' || type === 'form.replied' || type === 'form.cancelled') &&
+      formSessionId
+    ) {
       this.formSessions.add(formSessionId);
     }
 
     if (sessionId && outcome) this.liveOutcome.set(sessionId, outcome);
     this.emitEvent({ type, sessionId, outcome });
   }
-
-  // ---------------------------------------------------------------------------
-  // AgentHarnessPort: estado y capacidades
-  // ---------------------------------------------------------------------------
 
   getCapabilities(): string[] {
     return [
@@ -731,83 +588,12 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
     this.eventListeners.clear();
   }
 
-  // ---------------------------------------------------------------------------
-  // Sesiones y mensajes
-  // ---------------------------------------------------------------------------
-
-  private findConversationTitle(conversations: AgentConversation[], id: string, fallback = 'OpenCode'): string {
-    const found = conversations.find((c) => c.id === id);
-    return found?.title || fallback;
-  }
-
-  private mapSession(raw: Raw, activeIds: Set<string>, activeLookupOk: boolean): AgentConversation {
-    const id = String(raw.id || '');
-    const updatedMs =
-      typeof raw.time?.updated === 'number'
-        ? raw.time.updated
-        : typeof raw.time?.created === 'number'
-          ? raw.time.created
-          : 0;
-    const updatedIso =
-      updatedMs > 0 ? new Date(updatedMs).toISOString() : toIsoTime(raw.time?.updated || raw.time?.created);
-
-    let runState: AgentRunState = 'idle';
-    if (activeIds.has(id)) {
-      runState = 'running';
-    } else if (!activeLookupOk) {
-      const live = this.liveStatus.get(id);
-      if (live && live.state === 'running' && Date.now() - live.at < 90_000) runState = 'running';
-    }
-
-    const outcome =
-      normalizeOpenCodeOutcome(raw.outcome) ||
-      (runState === 'idle' ? this.liveOutcome.get(id) : undefined);
-
-    const title =
-      (typeof raw.title === 'string' && raw.title.trim()) ||
-      `Sesión ${id.slice(0, 8) || 'OpenCode'}`;
-
-    let summary = '';
-    if (raw.agent || raw.model?.id) {
-      const parts: string[] = [];
-      if (raw.agent) parts.push(String(raw.agent));
-      if (raw.model?.id) parts.push(String(raw.model.id));
-      summary = parts.join(' · ');
-    } else if (typeof raw.location?.directory === 'string') {
-      summary = raw.location.directory;
-    }
-    summary = summary.replace(/\s+/g, ' ').trim().slice(0, 90);
-
-    const tags: string[] = [];
-    if (Array.isArray(raw.metadata?.tags)) {
-      for (const t of raw.metadata.tags) {
-        if (typeof t === 'string' && t.trim()) tags.push(t.trim());
-      }
-    }
-
-    return {
-      id,
-      harnessId: 'opencode',
-      title,
-      summary,
-      runState,
-      pinned: false,
-      starred: false,
-      archived: raw.time?.archived != null || raw.archived === true,
-      tags,
-      updateTime: updatedIso,
-      ...(outcome ? { outcome } : {}),
-    };
-  }
-
   async listConversations(pageSize = 30): Promise<AgentConversation[]> {
     if (!(await this.connect())) {
       throw new Error(this.lastConnectError || 'OpenCode no conectado');
     }
     const limit = Math.max(1, Math.min(100, pageSize));
-    const res = await this.api<{ data?: Raw[] }>(
-      `/api/session?limit=${limit}&order=desc`
-    );
+    const res = await this.api<{ data?: Raw[] }>(`/api/session?limit=${limit}&order=desc`);
     const rawList = Array.isArray(res?.data) ? res.data.filter((x) => x && x.id) : [];
 
     let activeIds = new Set<string>();
@@ -825,7 +611,9 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
       activeLookupOk = false;
     }
 
-    return rawList.slice(0, limit).map((raw) => this.mapSession(raw, activeIds, activeLookupOk));
+    return rawList
+      .slice(0, limit)
+      .map((raw) => mapOpenCodeSession(raw, activeIds, activeLookupOk, this.liveStatus, this.liveOutcome));
   }
 
   async getMessages(conversationId: string, limit = 25): Promise<AgentMessage[]> {
@@ -835,11 +623,7 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
     const res = await this.api<{ data?: Raw[] } | Raw[]>(
       `/api/session/${encodeURIComponent(conversationId)}/message?limit=${lim}&order=asc`
     );
-    const rawList: Raw[] = Array.isArray(res)
-      ? res
-      : Array.isArray(res?.data)
-        ? res.data
-        : [];
+    const rawList: Raw[] = Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : [];
     const messages: AgentMessage[] = [];
     for (const raw of rawList) {
       const normalized = normalizeOpenCodeMessage(raw);
@@ -851,10 +635,6 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
   async getConversationMessages(conversationId: string, limit = 25): Promise<AgentMessage[]> {
     return this.getMessages(conversationId, limit);
   }
-
-  // ---------------------------------------------------------------------------
-  // Modelos y agentes
-  // ---------------------------------------------------------------------------
 
   private optionKey(providerID: string | undefined, modelId: string): string {
     return `${providerID || 'opencode'}::${modelId}`;
@@ -914,9 +694,7 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
         const rawModels = Array.isArray(res?.data) ? res.data : [];
         const seen = new Set<string>();
         for (const m of rawModels) {
-          if (!m) continue;
-          if (m.enabled === false) continue;
-          if (m.status === 'deprecated') continue;
+          if (!m || m.enabled === false || m.status === 'deprecated') continue;
           const modelId = String(m.modelID || m.id || '');
           if (!modelId) continue;
           const providerID = typeof m.providerID === 'string' ? m.providerID : undefined;
@@ -1008,39 +786,24 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
   async setAgent(agent: string, conversationId?: string): Promise<void> {
     if (!(await this.connect())) throw new Error('OpenCode no conectado');
     const clean = (agent || '').trim();
-    if (!clean) return;
-    if (!conversationId) return;
+    if (!clean || !conversationId) return;
     await this.api(`/api/session/${encodeURIComponent(conversationId)}/agent`, {
       method: 'POST',
       body: JSON.stringify({ agent: clean }),
     });
   }
 
-  // ---------------------------------------------------------------------------
-  // Envío de prompts y creación de sesiones
-  // ---------------------------------------------------------------------------
-
   private markLocalRunning(sessionId: string, outcome?: AgentTaskOutcome): void {
-    this.liveStatus.set(sessionId, {
-      state: outcome ? 'idle' : 'running',
-      at: Date.now(),
-    });
+    this.liveStatus.set(sessionId, { state: outcome ? 'idle' : 'running', at: Date.now() });
     if (outcome) this.liveOutcome.set(sessionId, outcome);
   }
 
-  private async deliverPrompt(
-    sessionId: string,
-    prompt: string,
-    clientMsgId?: string
-  ): Promise<void> {
+  private async deliverPrompt(sessionId: string, prompt: string, clientMsgId?: string): Promise<void> {
     const delivery = this.delivery();
-    let body: Raw;
-    if (this.dialect === 'cli') {
-      body = { prompt: { text: prompt }, delivery };
-    } else {
-      body = { text: prompt, delivery };
-    }
-    if (!body.prompt && typeof prompt === 'string') body.prompt = { text: prompt };
+    const body: Raw =
+      this.dialect === 'cli'
+        ? { prompt: { text: prompt }, delivery }
+        : { text: prompt, delivery, prompt: { text: prompt } };
     const cleanMsgId = (clientMsgId || '').trim();
     if (cleanMsgId && /^msg_/.test(cleanMsgId)) body.id = cleanMsgId;
 
@@ -1090,7 +853,7 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
       model: raw.model || (modelRef ? { id: modelRef.id, providerID: modelRef.providerID } : undefined),
       time: raw.time || { created: now, updated: now },
     };
-    const conversation = this.mapSession(merged, new Set(), true);
+    const conversation = mapOpenCodeSession(merged, new Set(), true, this.liveStatus, this.liveOutcome);
     return { id: String(raw.id), conversation };
   }
 
@@ -1132,200 +895,12 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
     conversationId: string,
     annotations: AgentConversationAnnotations
   ): Promise<void> {
-    if (this.dialect !== 'rune') return;
-    if (typeof annotations.archived !== 'boolean') return;
+    if (this.dialect !== 'rune' || typeof annotations.archived !== 'boolean') return;
     if (!(await this.connect())) throw new Error('OpenCode no conectado');
     await this.api(`/api/session/${encodeURIComponent(conversationId)}`, {
       method: 'PATCH',
       body: JSON.stringify({ archived: annotations.archived }),
     });
-  }
-
-  // ---------------------------------------------------------------------------
-  // Permisos, preguntas y formularios pendientes
-  // ---------------------------------------------------------------------------
-
-  private mapPermission(raw: Raw, conversations: AgentConversation[]): AgentPendingRequest {
-    const sessionID = String(raw.sessionID || '');
-    const action = String(raw.action || 'acción');
-    const resources: string[] = Array.isArray(raw.resources)
-      ? raw.resources.map((x: unknown) => String(x))
-      : Array.isArray(raw.patterns)
-        ? raw.patterns.map((x: unknown) => String(x))
-        : [];
-    const meta = raw.metadata;
-    const metaCommand =
-      meta && typeof meta === 'object'
-        ? (meta as Raw).command || (meta as Raw).cmd || (meta as Raw).filePath || ''
-        : '';
-    const detailParts: string[] = [];
-    if (metaCommand) detailParts.push(String(metaCommand));
-    if (resources.length > 0) detailParts.push(resources.join('\n'));
-    if (typeof raw.message === 'string' && raw.message.trim()) detailParts.push(raw.message.trim());
-    const metaSummary = summarizeMetadata(meta);
-    if (metaSummary && detailParts.length === 0) detailParts.push(metaSummary);
-
-    const title =
-      typeof raw.message === 'string' && raw.message.trim()
-        ? raw.message.trim()
-        : `Permiso: ${action}`;
-
-    return {
-      id: `oc_perm_${String(raw.id || '')}`,
-      harnessId: 'opencode',
-      harnessName: 'OpenCode',
-      conversationId: sessionID,
-      conversationTitle: this.findConversationTitle(conversations, sessionID, 'OpenCode'),
-      kind: 'permission',
-      title: title.slice(0, 160),
-      detail: detailParts.join('\n').slice(0, MAX_DETAIL_LEN),
-      options: [
-        { id: 'oc_allow_once', label: '✅ Permitir una vez', style: 'primary', kind: 'approve', value: 'once' },
-        { id: 'oc_allow_always', label: '♾️ Permitir siempre', style: 'neutral', kind: 'always', value: 'always' },
-        { id: 'oc_reject', label: '⛔ Rechazar', style: 'danger', kind: 'reject', value: 'reject' },
-      ],
-      createdAt: Date.now(),
-    };
-  }
-
-  private mapQuestion(raw: Raw, conversations: AgentConversation[]): AgentPendingRequest | null {
-    const sessionID = String(raw.sessionID || '');
-    const questions: Raw[] = Array.isArray(raw.questions) ? raw.questions : [];
-    if (questions.length === 0) return null;
-    const options: AgentRequestOption[] = [];
-    const details: string[] = [];
-    let optionIndex = 0;
-
-    questions.forEach((q, qi) => {
-      const question = String(q?.question || q?.header || 'Pregunta');
-      details.push(questions.length > 1 ? `${qi + 1}. ${question}` : question);
-      const qOptions: unknown[] = Array.isArray(q?.options) ? q.options : [];
-      qOptions.forEach((o) => {
-        const label = optionText(o);
-        const value = optionValue(o);
-        const description =
-          o && typeof o === 'object' && (o as Raw).description
-            ? String((o as Raw).description)
-            : undefined;
-        options.push({
-          id: `oc_q_${qi}_${optionIndex++}`,
-          label: questions.length > 1 ? `${String(q?.header || qi + 1)}: ${label}` : label,
-          description,
-          style: optionIndex === 1 ? 'primary' : 'neutral',
-          kind: 'choice',
-          value,
-          fieldKey: `q:${qi}`,
-          multi: Boolean(q?.multiple),
-        });
-      });
-      if (qOptions.length === 0) {
-        options.push({
-          id: `oc_q_${qi}_custom_${optionIndex++}`,
-          label: `✏️ Responder: ${String(q?.header || 'respuesta')}`,
-          style: 'primary',
-          kind: 'choice',
-          value: '',
-          fieldKey: `q:${qi}`,
-        });
-      }
-    });
-
-    const first = questions[0];
-    const title =
-      questions.length === 1
-        ? String(first?.header || 'OpenCode necesita tu respuesta')
-        : 'OpenCode necesita tu respuesta';
-    return {
-      id: `oc_q_${String(raw.id || '')}`,
-      harnessId: 'opencode',
-      harnessName: 'OpenCode',
-      conversationId: sessionID,
-      conversationTitle: this.findConversationTitle(conversations, sessionID, 'OpenCode'),
-      kind: 'question',
-      title: title.slice(0, 160),
-      detail: details.join('\n').slice(0, MAX_DETAIL_LEN),
-      options,
-      createdAt: Date.now(),
-    };
-  }
-
-  private mapForm(raw: Raw, conversations: AgentConversation[]): AgentPendingRequest | null {
-    const sessionID = String(raw.sessionID || '');
-    const fields: Raw[] = Array.isArray(raw.fields) ? raw.fields : [];
-    const options: AgentRequestOption[] = [];
-    const details: string[] = [];
-    let optionIndex = 0;
-
-    for (const field of fields) {
-      if (!field || field.type === 'external' || field.hidden === true) continue;
-      const key = String(field.key || '');
-      if (!key) continue;
-      const label = String(field.title || field.description || key);
-      if (field.description) details.push(`${label}: ${String(field.description)}`);
-      else details.push(label);
-      const fOptions: unknown[] = Array.isArray(field.options) ? field.options : [];
-
-      if (field.type === 'boolean') {
-        options.push({
-          id: `oc_form_${optionIndex++}`,
-          label: `${label}: Sí`,
-          style: 'primary',
-          kind: 'choice',
-          value: 'true',
-          fieldKey: key,
-        });
-        options.push({
-          id: `oc_form_${optionIndex++}`,
-          label: `${label}: No`,
-          style: 'danger',
-          kind: 'reject',
-          value: 'false',
-          fieldKey: key,
-        });
-      } else if (fOptions.length > 0) {
-        for (const o of fOptions) {
-          const value = optionValue(o);
-          const optLabel = optionText(o);
-          const description =
-            o && typeof o === 'object' && (o as Raw).description
-              ? String((o as Raw).description)
-              : undefined;
-          options.push({
-            id: `oc_form_${optionIndex++}`,
-            label: fields.length > 1 ? `${label}: ${optLabel}` : optLabel,
-            description,
-            style: optionIndex === 1 ? 'primary' : 'neutral',
-            kind: 'choice',
-            value,
-            fieldKey: key,
-            multi: field.type === 'multiselect',
-          });
-        }
-      } else {
-        options.push({
-          id: `oc_form_${optionIndex++}`,
-          label: `✏️ Responder: ${label}`,
-          style: 'primary',
-          kind: 'choice',
-          value: '',
-          fieldKey: key,
-        });
-      }
-    }
-
-    if (options.length === 0) return null;
-    return {
-      id: `oc_form_${String(raw.id || '')}`,
-      harnessId: 'opencode',
-      harnessName: 'OpenCode',
-      conversationId: sessionID,
-      conversationTitle: this.findConversationTitle(conversations, sessionID, 'OpenCode'),
-      kind: 'question',
-      title: (typeof raw.title === 'string' && raw.title.trim()) || 'OpenCode necesita tu respuesta',
-      detail: details.join('\n').slice(0, MAX_DETAIL_LEN),
-      options,
-      createdAt: Date.now(),
-    };
   }
 
   async listPendingRequests(conversations: AgentConversation[]): Promise<AgentPendingRequest[]> {
@@ -1341,26 +916,27 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
     try {
       const perms = await this.api<{ data?: Raw[] }>('/api/permission/request');
       for (const raw of Array.isArray(perms?.data) ? perms.data : []) {
-        if (raw && raw.id) push(this.mapPermission(raw, conversations));
+        if (raw && raw.id) push(mapOpenCodePermission(raw, conversations));
       }
     } catch {
-      // el siguiente poll reintenta
+      // retry on next poll
     }
 
     if (this.dialect === 'cli') {
       try {
         const qs = await this.api<{ data?: Raw[] }>('/api/question/request');
         for (const raw of Array.isArray(qs?.data) ? qs.data : []) {
-          if (raw && raw.id) push(this.mapQuestion(raw, conversations));
+          if (raw && raw.id) push(mapOpenCodeQuestion(raw, conversations));
         }
       } catch {
-        // ignorar
+        // ignore
       }
     } else if (this.dialect === 'rune') {
       const candidateIds: string[] = [];
       for (const conv of conversations) {
-        if (conv.runState === 'running') candidateIds.push(conv.id);
-        else if (this.formSessions.has(conv.id)) candidateIds.push(conv.id);
+        if (conv.runState === 'running' || this.formSessions.has(conv.id)) {
+          candidateIds.push(conv.id);
+        }
       }
       const ids = dedupeStrings(candidateIds).slice(0, 6);
       const found = new Set<string>();
@@ -1372,10 +948,10 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
           const forms = Array.isArray(res?.data) ? res.data : [];
           if (forms.length > 0) found.add(sessionId);
           for (const raw of forms) {
-            if (raw && raw.id) push(this.mapForm(raw, conversations));
+            if (raw && raw.id) push(mapOpenCodeForm(raw, conversations));
           }
         } catch {
-          // sesión ocupada/eliminada: ignorar en este ciclo
+          // ignore busy or deleted session
         }
       }
       for (const sid of ids) {
@@ -1451,7 +1027,7 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
           else parsed = String(value);
         }
       } catch {
-        // si no se pudo leer el formulario, se envía como texto
+        // send as string if form metadata unavailable
       }
       await this.api(
         `/api/session/${encodeURIComponent(request.conversationId)}/form/${encodeURIComponent(formId)}/reply`,
