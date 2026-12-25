@@ -465,6 +465,31 @@ export class WebSocketGateway {
       return;
     }
 
+    // Renombrar dispositivo vinculado (solo admin)
+    if (req.method === 'POST' && /^\/api\/devices\/[^/]+\/name$/.test(urlPath)) {
+      if (!this.requireHttpRole(req, res, parsedUrl, 'admin')) return;
+      const deviceId = decodeURIComponent(
+        urlPath.slice('/api/devices/'.length, -'/name'.length)
+      );
+      if (typeof this.auth.renameDevice !== 'function') {
+        this.sendJson(res, 501, { ok: false, error: 'Renombrar no soportado' });
+        return;
+      }
+      try {
+        const body = await readJsonBody(req);
+        const name = typeof body.name === 'string' ? body.name.trim().slice(0, 48) : '';
+        if (!name) {
+          this.sendJson(res, 400, { ok: false, error: 'Nombre inválido' });
+          return;
+        }
+        const ok = this.auth.renameDevice(deviceId, name);
+        this.sendJson(res, ok ? 200 : 404, { ok, name });
+      } catch (err) {
+        this.sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : 'Solicitud inválida' });
+      }
+      return;
+    }
+
     // Cambiar rol de un dispositivo vinculado (solo admin, aplica en vivo a sockets abiertos)
     if (req.method === 'POST' && /^\/api\/devices\/[^/]+\/role$/.test(urlPath)) {
       if (!this.requireHttpRole(req, res, parsedUrl, 'admin')) return;

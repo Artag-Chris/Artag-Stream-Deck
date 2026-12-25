@@ -121,6 +121,7 @@ export class PairedDevicesPanel {
                     <span class="pd-card-name">${escapeHtml(d.name)}</span>
                     <span class="pd-card-sub">${escapeHtml(formatLastSeen(d.lastUsedAt))} · ${escapeHtml(meta.desc)}</span>
                   </div>
+                  <button type="button" class="pd-copy-btn" data-rename-id="${escapeHtml(d.id)}" data-rename-cur="${escapeHtml(d.name)}" style="min-height:1.9rem;padding:0.2rem 0.55rem;font-size:0.7rem;" title="Renombrar dispositivo">Editar</button>
                   <span class="pd-role-badge ${role}">${escapeHtml(meta.label)}</span>
                 </div>
                 <div class="pd-card-controls">
@@ -266,6 +267,33 @@ export class PairedDevicesPanel {
           this.render(baseUrl, token, devices);
         } catch {
           this.store.showToast('Error actualizando rol', true);
+        }
+      });
+    });
+
+    this.container.querySelectorAll<HTMLButtonElement>('[data-rename-id]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.renameId || '';
+        const currentName = btn.dataset.renameCur || '';
+        const nextName = prompt('Nuevo nombre para este dispositivo (ej: Tablet Acer, Celular Chris):', currentName);
+        if (!nextName || !nextName.trim() || nextName.trim() === currentName) return;
+        try {
+          const res = await fetch(`${baseUrl}/api/devices/${encodeURIComponent(id)}/name`, {
+            method: 'POST',
+            headers: authHeaders(token),
+            body: JSON.stringify({ name: nextName.trim() }),
+          });
+          const data = (await res.json()) as { ok?: boolean; error?: string };
+          if (!res.ok || !data.ok) {
+            this.store.showToast(data.error || 'No se pudo renombrar', true);
+            return;
+          }
+          const target = devices.find((d) => d.id === id);
+          if (target) target.name = nextName.trim();
+          this.store.showToast(`Renombrado a "${nextName.trim()}"`);
+          this.render(baseUrl, token, devices);
+        } catch {
+          this.store.showToast('Error al renombrar dispositivo', true);
         }
       });
     });

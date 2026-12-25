@@ -218,6 +218,16 @@ export class LocalAuthAdapter implements AuthPort {
     return true;
   }
 
+  renameDevice(id: string, name: string): boolean {
+    const target = this.devices.find((d) => d.id === id);
+    if (!target) return false;
+    const cleanName = name.trim().slice(0, 48);
+    if (!cleanName) return false;
+    target.name = cleanName;
+    this.saveStore();
+    return true;
+  }
+
   revokeDevice(id: string): boolean {
     const before = this.devices.length;
     this.devices = this.devices.filter((d) => d.id !== id);

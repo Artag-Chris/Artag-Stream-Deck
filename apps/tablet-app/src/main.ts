@@ -3,7 +3,7 @@ import { WebSocketDeckClient } from './infrastructure/WebSocketDeckClient';
 import { AppStore } from './application/AppStore';
 import { ICONS } from './ui/icons';
 import { renderHomeView, resetHomeRenderCache } from './ui/views/HomeView';
-import { DirectShareHubClient } from './infrastructure/DirectShareHubClient';
+import { DirectShareHubClient, guessAndroidDeviceName } from './infrastructure/DirectShareHubClient';
 import { PairedDevicesPanel } from './ui/components/PairedDevicesPanel';
 
 interface ModuleViewController {
@@ -361,7 +361,7 @@ function renderProfilesModal(): void {
     row.querySelector<HTMLButtonElement>('[data-pair]')?.addEventListener('click', async () => {
       const code = prompt(`Ingresa el código de 6 dígitos mostrado en "${prof.name}":`);
       if (code) {
-        const deviceName = /Mobile|Android/i.test(navigator.userAgent) ? 'Android Mobile' : 'Tablet Deck';
+        const deviceName = guessAndroidDeviceName();
         await store.pairProfileWithCode(prof.id, code, deviceName);
       }
     });

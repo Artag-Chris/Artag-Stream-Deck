@@ -27,4 +27,5 @@ export interface AuthPort {
   listDevices(): PairedDevice[];
   revokeDevice(id: string): boolean;
   setDeviceRole?(id: string, role: DeviceRole): boolean;
+  renameDevice?(id: string, name: string): boolean;
 }
