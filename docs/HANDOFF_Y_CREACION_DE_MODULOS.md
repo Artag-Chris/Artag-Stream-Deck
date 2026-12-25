@@ -25,15 +25,19 @@ Lee docs/HANDOFF_Y_CREACION_DE_MODULOS.md completo antes de empezar. Vamos a con
   4. `extensions/browser-bridge`: Extensión Chromium MV3 que conecta el navegador con `ws://127.0.0.1:3030/ws/bridge` (control y multi-pestaña de YouTube, cierre/enfoque de navegador).
   5. `scripts/install-pc.ps1`: Instalador 1-comando para cualquier PC Windows (clona/actualiza repo, compila servidor, registra auto-arranque silencioso `run-server.cmd` + `start-hidden.vbs` en `shell:startup`, crea acceso directo `Generar Codigo StreamDeck.lnk` en Escritorio, abre Firewall TCP 3030 e instala `Tailscale`, `Sunshine` y `ViGEmBus` vía `winget`).
 
-### Módulos actualmente implementados
+### Módulos actualmente implementados (10)
 | ID | Módulo | Capacidades principales | Auto-detección por PC |
 |---|---|---|---|
-| `youtube` | YouTube | Play/Pause, búsqueda, selección de video, volumen, **carrusel manual de pestañas/ventanas**, apertura externa del video en el navegador del dispositivo (Comet preferido) desde el segundo actual, fallback a teclas multimedia Windows | Siempre activo |
-| `steam` | Steam | Cambio dinámico de perfiles (`loginusers.vdf`), amigos online/chat, biblioteca con scroll, **selector visual de disco al instalar (`SteamModalInstaller` DPI/multi-monitor)**, progreso `.acf` en vivo + alerta al terminar, botón **`📱 Jugar aquí` (Moonlight)**, **Mods** (GameBanana estricto por juego / URL directa) | `steamLibrary.isInstalled()` |
-| `recomp` | RecompLauncher | Perfiles, juegos instalados, catálogo, carpeta mods, lanzar/cerrar juego, botón **`📱 Stream aquí` (Moonlight)**, **Mods** (GameBanana estricto por juego / URL directa) | `recompAdapter.isInstalled()` |
-| `system` | Utilidades PC | Volumen/mute, energía/apagar/reiniciar, apagar pantallas, ajustes de sonido, privacidad/navegador, Specs/temperaturas CPU/GPU, Gaming HUD (FPS), **Capturas de pantalla** (galería y vista previa en la app; requiere `ffmpeg` en el PC), **Explorador de Archivos Remoto** (discos, carpetas, mover, copiar, renombrar, papelera, abrir en PC), **Escritorio Remoto** interactivo (stream JPEG de ffmpeg en `/api/desktop/frame` + entrada de rat\u00f3n/teclado por PowerShell; gestos t\u00e1ctiles y barra de teclas) | Siempre activo |
-| `antigravity` | Antigravity | Lista/pin de conversaciones, **cola resiliente FIFO `promptOutbox` con ACK y deduplicación `clientMsgId`**, alertas nativas al terminar tarea, pop-up + tarjeta de un solo uso para prompts pendientes | Siempre activo |
+| `youtube` | YouTube | Play/Pause, búsqueda, selección de video, volumen, **carrusel manual de pestañas/ventanas**, **cerrar pestañas (`close_tab`)**, apertura externa del video desde el segundo actual, fallback a teclas multimedia Windows | Siempre activo |
+| `steam` | Steam | Cambio dinámico de perfiles (`loginusers.vdf`), amigos online/chat, biblioteca con scroll, **selector visual de disco al instalar**, progreso `.acf` en vivo + alerta al terminar, **`Jugar aquí` (Moonlight)**, **Mods** (GameBanana estricto por juego / URL directa) | `steamLibrary.isInstalled()` |
+| `recomp` | RecompLauncher | Perfiles, juegos instalados, catálogo, carpeta mods, lanzar/cerrar juego, **`Stream aquí` (Moonlight)**, **Mods** (GameBanana estricto por juego / URL directa) | `recompAdapter.isInstalled()` |
+| `system` | Utilidades PC | Volumen/mute, energía/apagar/reiniciar, apagar pantallas, ajustes de sonido, privacidad/navegador, Specs/temperaturas CPU/GPU, Gaming HUD (FPS), **Capturas de pantalla**, **Explorador de Archivos Remoto**, **Escritorio Remoto** interactivo (`/api/desktop/frame`) | Siempre activo |
+| `agents` | Agentes IA | Multi-harness (**Antigravity** y **OpenCode** Desktop/`serve`), cola resiliente FIFO `promptOutbox` con ACK y deduplicación `clientMsgId`, SSE en tiempo real, modelos/agentes, permisos/formularios, auto-launch de OpenCode des-elevado (`explorer.exe`), alias `antigravity → agents` | Siempre activo |
 | `macros` | Macros & Lanzador | Botones configurables (app, URL, carpeta, atajo de teclado, texto), iconos/colores, reordenación, historial de ejecuciones y persistencia local en `%APPDATA%\ArtagStreamDeck\macros.json` | Siempre activo en PC Windows (no en bootMode) |
+| `obs` | OBS Studio | Escenas, salidas (stream/grabación), transiciones y mezclador de audio vía WebSocket | `obsAdapter.isInstalled()` |
+| `cameras` | Cámaras | Vista en vivo vía relay, sensor de movimiento, notificaciones y apertura en navegador del PC | Siempre activo |
+| `share` | Share Hub | Envío/descarga de archivos (RustFS S3, máx 10 GB), texto/enlaces, portapapeles sincronizado y modo directo tablet/celular | Siempre activo |
+| `devices` | Dispositivos | Inventario multi-host (PC, tablet, celular), baterías y alertas (20% / 10%), timeout online/offline, desconexión remota, transferencia Bluetooth, alias/categorías/protección por MAC y perfiles de 1 toque | Siempre activo |
 
 ---
 
