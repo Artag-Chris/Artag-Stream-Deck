@@ -81,6 +81,8 @@ export interface AgentHarnessPort {
   setModel?(model: string, conversationId?: string): Promise<void>;
   setAgent?(agent: string, conversationId?: string): Promise<void>;
   getFocusHints?(): AgentFocusHints;
+  /** Inicia el proceso/servidor del harness si no está abierto al enfocarlo remotamente. */
+  launch?(): Promise<{ ok: boolean; message: string }>;
   /** Reinicia conexiones/cachés internas tras cambiar la configuración del harness. */
   reloadConfig?(): Promise<void> | void;
   /** Avisos opcionales de eventos en vivo; el orquestador reconciliará con polling. */

@@ -561,9 +561,25 @@ export class HarnessModule implements DeckModulePort {
         focused = false;
       }
     }
+    if (focused) {
+      return {
+        ok: true,
+        message: `${adapter.name} al frente`,
+      };
+    }
+
+    if (typeof adapter.launch === 'function') {
+      const launched = await adapter.launch();
+      if (launched.ok) {
+        void this.doPollHarness(runtime);
+        return { ok: true, message: launched.message };
+      }
+      return { ok: false, error: launched.message };
+    }
+
     return {
-      ok: true,
-      message: focused ? `${adapter.name} al frente` : `${adapter.name} enfocado`,
+      ok: false,
+      error: `${adapter.name} no está abierto en el PC`,
     };
   }
 

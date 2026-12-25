@@ -23,6 +23,7 @@ import type { HarnessConfigPort } from '../../../../domain/ports/out/HarnessConf
 import {
   discoverOpenCodeProcessPorts,
   readOpenCodeServiceJson,
+  resolveOpenCodeDesktopExe,
   resolveOpenCodeExe,
   stopOpenCodeChild,
   type ServiceJsonCache,
@@ -538,6 +539,38 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
     return {
       processes: ['OpenCode', 'opencode-desktop', 'opencode-cli'],
       titles: ['OpenCode'],
+    };
+  }
+
+  async launch(): Promise<{ ok: boolean; message: string }> {
+    const desktopExe = resolveOpenCodeDesktopExe();
+    if (desktopExe) {
+      try {
+        const child = spawn(desktopExe, [], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: false,
+        });
+        child.unref();
+        await sleep(2500);
+        await this.connect(true);
+        return { ok: true, message: 'OpenCode Desktop iniciado' };
+      } catch (err) {
+        return {
+          ok: false,
+          message: err instanceof Error ? err.message : 'No se pudo abrir OpenCode Desktop',
+        };
+      }
+    }
+
+    const started = await this.ensureServe(this.port());
+    if (started) {
+      await this.connect(true);
+      return { ok: true, message: `OpenCode iniciado en puerto ${this.port()}` };
+    }
+    return {
+      ok: false,
+      message: this.serveError || 'No se encontró OpenCode para iniciar en este PC',
     };
   }
 

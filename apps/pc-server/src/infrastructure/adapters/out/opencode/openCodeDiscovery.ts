@@ -67,6 +67,11 @@ export function resolveOpenCodeExe(homeDir: string): string | null {
       path.join(process.env.APPDATA, 'npm', 'node_modules', 'opencode-ai', 'bin', 'opencode.exe')
     );
   }
+  if (process.env.LOCALAPPDATA) {
+    candidates.push(
+      path.join(process.env.LOCALAPPDATA, 'Programs', '@opencode-aidesktop', 'opencode-cli.exe')
+    );
+  }
   candidates.push(path.join(homeDir, '.opencode', 'bin', 'opencode.exe'));
   for (const c of candidates) {
     try {
@@ -89,6 +94,26 @@ export function resolveOpenCodeExe(homeDir: string): string | null {
       }
     } catch {
       // ignore lookup failure
+    }
+  }
+  return null;
+}
+
+export function resolveOpenCodeDesktopExe(): string | null {
+  const candidates: string[] = [];
+  if (process.env.LOCALAPPDATA) {
+    candidates.push(
+      path.join(process.env.LOCALAPPDATA, 'Programs', '@opencode-aidesktop', 'opencode-desktop.exe')
+    );
+  }
+  if (process.env.ProgramFiles) {
+    candidates.push(path.join(process.env.ProgramFiles, 'OpenCode', 'opencode-desktop.exe'));
+  }
+  for (const c of candidates) {
+    try {
+      if (c && fs.existsSync(c)) return c;
+    } catch {
+      // ignore missing path
     }
   }
   return null;
