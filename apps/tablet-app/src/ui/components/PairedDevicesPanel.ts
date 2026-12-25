@@ -143,14 +143,23 @@ export class PairedDevicesPanel {
       : '<div class="pd-empty">No hay dispositivos vinculados todavía.</div>';
 
     const codeValid = this.generatedCode && this.generatedCode.expiresAt > Date.now();
+    const activeProfile = this.store.getActiveProfile();
+    const pcAddr = activeProfile ? resolveProfileAddress(activeProfile) : 'tu PC';
     const codeBoxHtml = codeValid
       ? `
         <div class="pd-code-box">
-          <div class="pd-code-info">
-            <span class="pd-code-label">Código para <strong>${escapeHtml(ROLE_META[this.generatedCode!.role].label)}</strong> · válido 5 min</span>
-            <span class="pd-code-digits">${escapeHtml(this.generatedCode!.code)}</span>
+          <div class="pd-code-top">
+            <div class="pd-code-info">
+              <span class="pd-code-label">Código para <strong>${escapeHtml(ROLE_META[this.generatedCode!.role].label)}</strong> · válido 5 min</span>
+              <span class="pd-code-digits">${escapeHtml(this.generatedCode!.code)}</span>
+            </div>
+            <button type="button" class="pd-copy-btn" id="pdCopyCodeBtn">Copiar</button>
           </div>
-          <button type="button" class="pd-copy-btn" id="pdCopyCodeBtn">Copiar</button>
+          <ol class="pd-code-steps">
+            <li>Abre Artag Stream Deck en el <strong>otro celular o tablet</strong>.</li>
+            <li>Entra a <strong>Mis PCs y Servidores</strong> y toca <strong>Vincular</strong> (dirección: <code>${escapeHtml(pcAddr)}</code>).</li>
+            <li>Pega este código de 6 dígitos para conectarlo con ese rol.</li>
+          </ol>
         </div>
       `
       : '';
