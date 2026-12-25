@@ -30,6 +30,8 @@ function categoryIcon(cat: PeripheralCategory): string {
       return '🖱️';
     case 'keyboard':
       return '⌨️';
+    case 'watch':
+      return '⌚';
     case 'display':
       return '🖥️';
     case 'storage':

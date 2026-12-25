@@ -29,6 +29,7 @@ function validCategory(value: unknown): PeripheralCategory {
     'gamepad',
     'mouse',
     'keyboard',
+    'watch',
     'display',
     'storage',
     'phone',
@@ -113,14 +114,17 @@ export class DevicesModule implements DeckModulePort {
   private localHostId: string | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private scanning = false;
+  private pendingRefresh = false;
 
   constructor(
     private readonly devicesPort: DevicesPort,
     enableAutoPoll = true,
+    private readonly shouldAutoPoll: () => boolean = () => true,
   ) {
     if (enableAutoPoll) {
       void this.refreshLocalHost();
       this.pollTimer = setInterval(() => {
+        if (!this.shouldAutoPoll()) return;
         void this.refreshLocalHost();
       }, POLL_INTERVAL_MS);
     }
@@ -256,7 +260,10 @@ export class DevicesModule implements DeckModulePort {
   }
 
   async refreshLocalHost(): Promise<void> {
-    if (this.scanning) return;
+    if (this.scanning) {
+      this.pendingRefresh = true;
+      return;
+    }
     this.scanning = true;
     this.patchState({ scanning: true, lastError: null });
     try {
@@ -264,8 +271,10 @@ export class DevicesModule implements DeckModulePort {
       this.upsertHost(host, true);
       this.patchState({ scanning: false, lastError: null });
     } catch (err) {
+      const cutoff = Date.now() - 25_000;
       this.patchState({
         scanning: false,
+        pendingCommands: this.state.pendingCommands.filter((c) => c.createdAt > cutoff),
         lastError:
           err instanceof Error
             ? err.message
@@ -273,6 +282,10 @@ export class DevicesModule implements DeckModulePort {
       });
     } finally {
       this.scanning = false;
+      if (this.pendingRefresh) {
+        this.pendingRefresh = false;
+        void this.refreshLocalHost();
+      }
     }
   }
 

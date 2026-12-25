@@ -39,12 +39,27 @@ function requestBootModeHandoff(port: number): Promise<boolean> {
 }
 
 let app: ReturnType<typeof createServerApp> | null = null;
+let shuttingDown = false;
 
 const shutdown = (code = 0) => {
+  if (shuttingDown) return;
+  shuttingDown = true;
   console.log('\nDeteniendo Artag Stream Deck PC Server...');
-  app?.stop();
-  process.exit(code);
+  try {
+    app?.stop();
+  } catch (err) {
+    console.error('[Server] Error al detener:', err);
+  }
+  setTimeout(() => process.exit(code), 150).unref();
 };
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[Server] Promesa no controlada:', reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[Server] Excepción no capturada:', err);
+});
 
 async function main() {
   if (!BOOT_MODE) {

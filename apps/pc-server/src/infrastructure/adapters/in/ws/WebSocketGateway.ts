@@ -76,7 +76,9 @@ export class WebSocketGateway {
   private readonly clientWss: WebSocketServer;
   private readonly bridgeWss: WebSocketServer;
   private readonly clients = new Set<WebSocket>();
+  private readonly aliveClients = new WeakMap<WebSocket, boolean>();
   private telemetryTimer: ReturnType<typeof setInterval> | null = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private unsubscribeState: (() => void) | null = null;
 
   constructor(
@@ -157,17 +159,65 @@ export class WebSocketGateway {
     return new Promise((resolve) => {
       this.httpServer.listen(port, '0.0.0.0', () => {
         this.telemetryTimer = setInterval(() => this.broadcastTelemetry(), 2500);
+        this.heartbeatTimer = setInterval(() => this.pruneDeadClients(), 30_000);
         resolve();
       });
     });
   }
 
   stop(): void {
-    if (this.telemetryTimer) clearInterval(this.telemetryTimer);
-    if (this.unsubscribeState) this.unsubscribeState();
+    if (this.telemetryTimer) {
+      clearInterval(this.telemetryTimer);
+      this.telemetryTimer = null;
+    }
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+    if (this.unsubscribeState) {
+      this.unsubscribeState();
+      this.unsubscribeState = null;
+    }
+    for (const client of this.clients) {
+      try {
+        client.terminate();
+      } catch {
+        // ignore
+      }
+    }
+    this.clients.clear();
     this.clientWss.close();
     this.bridgeWss.close();
     this.httpServer.close();
+  }
+
+  getClientCount(): number {
+    return this.clients.size;
+  }
+
+  private pruneDeadClients(): void {
+    for (const ws of this.clients) {
+      if (ws.readyState !== ws.OPEN) {
+        this.clients.delete(ws);
+        continue;
+      }
+      if (this.aliveClients.get(ws) === false) {
+        console.log(`[Client] Cerrando socket zombi sin pong (activos: ${this.clients.size - 1})`);
+        this.clients.delete(ws);
+        try {
+          ws.terminate();
+        } catch {
+          // ignore
+        }
+        continue;
+      }
+      this.aliveClients.set(ws, false);
+      try {
+        ws.ping();
+      } catch {
+        this.clients.delete(ws);
+      }
+    }
   }
 
   private isHttpAuthorized(req: http.IncomingMessage, parsedUrl: URL): boolean {
@@ -471,8 +521,16 @@ export class WebSocketGateway {
 
   private handleClientConnection(ws: WebSocket, device: PairedDevice | null): void {
     this.clients.add(ws);
+    this.aliveClients.set(ws, true);
     const label = device ? device.name : 'dev-unauthenticated';
     console.log(`[Client] Dispositivo conectado: ${label} (activos: ${this.clients.size})`);
+
+    ws.on('pong', () => {
+      this.aliveClients.set(ws, true);
+    });
+    ws.on('error', (err) => {
+      console.error(`[Client] Error en socket (${label}):`, err.message);
+    });
 
     this.send(ws, {
       type: 'hello',

@@ -5,6 +5,7 @@ export type PeripheralCategory =
   | 'gamepad'
   | 'mouse'
   | 'keyboard'
+  | 'watch'
   | 'display'
   | 'storage'
   | 'phone'

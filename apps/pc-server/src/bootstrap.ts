@@ -93,6 +93,7 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
   let obsModule: ObsModule | null = null;
   let shareModule: ShareModule | null = null;
   let devicesModule: DevicesModule | null = null;
+  let gatewayRef: WebSocketGateway | null = null;
 
   if (!bootMode) {
     modules.push(new YouTubeModule(windowControl, browserBridge, youtubeSearch));
@@ -145,7 +146,7 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
     }
     shareModule = new ShareModule(shareHubAdapter);
     modules.push(shareModule);
-    devicesModule = new DevicesModule(devicesAdapter);
+    devicesModule = new DevicesModule(devicesAdapter, true, () => (gatewayRef ? gatewayRef.getClientCount() > 0 : false));
     modules.push(devicesModule);
   }
 
@@ -164,6 +165,7 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
     screenshotPort,
     remoteDesktopPort
   );
+  gatewayRef = gateway;
 
   return {
     async start(port: number) {

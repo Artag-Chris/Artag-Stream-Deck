@@ -122,10 +122,15 @@ public class MainActivity extends BridgeActivity {
             || n.contains("dualsense") || n.contains("dualshock") || n.contains("mando") || n.contains("8bitdo")) {
             return "gamepad";
         }
+        if (n.contains("watch") || n.contains("reloj") || n.contains("smartwatch") || n.contains("band")
+            || n.contains("amazfit") || n.contains("garmin") || n.contains("hf-8252") || n.contains("wear")) {
+            return "watch";
+        }
         if (n.contains("mouse") || n.contains("raton") || n.contains("ratón")) return "mouse";
         if (n.contains("keyboard") || n.contains("teclado")) return "keyboard";
         if (btClass != null) {
             int major = btClass.getMajorDeviceClass();
+            if (major == android.bluetooth.BluetoothClass.Device.Major.WEARABLE) return "watch";
             if (major == android.bluetooth.BluetoothClass.Device.Major.AUDIO_VIDEO) return "audio";
             if (major == android.bluetooth.BluetoothClass.Device.Major.PHONE) return "phone";
             if (major == android.bluetooth.BluetoothClass.Device.Major.PERIPHERAL) {
@@ -552,15 +557,75 @@ public class MainActivity extends BridgeActivity {
                         (android.bluetooth.BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
                     android.bluetooth.BluetoothAdapter adapter = bm != null ? bm.getAdapter() : null;
                     if (adapter != null && adapter.isEnabled()) {
+                        // Gather truly connected addresses using public APIs (Android 15 safe)
+                        final java.util.Set<String> connectedAddrs = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+                        try {
+                            java.util.List<android.bluetooth.BluetoothDevice> gattConnected =
+                                bm.getConnectedDevices(android.bluetooth.BluetoothProfile.GATT);
+                            if (gattConnected != null) {
+                                for (android.bluetooth.BluetoothDevice gd : gattConnected) {
+                                    if (gd != null && gd.getAddress() != null) {
+                                        connectedAddrs.add(gd.getAddress().toUpperCase());
+                                    }
+                                }
+                            }
+                        } catch (Exception ignored) {}
+
+                        // Check public profile proxy connected devices for A2DP (2) and HEADSET (1)
+                        final int[] publicProfiles = new int[]{
+                            android.bluetooth.BluetoothProfile.A2DP,
+                            android.bluetooth.BluetoothProfile.HEADSET
+                        };
+                        final java.util.concurrent.CountDownLatch connLatch =
+                            new java.util.concurrent.CountDownLatch(publicProfiles.length);
+                        for (final int pid : publicProfiles) {
+                            boolean req = false;
+                            try {
+                                req = adapter.getProfileProxy(MainActivity.this, new android.bluetooth.BluetoothProfile.ServiceListener() {
+                                    @Override
+                                    public void onServiceConnected(int profile, android.bluetooth.BluetoothProfile proxy) {
+                                        try {
+                                            java.util.List<android.bluetooth.BluetoothDevice> list = proxy.getConnectedDevices();
+                                            if (list != null) {
+                                                for (android.bluetooth.BluetoothDevice d : list) {
+                                                    if (d != null && d.getAddress() != null) {
+                                                        connectedAddrs.add(d.getAddress().toUpperCase());
+                                                    }
+                                                }
+                                            }
+                                        } catch (Exception ignored) {
+                                        } finally {
+                                            try {
+                                                adapter.closeProfileProxy(profile, proxy);
+                                            } catch (Exception ignored) {}
+                                            connLatch.countDown();
+                                        }
+                                    }
+
+                                    @Override
+                                    public void onServiceDisconnected(int profile) {
+                                        connLatch.countDown();
+                                    }
+                                }, pid);
+                            } catch (Exception ignored) {}
+                            if (!req) connLatch.countDown();
+                        }
+                        try {
+                            connLatch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
+                        } catch (Exception ignored) {}
+
                         java.util.Set<android.bluetooth.BluetoothDevice> bonded = adapter.getBondedDevices();
                         if (bonded != null) {
                             for (android.bluetooth.BluetoothDevice bt : bonded) {
-                                boolean connected = false;
-                                try {
-                                    java.lang.reflect.Method mConn = bt.getClass().getMethod("isConnected");
-                                    Object res = mConn.invoke(bt);
-                                    connected = res instanceof Boolean && (Boolean) res;
-                                } catch (Exception ignored) {}
+                                String addrUpper = bt.getAddress() != null ? bt.getAddress().toUpperCase() : "";
+                                boolean connected = connectedAddrs.contains(addrUpper);
+                                if (!connected) {
+                                    try {
+                                        java.lang.reflect.Method mConn = bt.getClass().getMethod("isConnected");
+                                        Object res = mConn.invoke(bt);
+                                        connected = res instanceof Boolean && (Boolean) res;
+                                    } catch (Exception ignored) {}
+                                }
 
                                 Integer battPct = null;
                                 try {
@@ -571,8 +636,6 @@ public class MainActivity extends BridgeActivity {
                                         if (lvl >= 0 && lvl <= 100) battPct = lvl;
                                     }
                                 } catch (Exception ignored) {}
-
-                                if (!connected && battPct == null) continue;
 
                                 String name = null;
                                 try {
@@ -590,6 +653,9 @@ public class MainActivity extends BridgeActivity {
                                         existing.put("batteryPercent", battPct);
                                         existing.put("source", "android_bt");
                                     }
+                                    if (existing != null && !existing.has("address") && !addrUpper.isEmpty()) {
+                                        existing.put("address", addrUpper.replace(":", ""));
+                                    }
                                     continue;
                                 }
 
@@ -604,7 +670,7 @@ public class MainActivity extends BridgeActivity {
                                 item.put("transport", transport);
                                 item.put("connected", connected);
                                 item.put("source", "android_bt");
-                                item.put("address", bt.getAddress() == null ? "" : bt.getAddress().replace(":", "").toUpperCase());
+                                item.put("address", addrUpper.replace(":", ""));
                                 if (battPct != null) item.put("batteryPercent", battPct);
                                 merged.put(key, item);
                             }
