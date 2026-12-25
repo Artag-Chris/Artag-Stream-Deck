@@ -1,10 +1,7 @@
 import type {
   AgentConversation,
-  AgentHarnessConfigField,
-  AgentHarnessConfigValue,
   AgentHarnessStatus,
   AgentMessage,
-  AgentModelOption,
   AgentPendingRequest,
   AgentRequestOption,
   AgentsState,
@@ -12,76 +9,17 @@ import type {
 import type { AppStore } from '../../../application/AppStore';
 import { ICONS } from '../../icons';
 import '../../styles/agents.css';
-
-type AgTab = 'all' | 'running' | 'pinned' | 'archived';
-
-const FALLBACK_ANTIGRAVITY_MODELS: AgentModelOption[] = [
-  { id: 'helium_medium', label: 'Gemini Helium (Medium)' },
-  { id: 'helium_high', label: 'Gemini Helium (High)' },
-  { id: 'helium_low', label: 'Gemini Helium (Low)' },
-  { id: 'neon_medium', label: 'Gemini Neon (Medium)' },
-  { id: 'neon_high', label: 'Gemini Neon (High)' },
-  { id: 'carbon_medium', label: 'Gemini Carbon (Medium)' },
-  { id: 'carbon_high', label: 'Gemini Carbon (High)' },
-  { id: 'orchestrator_neon', label: 'Orchestrator (Neon)' },
-  { id: 'orchestrator_carbon', label: 'Orchestrator (Carbon)' },
-  { id: 'flash', label: 'Flash' },
-  { id: 'pro', label: 'Pro' },
-  { id: 'flash_lite', label: 'Lite' },
-];
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function formatMessageHtml(text: string): string {
-  return escapeHtml(text)
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/\n/g, '<br/>');
-}
-
-function formatRelativeTime(iso: string): string {
-  if (!iso) return '';
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return '';
-  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000));
-  if (diffMin < 1) return 'ahora';
-  if (diffMin < 60) return `${diffMin}m`;
-  const h = Math.floor(diffMin / 60);
-  if (h < 24) return `${h}h`;
-  return `${Math.floor(h / 24)}d`;
-}
-
-function harnessIcon(iconOrId: string): string {
-  return (ICONS as Record<string, string>)[iconOrId] || ICONS.agents;
-}
-
-function requestKindLabel(kind: AgentPendingRequest['kind']): string {
-  switch (kind) {
-    case 'command_approval':
-      return 'Comando pendiente';
-    case 'question':
-      return 'Pregunta';
-    case 'permission':
-      return 'Permiso';
-    case 'queued_message':
-      return 'Mensaje en cola';
-    default:
-      return 'Solicitud';
-  }
-}
-
-function harnessStatus(h: AgentHarnessStatus): { label: string; cls: string } {
-  if (!h.enabled) return { label: 'Desactivado', cls: 'warn' };
-  if (h.runningCount > 0) return { label: `${h.runningCount} ejecutando...`, cls: 'live' };
-  if (!h.connected) return { label: 'Offline', cls: 'warn' };
-  return { label: 'Listo', cls: 'paused' };
-}
+import { AgentsConfigModal } from './agents/AgentsConfigModal';
+import { renderAgentsSelectorModal } from './agents/AgentsSelectorModal';
+import {
+  escapeHtml,
+  formatMessageHtml,
+  formatRelativeTime,
+  harnessIcon,
+  modelsForHarness,
+  requestKindLabel,
+  type AgTab,
+} from './agents/agentsUtils';
 
 export class AgentsViewController {
   private root: HTMLElement | null = null;
@@ -96,8 +34,7 @@ export class AgentsViewController {
   private currentHarnessId: string | null = null;
   private sending = false;
   private selectorOpen = true;
-  private configHarnessId: string | null = null;
-  private configCleared = new Set<string>();
+  private readonly configModal = new AgentsConfigModal();
 
   mount(container: HTMLElement, store: AppStore): void {
     this.activeTab = 'all';
@@ -109,11 +46,8 @@ export class AgentsViewController {
     this.lastModelSig = '';
     this.lastAgentSig = '';
     this.currentHarnessId = null;
-    this.configHarnessId = null;
-    this.configCleared.clear();
+    this.configModal.reset();
     this.sending = false;
-
-    // Si venimos de una alerta/notificación abrimos directo el workspace del harness.
     this.selectorOpen = !store.consumeAgentsDirectOpen();
 
     container.innerHTML = `
@@ -158,11 +92,11 @@ export class AgentsViewController {
 
         <div class="ag-pane-tabs" id="agPaneTabs" role="tablist">
           <button type="button" class="ag-pane-tab" data-ag-pane="list" role="tab">
-            <span>💬 Hilos</span>
+            <span>Hilos</span>
             <span class="ag-pane-badge" id="agPaneRunningBadge" style="display:none;">0</span>
           </button>
           <button type="button" class="ag-pane-tab active" data-ag-pane="chat" role="tab">
-            <span>🤖 Chat</span>
+            <span>Chat</span>
             <span class="ag-pane-dot" id="agPaneChatDot"></span>
           </button>
         </div>
@@ -204,15 +138,13 @@ export class AgentsViewController {
             <div class="ag-run-banner" id="agRunBanner" style="display:none;">
               <div class="ag-run-banner-info">
                 <span class="ag-run-pulse"></span>
-                <span id="agRunBannerText">⚡ Ejecutando tarea en el PC…</span>
+                <span id="agRunBannerText">Ejecutando tarea en el PC…</span>
               </div>
-              <button type="button" class="ag-run-stop-btn" id="agRunStopBtn">⏹ Detener</button>
+              <button type="button" class="ag-run-stop-btn" id="agRunStopBtn">Detener</button>
             </div>
 
             <div class="ag-messages-scroll" id="agMessagesScroll"></div>
-
             <div class="ag-echo-pill" id="agEchoPill" style="display:none;"></div>
-
             <div class="ag-inline-pending" id="agInlinePending" style="display:none;"></div>
 
             <form class="ag-reply-bar" id="agReplyForm">
@@ -228,7 +160,7 @@ export class AgentsViewController {
                   <span>Enviar al Chat</span>
                 </button>
                 <button type="button" class="ag-force-send-btn" id="agForceSendBtn" title="Interrumpe la tarea actual y envía tu prompt inmediatamente" style="display:none;">
-                  ⚡ Forzar
+                  Forzar
                 </button>
                 <button type="button" class="ag-new-thread-btn" id="agNewThreadBtn" title="Crear una conversación nueva con este prompt">
                   + Nuevo Hilo
@@ -256,55 +188,50 @@ export class AgentsViewController {
     `;
 
     this.root = container;
+    this.bindEvents(container, store);
+    this.update(store);
+  }
 
+  private bindEvents(container: HTMLElement, store: AppStore): void {
     container.querySelector('#agBackBtn')?.addEventListener('click', () => store.goHome());
     container.querySelector('#agSwitchBtn')?.addEventListener('click', () => this.openSelector(store));
     container.querySelector('#agNotifyBtn')?.addEventListener('click', () => this.openSelector(store));
-    container.querySelector('#agSelectorClose')?.addEventListener('click', () => this.closeSelector(store));
+    container.querySelector('#agSelectorClose')?.addEventListener('click', () => this.closeSelector());
 
     const selectorBackdrop = container.querySelector<HTMLElement>('#agSelector');
     selectorBackdrop?.addEventListener('click', (e) => {
-      if (e.target === selectorBackdrop) this.closeSelector(store);
+      if (e.target === selectorBackdrop) this.closeSelector();
     });
 
     container.querySelector('#agSoundBtn')?.addEventListener('click', () => store.toggleSoundAlerts());
 
     container.querySelector('#agConfigBtn')?.addEventListener('click', () => {
       const harness = this.getActiveHarness(store);
-      if (harness) this.openConfigModal(harness.id, store);
+      if (harness) this.configModal.open(this.root, harness.id, store);
       else store.showToast('Harness no encontrado', true);
     });
 
     container.querySelector('#agRefreshBtn')?.addEventListener('click', () => {
       const harness = this.getActiveHarness(store);
-      if (harness) {
-        void store.triggerAction('agents', 'refresh', { harnessId: harness.id });
-      } else {
-        void store.triggerAction('agents', 'refresh');
-      }
+      if (harness) void store.triggerAction('agents', 'refresh', { harnessId: harness.id });
+      else void store.triggerAction('agents', 'refresh');
     });
 
     container.querySelector('#agFocusBtn')?.addEventListener('click', () => {
       const harness = this.getActiveHarness(store);
-      void store.triggerAction('agents', 'focus', {
-        ...(harness ? { harnessId: harness.id } : {}),
-      });
+      void store.triggerAction('agents', 'focus', { ...(harness ? { harnessId: harness.id } : {}) });
     });
 
     container.querySelector('#agPinSelected')?.addEventListener('click', () => {
       const harness = this.getActiveHarness(store);
       const id = store.getAgentsState().selectedConversationId;
-      if (harness && id) {
-        void store.triggerAction('agents', 'toggle_pin', { harnessId: harness.id, id });
-      }
+      if (harness && id) void store.triggerAction('agents', 'toggle_pin', { harnessId: harness.id, id });
     });
 
     container.querySelector('#agStarSelected')?.addEventListener('click', () => {
       const harness = this.getActiveHarness(store);
       const id = store.getAgentsState().selectedConversationId;
-      if (harness && id) {
-        void store.triggerAction('agents', 'toggle_star', { harnessId: harness.id, id });
-      }
+      if (harness && id) void store.triggerAction('agents', 'toggle_star', { harnessId: harness.id, id });
     });
 
     container.querySelector('#agArchiveSelected')?.addEventListener('click', () => {
@@ -320,20 +247,7 @@ export class AgentsViewController {
       }
     });
 
-    container.querySelector('#agInterruptBtn')?.addEventListener('click', () => {
-      const harness = this.getActiveHarness(store);
-      const ag = store.getAgentsState();
-      if (!harness || !ag.selectedConversationId) {
-        store.showToast('Selecciona una conversación activa', true);
-        return;
-      }
-      void store.triggerAction('agents', 'interrupt', {
-        harnessId: harness.id,
-        id: ag.selectedConversationId,
-      });
-    });
-
-    container.querySelector('#agRunStopBtn')?.addEventListener('click', () => {
+    const interruptCurrent = () => {
       const harness = this.getActiveHarness(store);
       const ag = store.getAgentsState();
       if (!harness || !ag.selectedConversationId) return;
@@ -341,7 +255,9 @@ export class AgentsViewController {
         harnessId: harness.id,
         id: ag.selectedConversationId,
       });
-    });
+    };
+    container.querySelector('#agInterruptBtn')?.addEventListener('click', interruptCurrent);
+    container.querySelector('#agRunStopBtn')?.addEventListener('click', interruptCurrent);
 
     const agViewRoot = container.querySelector<HTMLElement>('.ag-view');
     if (agViewRoot && !agViewRoot.dataset.agPane) agViewRoot.dataset.agPane = 'chat';
@@ -372,7 +288,17 @@ export class AgentsViewController {
 
     const replyForm = container.querySelector<HTMLFormElement>('#agReplyForm');
     const promptInput = container.querySelector<HTMLTextAreaElement>('#agPromptInput');
-    const newThreadBtn = container.querySelector<HTMLButtonElement>('#agNewThreadBtn');
+
+    const showEcho = (label: string, prompt: string) => {
+      const echo = container.querySelector<HTMLElement>('#agEchoPill');
+      if (!echo) return;
+      const preview = prompt.length > 90 ? `${prompt.slice(0, 90)}…` : prompt;
+      echo.textContent = `${label}: "${preview}"`;
+      echo.style.display = 'block';
+      setTimeout(() => {
+        echo.style.display = 'none';
+      }, 6000);
+    };
 
     replyForm?.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -383,17 +309,8 @@ export class AgentsViewController {
         return;
       }
       if (!prompt) return;
-      const selectedId = store.getAgentsState().selectedConversationId;
-      store.enqueueAgentPrompt(prompt, harness.id, selectedId || undefined);
-      const echo = container.querySelector<HTMLElement>('#agEchoPill');
-      if (echo) {
-        const preview = prompt.length > 90 ? `${prompt.slice(0, 90)}…` : prompt;
-        echo.textContent = `✓ Enviado: "${preview}"`;
-        echo.style.display = 'block';
-        setTimeout(() => {
-          echo.style.display = 'none';
-        }, 6000);
-      }
+      store.enqueueAgentPrompt(prompt, harness.id, store.getAgentsState().selectedConversationId || undefined);
+      showEcho('Enviado', prompt);
       if (promptInput) promptInput.value = '';
     });
 
@@ -408,31 +325,22 @@ export class AgentsViewController {
         store.showToast('Escribe tu prompt antes de forzar el envío', true);
         return;
       }
-      const selectedId = store.getAgentsState().selectedConversationId;
       void store
         .triggerAction('agents', 'force_send', {
           harnessId: harness.id,
-          conversationId: selectedId || undefined,
+          conversationId: store.getAgentsState().selectedConversationId || undefined,
           prompt,
           clientMsgId: `force_${Date.now()}`,
         })
         .then((res) => {
           if (res?.ok && promptInput) {
-            const echo = container.querySelector<HTMLElement>('#agEchoPill');
-            if (echo) {
-              const preview = prompt.length > 90 ? `${prompt.slice(0, 90)}…` : prompt;
-              echo.textContent = `⚡ Forzado: "${preview}"`;
-              echo.style.display = 'block';
-              setTimeout(() => {
-                echo.style.display = 'none';
-              }, 6000);
-            }
+            showEcho('Forzado', prompt);
             promptInput.value = '';
           }
         });
     });
 
-    newThreadBtn?.addEventListener('click', async () => {
+    container.querySelector('#agNewThreadBtn')?.addEventListener('click', async () => {
       const harness = this.getActiveHarness(store);
       const prompt = promptInput?.value.trim() || '';
       if (!harness) {
@@ -453,9 +361,7 @@ export class AgentsViewController {
           ...(modelSelect?.value ? { model: modelSelect.value } : {}),
           ...(agentSelect?.value ? { agent: agentSelect.value } : {}),
         });
-        if (res.ok && promptInput) {
-          promptInput.value = '';
-        }
+        if (res.ok && promptInput) promptInput.value = '';
       } finally {
         this.sending = false;
       }
@@ -463,9 +369,8 @@ export class AgentsViewController {
 
     container.querySelector('#agModelSelect')?.addEventListener('change', (e) => {
       const harness = this.getActiveHarness(store);
-      if (!harness) return;
       const model = (e.target as HTMLSelectElement).value;
-      if (!model) return;
+      if (!harness || !model) return;
       const selectedId = store.getAgentsState().selectedConversationId;
       void store.triggerAction('agents', 'set_model', {
         harnessId: harness.id,
@@ -476,9 +381,8 @@ export class AgentsViewController {
 
     container.querySelector('#agAgentSelect')?.addEventListener('change', (e) => {
       const harness = this.getActiveHarness(store);
-      if (!harness) return;
       const agent = (e.target as HTMLSelectElement).value;
-      if (!agent) return;
+      if (!harness || !agent) return;
       const selectedId = store.getAgentsState().selectedConversationId;
       void store.triggerAction('agents', 'set_agent', {
         harnessId: harness.id,
@@ -486,16 +390,12 @@ export class AgentsViewController {
         ...(selectedId ? { conversationId: selectedId } : {}),
       });
     });
-
-    this.update(store);
   }
 
   update(store: AppStore): void {
     if (!this.root) return;
-    const s = store.getState();
     const ag = store.getAgentsState();
 
-    // Cuando se abre desde una alerta/notificación, cerramos el selector y mostramos el workspace.
     if (store.consumeAgentsDirectOpen()) {
       this.selectorOpen = false;
       this.activeTab = 'all';
@@ -525,22 +425,34 @@ export class AgentsViewController {
     if (brandName) brandName.textContent = harness?.name || 'Agentes IA';
 
     this.renderTopbar(store, ag, harness);
-    this.renderSelector(store, ag);
+    this.lastSelectorSig = renderAgentsSelectorModal({
+      root: this.root,
+      open: this.selectorOpen,
+      ag,
+      lastSig: this.lastSelectorSig,
+      store,
+      onSelectHarness: () => {
+        this.selectorOpen = false;
+        this.lastListSig = '';
+        this.lastChatSig = '';
+        this.lastPendingSig = '';
+        this.lastModelSig = '';
+        this.lastAgentSig = '';
+        this.update(store);
+      },
+      onOpenConfig: (harnessId) => this.configModal.open(this.root, harnessId, store),
+    });
     this.renderTabs(ag, harness);
     this.renderList(store, ag, harness);
     this.renderModels(harness);
-    this.renderChat(store, ag, harness);
+    this.renderChat(ag, harness);
     this.renderPending(store, ag, harness);
-    this.syncConfigModal(store);
+    this.configModal.sync(this.root, store);
   }
 
   private getActiveHarness(store: AppStore): AgentHarnessStatus | null {
     const ag = store.getAgentsState();
-    return (
-      ag.harnesses.find((h) => h.id === ag.activeHarnessId) ||
-      ag.harnesses[0] ||
-      null
-    );
+    return ag.harnesses.find((h) => h.id === ag.activeHarnessId) || ag.harnesses[0] || null;
   }
 
   private openSelector(store: AppStore): void {
@@ -549,12 +461,9 @@ export class AgentsViewController {
     this.update(store);
   }
 
-  private closeSelector(store: AppStore): void {
+  private closeSelector(): void {
     this.selectorOpen = false;
     this.root?.querySelector('#agSelector')?.classList.remove('open');
-    if (store) {
-      // el selector puede cerrarse dejando el workspace del harness activo
-    }
   }
 
   private renderTopbar(store: AppStore, ag: AgentsState, harness: AgentHarnessStatus | null): void {
@@ -565,12 +474,8 @@ export class AgentsViewController {
     const notifyCount = this.root.querySelector<HTMLElement>('#agNotifyCount');
     const configBtn = this.root.querySelector<HTMLButtonElement>('#agConfigBtn');
 
-    if (soundLabel) {
-      soundLabel.textContent = s.soundAlertsEnabled ? 'Alertas ON' : 'Alertas OFF';
-    }
-    if (configBtn) {
-      configBtn.disabled = !harness;
-    }
+    if (soundLabel) soundLabel.textContent = s.soundAlertsEnabled ? 'Alertas ON' : 'Alertas OFF';
+    if (configBtn) configBtn.disabled = !harness;
     if (notifyCount) {
       const count = harness
         ? ag.notifications.filter((n) => n.harnessId === harness.id).length
@@ -583,7 +488,7 @@ export class AgentsViewController {
         ? s.promptOutbox.filter((q) => (q.harnessId || 'antigravity') === harness.id).length
         : s.promptOutbox.length;
       if (queued > 0) {
-        statusPill.textContent = `⏳ ${queued} en cola`;
+        statusPill.textContent = `${queued} en cola`;
         statusPill.className = 'np-status warn';
       } else if (!harness) {
         statusPill.textContent = 'Sin harness';
@@ -604,114 +509,6 @@ export class AgentsViewController {
     }
   }
 
-  private renderSelector(store: AppStore, ag: AgentsState): void {
-    if (!this.root) return;
-    const backdrop = this.root.querySelector<HTMLElement>('#agSelector');
-    if (!backdrop) return;
-    backdrop.classList.toggle('open', this.selectorOpen);
-    if (!this.selectorOpen) return;
-
-    const listEl = this.root.querySelector<HTMLElement>('#agHarnessList');
-    if (!listEl) return;
-
-    const sig = JSON.stringify({
-      active: ag.activeHarnessId,
-      harnesses: ag.harnesses.map((h) => ({
-        id: h.id,
-        name: h.name,
-        subtitle: h.subtitle,
-        icon: h.icon,
-        enabled: h.enabled,
-        available: h.available,
-        connected: h.connected,
-        mode: h.mode,
-        detail: h.detail,
-        runningCount: h.runningCount,
-        conversationCount: h.conversationCount,
-        selectedModel: h.selectedModel,
-        selectedAgent: h.selectedAgent,
-        notifications: ag.notifications.filter((n) => n.harnessId === h.id).length,
-        pending: ag.pendingRequests.filter((r) => r.harnessId === h.id).length,
-      })),
-    });
-    if (sig === this.lastSelectorSig) return;
-    this.lastSelectorSig = sig;
-
-    if (ag.harnesses.length === 0) {
-      listEl.innerHTML = `<div class="yt-results-empty">No hay harness configurados. Revisa la configuración del servidor.</div>`;
-      return;
-    }
-
-    listEl.innerHTML = '';
-    for (const h of ag.harnesses) {
-      const st = harnessStatus(h);
-      const isActive = h.id === ag.activeHarnessId;
-      const notifCount = ag.notifications.filter((n) => n.harnessId === h.id).length;
-      const pendingCount = ag.pendingRequests.filter((r) => r.harnessId === h.id).length;
-      const modelLabel = this.modelLabel(h, h.selectedModel);
-
-      const card = document.createElement('div');
-      card.className =
-        'ag-harness-card' +
-        (isActive ? ' active' : '') +
-        (!h.enabled ? ' disabled' : '') +
-        (!h.connected && h.enabled ? ' offline' : '');
-      card.innerHTML = `
-        <div class="ag-harness-top">
-          <span class="ag-harness-icon">${harnessIcon(h.icon || h.id)}</span>
-          <div class="ag-harness-info">
-            <div class="ag-harness-name-row">
-              <strong>${escapeHtml(h.name)}</strong>
-              <span class="np-status ${st.cls}">${escapeHtml(st.label)}</span>
-              ${isActive ? '<span class="ag-current-chip">Actual</span>' : ''}
-            </div>
-            <span class="ag-harness-sub">${escapeHtml(h.subtitle || '')}</span>
-          </div>
-        </div>
-        <div class="ag-harness-detail">${escapeHtml(h.detail || '')}</div>
-        <div class="ag-harness-stats">
-          <span class="ag-stat">⚡ ${h.runningCount} activa${h.runningCount === 1 ? '' : 's'}</span>
-          <span class="ag-stat">💬 ${h.conversationCount} chat${h.conversationCount === 1 ? '' : 's'}</span>
-          ${modelLabel ? `<span class="ag-stat">🧠 ${escapeHtml(modelLabel)}</span>` : ''}
-          ${h.selectedAgent ? `<span class="ag-stat">🛠️ ${escapeHtml(h.selectedAgent)}</span>` : ''}
-          ${notifCount > 0 ? `<span class="ag-stat warn">🔔 ${notifCount}</span>` : ''}
-          ${pendingCount > 0 ? `<span class="ag-stat warn">⚡ ${pendingCount} pendiente${pendingCount === 1 ? '' : 's'}</span>` : ''}
-        </div>
-        <div class="ag-harness-actions">
-          <button type="button" class="modal-btn primary" data-ag-open="${escapeHtml(h.id)}">Abrir</button>
-          <button type="button" class="modal-btn" data-ag-config="${escapeHtml(h.id)}">Configurar</button>
-        </div>
-      `;
-      card
-        .querySelector<HTMLButtonElement>('[data-ag-open]')
-        ?.addEventListener('click', () => {
-          this.selectorOpen = false;
-          this.lastListSig = '';
-          this.lastChatSig = '';
-          this.lastPendingSig = '';
-          this.lastModelSig = '';
-          this.lastAgentSig = '';
-          void store.triggerAction('agents', 'select_harness', { harnessId: h.id });
-          this.update(store);
-        });
-      card
-        .querySelector<HTMLButtonElement>('[data-ag-config]')
-        ?.addEventListener('click', () => this.openConfigModal(h.id, store));
-      listEl.appendChild(card);
-    }
-  }
-
-  private modelLabel(h: AgentHarnessStatus, value: string): string {
-    if (!value) return '';
-    const found = h.models?.find((m) => m.id === value);
-    if (found) return found.label;
-    if (h.id === 'antigravity') {
-      const fallback = FALLBACK_ANTIGRAVITY_MODELS.find((m) => m.id === value);
-      if (fallback) return fallback.label;
-    }
-    return value;
-  }
-
   private renderTabs(ag: AgentsState, harness: AgentHarnessStatus | null): void {
     if (!this.root) return;
     const convs = harness ? ag.conversations.filter((c) => c.harnessId === harness.id) : [];
@@ -720,49 +517,32 @@ export class AgentsViewController {
     const pinned = active.filter((c) => c.pinned || c.starred).length;
     const archived = convs.length - active.length;
 
-    const tabAll = this.root.querySelector<HTMLElement>('#agTabAll');
-    const tabRunning = this.root.querySelector<HTMLElement>('#agTabRunning');
-    const tabPinned = this.root.querySelector<HTMLElement>('#agTabPinned');
-    const tabArchived = this.root.querySelector<HTMLElement>('#agTabArchived');
-
-    if (tabAll) {
-      tabAll.textContent = `Todas (${active.length})`;
-      tabAll.classList.toggle('active', this.activeTab === 'all');
-    }
-    if (tabRunning) {
-      tabRunning.textContent = `Activas (${running})`;
-      tabRunning.classList.toggle('active', this.activeTab === 'running');
-    }
-    if (tabPinned) {
-      tabPinned.textContent = `★ (${pinned})`;
-      tabPinned.classList.toggle('active', this.activeTab === 'pinned');
-    }
-    if (tabArchived) {
-      tabArchived.textContent = `📦 (${archived})`;
-      tabArchived.classList.toggle('active', this.activeTab === 'archived');
-    }
+    const setTab = (selector: string, label: string, activeTab: AgTab) => {
+      const el = this.root?.querySelector<HTMLElement>(selector);
+      if (!el) return;
+      el.textContent = label;
+      el.classList.toggle('active', this.activeTab === activeTab);
+    };
+    setTab('#agTabAll', `Todas (${active.length})`, 'all');
+    setTab('#agTabRunning', `Activas (${running})`, 'running');
+    setTab('#agTabPinned', `★ (${pinned})`, 'pinned');
+    setTab('#agTabArchived', `📦 (${archived})`, 'archived');
   }
 
-  private renderList(
-    store: AppStore,
-    ag: AgentsState,
-    harness: AgentHarnessStatus | null
-  ): void {
+  private renderList(store: AppStore, ag: AgentsState, harness: AgentHarnessStatus | null): void {
     if (!this.root) return;
     const listEl = this.root.querySelector<HTMLElement>('#agConvList');
     if (!listEl) return;
 
     const all = harness ? ag.conversations.filter((c) => c.harnessId === harness.id) : [];
-    let list: AgentConversation[] = all;
-    if (this.activeTab === 'running') {
-      list = list.filter((c) => !c.archived && c.runState === 'running');
-    } else if (this.activeTab === 'pinned') {
-      list = list.filter((c) => !c.archived && (c.pinned || c.starred));
-    } else if (this.activeTab === 'archived') {
-      list = list.filter((c) => c.archived);
-    } else {
-      list = list.filter((c) => !c.archived);
-    }
+    let list: AgentConversation[] =
+      this.activeTab === 'running'
+        ? all.filter((c) => !c.archived && c.runState === 'running')
+        : this.activeTab === 'pinned'
+          ? all.filter((c) => !c.archived && (c.pinned || c.starred))
+          : this.activeTab === 'archived'
+            ? all.filter((c) => c.archived)
+            : all.filter((c) => !c.archived);
 
     if (this.filterQuery) {
       list = list.filter(
@@ -781,17 +561,7 @@ export class AgentsViewController {
       enabled: harness?.enabled,
       detail: harness?.detail,
       selected: ag.selectedConversationId,
-      list: list.map((c) => [
-        c.id,
-        c.title,
-        c.summary,
-        c.runState,
-        c.pinned,
-        c.starred,
-        c.archived,
-        c.updateTime,
-        c.outcome || '',
-      ]),
+      list: list.map((c) => [c.id, c.title, c.summary, c.runState, c.pinned, c.starred, c.archived, c.updateTime, c.outcome || '']),
     });
     if (sig === this.lastListSig) return;
     this.lastListSig = sig;
@@ -802,9 +572,8 @@ export class AgentsViewController {
     }
     if (list.length === 0) {
       let empty = 'Sin conversaciones en esta vista';
-      if (!harness.enabled) {
-        empty = `${escapeHtml(harness.name)} está desactivado. Ábrelo en Configurar para activarlo.`;
-      } else if (!harness.connected && all.length === 0) {
+      if (!harness.enabled) empty = `${escapeHtml(harness.name)} está desactivado. Ábrelo en Configurar para activarlo.`;
+      else if (!harness.connected && all.length === 0) {
         empty = `${escapeHtml(harness.name)} no está conectado.<br/>${escapeHtml(harness.detail || '')}<br/>Puedes revisar su configuración o reintentar con Refrescar.`;
       }
       listEl.innerHTML = `<div class="yt-results-empty">${empty}</div>`;
@@ -817,8 +586,7 @@ export class AgentsViewController {
       const isSelected = conv.id === ag.selectedConversationId;
       const item = document.createElement('button');
       item.type = 'button';
-      item.className =
-        'ag-conv-row' + (isRunning ? ' running' : '') + (isSelected ? ' selected' : '');
+      item.className = 'ag-conv-row' + (isRunning ? ' running' : '') + (isSelected ? ' selected' : '');
       item.innerHTML = `
         <div class="ag-conv-top">
           <span class="ag-state-dot ${isRunning ? 'running' : 'idle'}"></span>
@@ -830,17 +598,12 @@ export class AgentsViewController {
           ${conv.pinned ? '<span class="ag-tag-mini">📌</span>' : ''}
           ${conv.starred ? '<span class="ag-tag-mini">★</span>' : ''}
           ${conv.archived ? '<span class="ag-tag-mini">📦</span>' : ''}
-          ${conv.outcome === 'failed' ? '<span class="ag-tag-mini ag-outcome-failed">⚠️</span>' : ''}
-          ${conv.outcome === 'interrupted' ? '<span class="ag-tag-mini ag-outcome-interrupted">⏹️</span>' : ''}
+          ${conv.outcome === 'failed' ? '<span class="ag-tag-mini ag-outcome-failed">!</span>' : ''}
+          ${conv.outcome === 'interrupted' ? '<span class="ag-tag-mini ag-outcome-interrupted">⏹</span>' : ''}
         </div>
       `;
       item.addEventListener('click', () => {
-        void store.triggerAction(
-          'agents',
-          'select_conversation',
-          { harnessId: harness.id, id: conv.id },
-          true
-        );
+        void store.triggerAction('agents', 'select_conversation', { harnessId: harness.id, id: conv.id }, true);
         const viewRoot = this.root?.querySelector<HTMLElement>('.ag-view') || this.root;
         if (viewRoot && viewRoot.dataset.agPane === 'list') {
           viewRoot.dataset.agPane = 'chat';
@@ -853,23 +616,12 @@ export class AgentsViewController {
     }
   }
 
-  private modelsFor(harness: AgentHarnessStatus | null): AgentModelOption[] {
-    if (!harness) return [];
-    if (harness.models && harness.models.length > 0) return harness.models;
-    if (harness.id === 'antigravity') return FALLBACK_ANTIGRAVITY_MODELS;
-    const cfgModel = harness.config?.model;
-    if (typeof cfgModel === 'string' && cfgModel) {
-      return [{ id: cfgModel, label: cfgModel }];
-    }
-    return [];
-  }
-
   private renderModels(harness: AgentHarnessStatus | null): void {
     const modelSelect = this.root?.querySelector<HTMLSelectElement>('#agModelSelect');
     const agentSelect = this.root?.querySelector<HTMLSelectElement>('#agAgentSelect');
     if (!modelSelect || !agentSelect) return;
 
-    const models = this.modelsFor(harness);
+    const models = modelsForHarness(harness);
     const modelSig = JSON.stringify({
       h: harness?.id,
       models: models.map((m) => [m.id, m.label]),
@@ -884,14 +636,11 @@ export class AgentsViewController {
       } else {
         modelSelect.style.display = '';
         modelSelect.innerHTML = models
-          .map(
-            (m) =>
-              `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`
-          )
+          .map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`)
           .join('');
       }
     }
-    if (modelSelect && models.length > 0) {
+    if (models.length > 0) {
       const desired =
         (typeof harness?.selectedModel === 'string' && harness.selectedModel) ||
         (typeof harness?.config?.model === 'string' ? (harness.config.model as string) : '') ||
@@ -909,8 +658,7 @@ export class AgentsViewController {
     if (agentSig !== this.lastAgentSig) {
       this.lastAgentSig = agentSig;
       const hasAgentField =
-        harness?.id === 'opencode' ||
-        Boolean(harness?.fields?.some((f) => f.key === 'agent'));
+        harness?.id === 'opencode' || Boolean(harness?.fields?.some((f) => f.key === 'agent'));
       if (!harness || !hasAgentField || (agentList.length === 0 && !selectedAgent)) {
         agentSelect.innerHTML = '';
         agentSelect.style.display = 'none';
@@ -922,20 +670,18 @@ export class AgentsViewController {
         } else if (!agentList.includes(selectedAgent)) {
           opts.push(`<option value="${escapeHtml(selectedAgent)}">${escapeHtml(selectedAgent)} (actual)</option>`);
         }
-        for (const a of agentList) {
-          opts.push(`<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`);
-        }
+        for (const a of agentList) opts.push(`<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`);
         agentSelect.innerHTML = opts.join('');
       }
     }
-    if (agentSelect && agentSelect.style.display !== 'none' && agentSelect.options.length > 0) {
+    if (agentSelect.style.display !== 'none' && agentSelect.options.length > 0) {
       if (document.activeElement !== agentSelect && agentSelect.value !== selectedAgent) {
         agentSelect.value = selectedAgent;
       }
     }
   }
 
-  private renderChat(store: AppStore, ag: AgentsState, harness: AgentHarnessStatus | null): void {
+  private renderChat(ag: AgentsState, harness: AgentHarnessStatus | null): void {
     if (!this.root) return;
     const chatTitle = this.root.querySelector<HTMLElement>('#agChatTitle');
     const chatDot = this.root.querySelector<HTMLElement>('#agChatDot');
@@ -950,15 +696,12 @@ export class AgentsViewController {
     const interruptBtn = this.root.querySelector<HTMLElement>('#agInterruptBtn');
     const messagesEl = this.root.querySelector<HTMLElement>('#agMessagesScroll');
 
-    const selectedConv =
-      ag.conversations.find((c) => c.id === ag.selectedConversationId) || null;
-
+    const selectedConv = ag.conversations.find((c) => c.id === ag.selectedConversationId) || null;
     if (chatTitle && chatDot) {
       if (selectedConv) {
-        const running = selectedConv.runState === 'running';
-        const cancelling = selectedConv.runState === 'cancelling';
+        const running = selectedConv.runState === 'running' || selectedConv.runState === 'cancelling';
         chatTitle.textContent = selectedConv.title;
-        chatDot.className = `ag-state-dot ${running || cancelling ? 'running' : 'idle'}`;
+        chatDot.className = `ag-state-dot ${running ? 'running' : 'idle'}`;
       } else {
         chatTitle.textContent = harness
           ? `${harness.name} — selecciona o crea una conversación`
@@ -974,41 +717,31 @@ export class AgentsViewController {
     if (pinBtn) pinBtn.style.opacity = selectedConv ? '1' : '0.4';
     if (starBtn) starBtn.style.opacity = selectedConv ? '1' : '0.4';
     if (archiveBtn) archiveBtn.style.opacity = selectedConv ? '1' : '0.4';
-    if (interruptBtn) {
-      interruptBtn.style.display =
-        selectedConv && (selectedConv.runState === 'running' || selectedConv.runState === 'cancelling')
-          ? ''
-          : 'none';
-    }
+
     const isRunning = selectedConv?.runState === 'running';
     const isCancelling = selectedConv?.runState === 'cancelling';
+    if (interruptBtn) interruptBtn.style.display = isRunning || isCancelling ? '' : 'none';
     if (runBanner && runBannerText) {
       if (isRunning || isCancelling) {
         runBanner.style.display = 'flex';
         runBannerText.textContent = isCancelling
-          ? '⏹ Deteniendo tarea en curso…'
-          : '⚡ Ejecutando tarea — puedes encolar o detener';
+          ? 'Deteniendo tarea en curso…'
+          : 'Ejecutando tarea — puedes encolar o detener';
       } else {
         runBanner.style.display = 'none';
       }
     }
-    if (paneChatDot) {
-      paneChatDot.className = `ag-pane-dot ${isRunning || isCancelling ? 'running' : ''}`;
-    }
+    if (paneChatDot) paneChatDot.className = `ag-pane-dot ${isRunning || isCancelling ? 'running' : ''}`;
     if (paneRunBadge) {
       const totalRunning = ag.conversations.filter(
-        (c) => !c.archived && (c.runState === 'running' || c.runState === 'cancelling'),
+        (c) => !c.archived && (c.runState === 'running' || c.runState === 'cancelling')
       ).length;
       paneRunBadge.style.display = totalRunning > 0 ? 'inline-flex' : 'none';
-      paneRunBadge.textContent = `${totalRunning} ⚡`;
+      paneRunBadge.textContent = `${totalRunning}`;
     }
-    if (sendActiveLabel) {
-      sendActiveLabel.textContent = isRunning ? 'Encolar' : 'Enviar al Chat';
-    }
+    if (sendActiveLabel) sendActiveLabel.textContent = isRunning ? 'Encolar' : 'Enviar al Chat';
     const forceSendBtn = this.root.querySelector<HTMLElement>('#agForceSendBtn');
-    if (forceSendBtn) {
-      forceSendBtn.style.display = isRunning || isCancelling ? 'inline-flex' : 'none';
-    }
+    if (forceSendBtn) forceSendBtn.style.display = isRunning || isCancelling ? 'inline-flex' : 'none';
 
     if (!messagesEl) return;
     const msgs: AgentMessage[] = ag.selectedMessages || [];
@@ -1030,13 +763,9 @@ export class AgentsViewController {
     }
     if (msgs.length === 0) {
       let empty = 'Selecciona una conversación de la izquierda o escribe un prompt abajo para enviar o crear un hilo nuevo.';
-      if (!harness.enabled) {
-        empty = `${escapeHtml(harness.name)} está desactivado en configuración.`;
-      } else if (!harness.connected) {
-        empty = `${escapeHtml(harness.name)} no está conectado ahora mismo.<br/>${escapeHtml(harness.detail || '')}`;
-      } else if (selectedConv) {
-        empty = 'Sin mensajes recientes en esta conversación. Escribe abajo para continuar.';
-      }
+      if (!harness.enabled) empty = `${escapeHtml(harness.name)} está desactivado en configuración.`;
+      else if (!harness.connected) empty = `${escapeHtml(harness.name)} no está conectado ahora mismo.<br/>${escapeHtml(harness.detail || '')}`;
+      else if (selectedConv) empty = 'Sin mensajes recientes en esta conversación. Escribe abajo para continuar.';
       messagesEl.innerHTML = `<div class="yt-results-empty">${empty}</div>`;
       return;
     }
@@ -1045,9 +774,8 @@ export class AgentsViewController {
     for (const m of msgs) {
       const bubble = document.createElement('div');
       bubble.className = `ag-bubble ${m.role}`;
-      const sender = m.role === 'user' ? 'Tú' : harness.name;
       bubble.innerHTML = `
-        <div class="ag-bubble-head">${escapeHtml(sender)}</div>
+        <div class="ag-bubble-head">${escapeHtml(m.role === 'user' ? 'Tú' : harness.name)}</div>
         <div class="ag-bubble-body">${formatMessageHtml(m.text)}</div>
       `;
       messagesEl.appendChild(bubble);
@@ -1061,9 +789,7 @@ export class AgentsViewController {
     if (!box) return;
 
     const pending = ag.pendingRequests.filter(
-      (r) =>
-        (!harness || r.harnessId === harness.id) &&
-        !store.isPromptHandled(r.id, r.harnessId)
+      (r) => (!harness || r.harnessId === harness.id) && !store.isPromptHandled(r.id, r.harnessId)
     );
     const sig = JSON.stringify(
       pending.map((r) => [
@@ -1087,9 +813,7 @@ export class AgentsViewController {
 
     box.style.display = 'flex';
     box.innerHTML = '';
-    for (const req of pending) {
-      box.appendChild(this.buildPendingCard(req, store));
-    }
+    for (const req of pending) box.appendChild(this.buildPendingCard(req, store));
   }
 
   private buildPendingCard(req: AgentPendingRequest, store: AppStore): HTMLElement {
@@ -1098,7 +822,7 @@ export class AgentsViewController {
     card.dataset.reqId = req.id;
     card.innerHTML = `
       <div class="ag-inline-head">
-        <span class="ag-alert-badge">⚡ ${escapeHtml(requestKindLabel(req.kind))} · ${escapeHtml(req.harnessName || 'Agente')}</span>
+        <span class="ag-alert-badge">${escapeHtml(requestKindLabel(req.kind))} · ${escapeHtml(req.harnessName || 'Agente')}</span>
         <strong>${escapeHtml(req.title)}</strong>
       </div>
       ${req.conversationTitle ? `<div class="ag-pending-conv">Conversación: ${escapeHtml(req.conversationTitle)}</div>` : ''}
@@ -1112,318 +836,19 @@ export class AgentsViewController {
         btn.type = 'button';
         btn.className =
           'modal-btn ag-inline-btn ' +
-          (opt.style === 'primary'
-            ? 'primary'
-            : opt.style === 'danger'
-              ? 'danger-btn'
-              : '');
+          (opt.style === 'primary' ? 'primary' : opt.style === 'danger' ? 'danger-btn' : '');
         btn.textContent = opt.label;
         btn.title = opt.description || opt.label;
         btn.addEventListener('click', () => {
           actionsBox.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
             b.disabled = true;
           });
-          btn.textContent = '✓ Enviado';
+          btn.textContent = 'Enviado';
           void store.respondPendingPrompt(opt as AgentRequestOption, req.id, req.harnessId);
         });
         actionsBox.appendChild(btn);
       }
     }
     return card;
-  }
-
-  // ---------------------------------------------------------------------------
-  // Configuración por harness
-  // ---------------------------------------------------------------------------
-
-  private openConfigModal(harnessId: string, store: AppStore): void {
-    const h = store.getAgentsState().harnesses.find((x) => x.id === harnessId);
-    if (!h) {
-      store.showToast('Harness no encontrado', true);
-      return;
-    }
-    this.configHarnessId = harnessId;
-    this.configCleared.clear();
-    this.renderConfigModal(h, store);
-    this.root?.querySelector('#agConfigBackdrop')?.classList.add('open');
-  }
-
-  private closeConfigModal(): void {
-    this.configHarnessId = null;
-    this.configCleared.clear();
-    const backdrop = this.root?.querySelector<HTMLElement>('#agConfigBackdrop');
-    if (backdrop) {
-      backdrop.onclick = null;
-      backdrop.classList.remove('open');
-      backdrop.innerHTML = '';
-    }
-  }
-
-  private syncConfigModal(store: AppStore): void {
-    // Si el harness configurado desaparece, cerramos el modal.
-    if (!this.configHarnessId) return;
-    const exists = store.getAgentsState().harnesses.some((h) => h.id === this.configHarnessId);
-    if (!exists) this.closeConfigModal();
-  }
-
-  private renderConfigModal(h: AgentHarnessStatus, store: AppStore): void {
-    const backdrop = this.root?.querySelector<HTMLElement>('#agConfigBackdrop');
-    if (!backdrop) return;
-    const fields = h.fields || [];
-
-    const fieldHtml = fields
-      .map((field) => this.renderConfigField(h, field))
-      .join('');
-
-    backdrop.innerHTML = `
-      <div class="modal ag-config-modal">
-        <div class="modal-head-row">
-          <div class="ag-cfg-title">
-            <span class="ag-cfg-icon">${harnessIcon(h.icon || h.id)}</span>
-            <div>
-              <h2>Configurar ${escapeHtml(h.name)}</h2>
-              <p class="ag-cfg-sub">${escapeHtml(h.detail || h.subtitle || '')}</p>
-            </div>
-          </div>
-          <button type="button" class="modal-btn" id="agCfgCloseBtn">Cerrar</button>
-        </div>
-        <p class="ag-cfg-note">La configuración y los secretos se guardan solo en tu PC. Los secretos nunca se envían a la tablet ni se muestran de vuelta.</p>
-        <form id="agConfigForm" class="ag-config-form" autocomplete="off">
-          <div class="ag-config-fields">
-            ${
-              fields.length > 0
-                ? fieldHtml
-                : '<div class="yt-results-empty">Este harness no tiene campos de configuración.</div>'
-            }
-          </div>
-          <div class="ag-config-actions">
-            <button type="button" class="modal-btn" id="agCfgReloadBtn">↻ Reconectar</button>
-            <button type="submit" class="modal-btn primary" id="agCfgSaveBtn" ${fields.length === 0 ? 'disabled' : ''}>Guardar configuración</button>
-          </div>
-        </form>
-      </div>
-    `;
-
-    backdrop.querySelector('#agCfgCloseBtn')?.addEventListener('click', () => this.closeConfigModal());
-    backdrop.onclick = (e) => {
-      if (e.target === backdrop) this.closeConfigModal();
-    };
-
-    backdrop.querySelector('#agCfgReloadBtn')?.addEventListener('click', async () => {
-      const res = await store.triggerAction(
-        'agents',
-        'reload_harness',
-        { harnessId: h.id },
-        true
-      );
-      if (res.ok) {
-        store.showToast(res.message || `${h.name} reconectado`);
-      } else {
-        store.showToast(res.error || 'No se pudo reconectar', true);
-      }
-    });
-
-    // Botones para borrar secretos guardados (se envía __clear__ al guardar).
-    backdrop.querySelectorAll<HTMLButtonElement>('[data-cfg-clear]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const key = btn.dataset.cfgClear || '';
-        if (!key) return;
-        const input = backdrop.querySelector<HTMLInputElement>(`[data-cfg-key="${key}"]`);
-        const hadValue = btn.dataset.hadValue === '1';
-        const isCleared = this.configCleared.has(key);
-        if (isCleared) {
-          this.configCleared.delete(key);
-          if (input) {
-            input.value = '';
-            input.placeholder = hadValue ? '•••••••• (guardado)' : 'Sin guardar';
-          }
-          btn.textContent = hadValue ? 'Borrar guardado' : 'Sin guardado';
-          btn.classList.remove('danger-btn');
-        } else {
-          if (!hadValue && !(input?.value.trim())) return;
-          this.configCleared.add(key);
-          if (input) {
-            input.value = '';
-            input.placeholder = 'Se borrará al guardar (pulsa de nuevo para cancelar)';
-          }
-          btn.textContent = 'Deshacer borrado';
-          btn.classList.add('danger-btn');
-        }
-      });
-    });
-
-    const form = backdrop.querySelector<HTMLFormElement>('#agConfigForm');
-    form?.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const saveBtn = backdrop.querySelector<HTMLButtonElement>('#agCfgSaveBtn');
-      const patch: Record<string, unknown> = {};
-      let invalid = '';
-      for (const field of fields) {
-        const el = backdrop.querySelector<HTMLInputElement | HTMLSelectElement>(
-          `[data-cfg-key="${field.key}"]`
-        );
-        if (!el) continue;
-        if (field.type === 'boolean') {
-          patch[field.key] = (el as HTMLInputElement).checked;
-        } else if (field.type === 'number') {
-          if (el.value.trim() === '') {
-            invalid = `Completa ${field.label}`;
-            break;
-          }
-          const n = Number(el.value);
-          if (!Number.isFinite(n)) {
-            invalid = `${field.label}: número inválido`;
-            break;
-          }
-          patch[field.key] = n;
-        } else if (field.type === 'password') {
-          const value = el.value.trim();
-          if (value) {
-            patch[field.key] = value;
-          } else if (this.configCleared.has(field.key)) {
-            patch[field.key] = '__clear__';
-          }
-        } else {
-          const value = String(el.value ?? '').trim();
-          patch[field.key] = value;
-        }
-      }
-      if (invalid) {
-        store.showToast(invalid, true);
-        return;
-      }
-      if (Object.keys(patch).length === 0) {
-        store.showToast('No hay cambios para guardar');
-        return;
-      }
-      if (saveBtn) saveBtn.disabled = true;
-      try {
-        const res = await store.triggerAction('agents', 'update_harness_config', {
-          harnessId: h.id,
-          patch,
-        });
-        if (res.ok) {
-          this.closeConfigModal();
-        }
-      } finally {
-        if (saveBtn) saveBtn.disabled = false;
-      }
-    });
-  }
-
-  private renderConfigField(h: AgentHarnessStatus, field: AgentHarnessConfigField): string {
-    const value = h.config ? (h.config[field.key] as AgentHarnessConfigValue | undefined) : undefined;
-    const desc = field.description
-      ? `<small class="ag-cfg-desc">${escapeHtml(field.description)}</small>`
-      : '';
-
-    if (field.type === 'boolean') {
-      const checked = value === true || value === 'true';
-      return `
-        <label class="ag-cfg-field ag-cfg-boolean">
-          <span class="ag-cfg-check-row">
-            <input type="checkbox" data-cfg-key="${escapeHtml(field.key)}" ${checked ? 'checked' : ''} />
-            <span>
-              <strong>${escapeHtml(field.label)}</strong>
-              ${desc}
-            </span>
-          </span>
-        </label>
-      `;
-    }
-
-    if (field.type === 'select') {
-      let options = field.options ? [...field.options] : [];
-      if (field.key === 'model' && options.length === 0) {
-        options = this.modelsFor(h).map((m) => ({ value: m.id, label: m.label }));
-      }
-      if (field.key === 'agent' && options.length === 0) {
-        options = (h.agents || []).map((a) => ({ value: a, label: a }));
-      }
-      const current = typeof value === 'string' ? value : '';
-      if (current && !options.some((o) => o.value === current)) {
-        options.unshift({ value: current, label: `${current} (actual)` });
-      }
-      const allowDefault = h.id !== 'antigravity' && (field.key === 'model' || field.key === 'agent');
-      const opts: string[] = [];
-      if (allowDefault) opts.push(`<option value="">Predeterminado</option>`);
-      for (const o of options) {
-        opts.push(
-          `<option value="${escapeHtml(o.value)}" ${o.value === current ? 'selected' : ''}>${escapeHtml(o.label)}</option>`
-        );
-      }
-      if (options.length === 0 && !allowDefault) {
-        opts.push(`<option value="${escapeHtml(current)}">${escapeHtml(current || 'Sin opciones')}</option>`);
-      }
-      return `
-        <label class="ag-cfg-field">
-          <strong>${escapeHtml(field.label)}</strong>
-          <select data-cfg-key="${escapeHtml(field.key)}">${opts.join('')}</select>
-          ${desc}
-        </label>
-      `;
-    }
-
-    if (field.type === 'number') {
-      const numVal = typeof value === 'number' ? value : value !== undefined ? Number(value) : '';
-      return `
-        <label class="ag-cfg-field">
-          <strong>${escapeHtml(field.label)}</strong>
-          <input
-            type="number"
-            data-cfg-key="${escapeHtml(field.key)}"
-            value="${Number.isFinite(Number(numVal)) ? escapeHtml(String(numVal)) : ''}"
-            ${field.min !== undefined ? `min="${field.min}"` : ''}
-            ${field.max !== undefined ? `max="${field.max}"` : ''}
-            step="1"
-            inputmode="numeric"
-          />
-          ${desc}
-        </label>
-      `;
-    }
-
-    if (field.type === 'password') {
-      const hasValue = Boolean(field.hasValue ?? h.secretsSet?.[field.key]);
-      return `
-        <label class="ag-cfg-field">
-          <span class="ag-cfg-label-row">
-            <strong>${escapeHtml(field.label)}</strong>
-            <span class="ag-secret-pill ${hasValue ? 'set' : ''}" data-secret-pill="${escapeHtml(field.key)}">${hasValue ? 'Guardado en este PC' : 'Sin guardar'}</span>
-          </span>
-          <span class="ag-cfg-secret-row">
-            <input
-              type="password"
-              data-cfg-key="${escapeHtml(field.key)}"
-              placeholder="${hasValue ? '•••••••• (guardado)' : 'Sin guardar'}"
-              autocomplete="new-password"
-            />
-            <button
-              type="button"
-              class="modal-btn ag-cfg-clear-btn"
-              data-cfg-clear="${escapeHtml(field.key)}"
-              data-had-value="${hasValue ? '1' : '0'}"
-              ${hasValue ? '' : 'disabled'}
-            >${hasValue ? 'Borrar guardado' : 'Sin guardado'}</button>
-          </span>
-          ${desc}
-        </label>
-      `;
-    }
-
-    const textVal = value !== undefined && value !== null ? String(value) : '';
-    return `
-      <label class="ag-cfg-field">
-        <strong>${escapeHtml(field.label)}</strong>
-        <input
-          type="text"
-          data-cfg-key="${escapeHtml(field.key)}"
-          value="${escapeHtml(textVal)}"
-          placeholder="${escapeHtml(field.placeholder || '')}"
-          autocomplete="off"
-        />
-        ${desc}
-      </label>
-    `;
   }
 }
