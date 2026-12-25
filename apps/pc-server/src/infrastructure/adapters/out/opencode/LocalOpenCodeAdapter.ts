@@ -621,7 +621,7 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
     if (!(await this.connect())) return [];
     const lim = Math.max(1, Math.min(100, limit));
     const res = await this.api<{ data?: Raw[] } | Raw[]>(
-      `/api/session/${encodeURIComponent(conversationId)}/message?limit=${lim}&order=asc`
+      `/api/session/${encodeURIComponent(conversationId)}/message?limit=${lim}&order=desc`
     );
     const rawList: Raw[] = Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : [];
     const messages: AgentMessage[] = [];
@@ -629,7 +629,7 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
       const normalized = normalizeOpenCodeMessage(raw);
       if (normalized) messages.push(normalized);
     }
-    return messages.slice(-lim);
+    return messages.reverse().slice(-lim);
   }
 
   async getConversationMessages(conversationId: string, limit = 25): Promise<AgentMessage[]> {

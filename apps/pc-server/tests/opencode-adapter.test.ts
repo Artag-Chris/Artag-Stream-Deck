@@ -38,7 +38,7 @@ test('LocalOpenCodeAdapter conecta, lista conversaciones y normaliza mensajes', 
     );
     const alias = await adapter.getConversationMessages('s1', 5);
     assert.equal(alias.length, 2);
-    assert.ok(fetchMock.calls.some((c) => c.path === '/api/session/s1/message?limit=25&order=asc'));
+    assert.ok(fetchMock.calls.some((c) => c.path === '/api/session/s1/message?limit=25&order=desc'));
     assert.deepEqual(await adapter.getMessages('', 10), []);
   } finally {
     adapter.dispose();

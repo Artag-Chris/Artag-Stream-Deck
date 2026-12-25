@@ -133,7 +133,11 @@ export function createOpenCodeFetchMock() {
 
     let m: RegExpMatchArray | null;
     if ((m = /^\/api\/session\/([^/]+)\/message$/.exec(p))) {
-      return json({ data: state.messages[decodeURIComponent(m[1])] || [] });
+      const list = state.messages[decodeURIComponent(m[1])] || [];
+      const order = url.searchParams.get('order');
+      const limit = Number(url.searchParams.get('limit') || list.length);
+      const ordered = order === 'desc' ? list.slice().reverse() : list.slice();
+      return json({ data: ordered.slice(0, Number.isFinite(limit) && limit > 0 ? limit : ordered.length) });
     }
     if (/^\/api\/session\/[^/]+\/(prompt|interrupt|model|agent)$/.test(p) && method === 'POST') {
       return json({ ok: true });
