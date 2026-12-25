@@ -42,6 +42,7 @@ import {
   loadProfiles,
 } from './store/storage';
 import { DeviceCommandsCoordinator } from './store/deviceCommands';
+import { AlertsCoordinator } from './store/alertsCoordinator';
 import {
   buildHttpBaseUrl,
   buildWolRelayBaseUrl,
@@ -87,15 +88,12 @@ export class AppStore {
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private toastCounter = 0;
   private queuedAlerts: ActiveAlert[] = [];
-  private lastSeenSteamDlId: string | null = null;
-  private lastSeenMotionId: string | null = null;
+  private readonly alerts = new AlertsCoordinator();
   private relayPollTimer: ReturnType<typeof setInterval> | null = null;
   private readonly handledPromptIds = new Set<string>();
   private readonly seenAgentNotifIds = new Set<string>();
   private readonly seenAgentRequestKeys = new Set<string>();
-  private readonly seenDeviceAlertIds = new Set<string>();
   private readonly deviceCommands = new DeviceCommandsCoordinator();
-  private devicesAlertsSeeded = false;
   private agentStateSeeded = false;
   private agentsDirectOpen = false;
   private flushingOutbox = false;
@@ -245,9 +243,11 @@ export class AppStore {
         this.seedAgentTracking(initialAgentsState);
 
         const incomingCamState = (rawStates.cameras as CamerasState | undefined) || undefined;
-        if (incomingCamState?.lastMotionNotification?.id && !this.lastSeenMotionId) {
-          this.lastSeenMotionId = incomingCamState.lastMotionNotification.id;
-        }
+        this.alerts.seedInitial(
+          msg.states.steam as SteamState | undefined,
+          incomingCamState,
+          msg.states.devices as DevicesState | undefined
+        );
 
         this.patch({
           modules: incomingModules,
@@ -337,65 +337,24 @@ export class AppStore {
             nextPrompt = this.nextAvailablePending(ag);
           }
         } else if (msg.moduleId === 'steam') {
-          const st = msg.state as SteamState;
-          if (st?.lastDownloadNotification && st.lastDownloadNotification.id !== this.lastSeenSteamDlId) {
-            this.lastSeenSteamDlId = st.lastDownloadNotification.id;
-            nextAlert = {
-              id: st.lastDownloadNotification.id,
-              conversationId: 'steam',
-              title: `${st.lastDownloadNotification.gameName} listo para jugar`,
-              finishedAt: st.lastDownloadNotification.finishedAt,
-            };
-            this.triggerCompletionAlert(
-              `🎮 Juego descargado: ${st.lastDownloadNotification.gameName}`,
-              'Ya está instalado en Steam y listo para jugar.'
-            );
-          }
+          nextAlert = this.alerts.handleSteamState(
+            msg.state as SteamState,
+            nextAlert,
+            (t, d) => this.triggerCompletionAlert(t, d)
+          );
         } else if (msg.moduleId === 'cameras') {
-          const camSt = msg.state as CamerasState;
-          const mNotif = camSt?.lastMotionNotification;
-          if (mNotif?.id) {
-            if (!this.lastSeenMotionId) {
-              this.lastSeenMotionId = mNotif.id;
-            } else if (mNotif.id !== this.lastSeenMotionId) {
-              this.lastSeenMotionId = mNotif.id;
-              nextAlert = {
-                id: mNotif.id,
-                conversationId: 'cameras',
-                title: `Movimiento en ${mNotif.cameraName} (${mNotif.score}%)`,
-                finishedAt: mNotif.detectedAt,
-              };
-              this.triggerCompletionAlert(
-                `🚨 Movimiento detectado: ${mNotif.cameraName}`,
-                `Cambio en escena: ${mNotif.score}% — Toca para ver cámara en vivo`
-              );
-            }
-          }
+          nextAlert = this.alerts.handleCamerasState(
+            msg.state as CamerasState,
+            nextAlert,
+            (t, d) => this.triggerCompletionAlert(t, d)
+          );
         } else if (msg.moduleId === 'devices') {
           const devSt = msg.state as DevicesState;
-          const alerts = devSt?.alerts || [];
-          if (!this.devicesAlertsSeeded) {
-            this.devicesAlertsSeeded = true;
-            for (const a of alerts) {
-              if (a?.id) this.seenDeviceAlertIds.add(a.id);
-            }
-          } else {
-            for (const a of alerts) {
-              if (!a?.id || this.seenDeviceAlertIds.has(a.id)) continue;
-              this.seenDeviceAlertIds.add(a.id);
-              const title =
-                a.kind === 'critical_battery'
-                  ? `🪫 Batería crítica: ${a.deviceName}`
-                  : `🔋 Batería baja: ${a.deviceName}`;
-              nextAlert = {
-                id: a.id,
-                conversationId: 'devices',
-                title: a.message,
-                finishedAt: a.createdAt,
-              };
-              this.triggerCompletionAlert(title, a.message);
-            }
-          }
+          nextAlert = this.alerts.handleDevicesState(
+            devSt,
+            nextAlert,
+            (t, d) => this.triggerCompletionAlert(t, d)
+          );
           this.deviceCommands.executePendingCommands(
             devSt?.pendingCommands || [],
             (mod, act, payload) => this.triggerAction(mod, act, payload),
@@ -1116,25 +1075,11 @@ export class AppStore {
         updatedAt: Date.now(),
       };
 
-      let nextAlert = this.state.activeAlert;
-      const mNotif = camSt.lastMotionNotification;
-      if (mNotif?.id) {
-        if (!this.lastSeenMotionId) {
-          this.lastSeenMotionId = mNotif.id;
-        } else if (mNotif.id !== this.lastSeenMotionId) {
-          this.lastSeenMotionId = mNotif.id;
-          nextAlert = {
-            id: mNotif.id,
-            conversationId: 'cameras',
-            title: `Movimiento en ${mNotif.cameraName} (${mNotif.score}%)`,
-            finishedAt: mNotif.detectedAt,
-          };
-          this.triggerCompletionAlert(
-            `🚨 Movimiento detectado: ${mNotif.cameraName}`,
-            `Cambio en escena: ${mNotif.score}% — Toca para ver cámara en vivo`
-          );
-        }
-      }
+      const nextAlert = this.alerts.handleCamerasState(
+        camSt,
+        this.state.activeAlert,
+        (t, d) => this.triggerCompletionAlert(t, d)
+      );
 
       this.patch({
         moduleStates: {
