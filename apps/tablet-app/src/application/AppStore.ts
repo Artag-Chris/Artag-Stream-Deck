@@ -32,184 +32,53 @@ import {
   type YouTubeState,
 } from '@artag/contracts';
 import type { ConnectionStatus, DeckClientPort } from '../domain/DeckClientPort';
+import {
+  STORAGE_ACTIVE_ID_KEY,
+  STORAGE_MODULE_ORDER_KEY,
+  STORAGE_PROFILES_KEY,
+  STORAGE_PROMPT_OUTBOX_KEY,
+  STORAGE_SOUND_ALERTS_KEY,
+  STORAGE_WOL_RELAY_KEY,
+  loadProfiles,
+} from './store/storage';
+import {
+  buildHttpBaseUrl,
+  buildWolRelayBaseUrl,
+  getNativeBridge,
+  normalizeMacAddress,
+  normalizeServerAddress,
+  resolveProfileAddress,
+} from './store/urlUtils';
+import type {
+  ActiveAlert,
+  AppState,
+  ArtagNativeBridge,
+  ConnectionMode,
+  Listener,
+  QueuedPrompt,
+  ServerProfile,
+  WolNeighbor,
+  WolRelayConfig,
+} from './store/types';
 
-const STORAGE_PROFILES_KEY = 'artag_pc_profiles_v2';
-const STORAGE_ACTIVE_ID_KEY = 'artag_active_pc_id_v2';
-const STORAGE_SOUND_ALERTS_KEY = 'artag_sound_alerts';
-const STORAGE_MODULE_ORDER_KEY = 'artag_module_order_v1';
-const STORAGE_PROMPT_OUTBOX_KEY = 'artag_prompt_outbox_v1';
-const STORAGE_WOL_RELAY_KEY = 'artag_wol_relay_v1';
-const LEGACY_HOST_KEY = 'artag_server_host';
-const DEFAULT_HOST = '192.168.80.11:3030';
-
-export type ConnectionMode = 'local' | 'remote';
-
-export interface ServerProfile {
-  id: string;
-  name: string;
-  address: string;
-  remoteAddress?: string;
-  macAddress?: string;
-  mode?: ConnectionMode;
-  token?: string;
-}
-
-export interface WolRelayConfig {
-  url: string;
-  token: string;
-}
-
-export interface WolNeighbor {
-  ip: string;
-  mac: string;
-  state: string;
-}
-
-export interface ArtagNativeBridge {
-  notifyTaskDone?: (title: string, body: string) => void;
-  syncBackgroundService?: (wsUrl: string, token: string, enabled: boolean) => void;
-  syncRelayBackgroundService?: (relayUrl: string, relayToken: string, enabled: boolean) => void;
-  requestNotificationPermission?: () => void;
-  requestBluetoothPermission?: () => void;
-  getLocalDevicesReport?: () => string;
-  disconnectBluetoothDevice?: (address: string) => string;
-  connectBluetoothDevice?: (address: string) => string;
-  openBluetoothSettings?: () => string;
-  openAndroidApp?: (packageName: string) => boolean;
-  sendLocalWol?: (mac: string) => boolean;
-  shareText?: (title: string, text: string) => boolean;
-  openExternalUrl?: (url: string) => boolean;
-  consumeSharedIntent?: () => string;
-  getPendingSharedFile?: () => string;
-  readPendingSharedFileChunk?: (offset: number, length: number) => string;
-  clearPendingSharedFile?: () => void;
-}
-
-export function getNativeBridge(): ArtagNativeBridge | null {
-  if (typeof window === 'undefined') return null;
-  const w = window as unknown as { ArtagNative?: ArtagNativeBridge };
-  return w.ArtagNative ?? null;
-}
-
-export function normalizeServerAddress(address: string): string {
-  const clean = address.trim().replace(/\/+$/, '');
-  if (/^((\d{1,3}\.){3}\d{1,3}|localhost)$/i.test(clean)) {
-    return `${clean}:3030`;
-  }
-  return clean;
-}
-
-export function resolveProfileAddress(profile: ServerProfile): string {
-  if (profile.mode === 'remote' && profile.remoteAddress?.trim()) {
-    return normalizeServerAddress(profile.remoteAddress);
-  }
-  return normalizeServerAddress(profile.address);
-}
-
-export function buildHttpBaseUrl(address: string): string {
-  const raw = normalizeServerAddress(address);
-  if (/^https?:\/\//i.test(raw)) return raw;
-  if (/^wss:\/\//i.test(raw)) return raw.replace(/^wss:\/\//i, 'https://');
-  if (/^ws:\/\//i.test(raw)) return raw.replace(/^ws:\/\//i, 'http://');
-  const isIpOrLocal =
-    /^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/.test(raw) ||
-    /^localhost(:\d+)?$/i.test(raw) ||
-    raw.includes(':');
-  return `${isIpOrLocal ? 'http://' : 'https://'}${raw}`;
-}
-
-export function normalizeMacAddress(mac: string): string {
-  const hex = mac.trim().replace(/[^0-9a-fA-F]/g, '');
-  if (hex.length !== 12) return '';
-  return (hex.match(/.{2}/g) || []).join(':').toUpperCase();
-}
-
-export function buildWolRelayBaseUrl(rawUrl: string): string {
-  let clean = rawUrl.trim().replace(/\/+$/, '');
-  if (!clean) return '';
-  if (/^((\d{1,3}\.){3}\d{1,3}|localhost)$/i.test(clean)) {
-    clean = `${clean}:3031`;
-  }
-  if (/^https?:\/\//i.test(clean)) return clean;
-  const isIpOrPort =
-    /^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/.test(clean) ||
-    /^localhost(:\d+)?$/i.test(clean) ||
-    clean.includes(':');
-  return `${isIpOrPort ? 'http://' : 'https://'}${clean}`;
-}
-
-export interface QueuedPrompt {
-  clientMsgId: string;
-  prompt: string;
-  createdAt: number;
-  attempts: number;
-  harnessId?: string;
-  conversationId?: string;
-}
-
-/** Alerta activa en el banner global (agentes, Steam o cámaras). */
-export interface ActiveAlert {
-  id: string;
-  conversationId: string;
-  title: string;
-  detail?: string;
-  finishedAt: number;
-  harnessId?: string;
-  harnessName?: string;
-}
-
-export interface AppState {
-  profiles: ServerProfile[];
-  activeProfileId: string;
-  serverHost: string;
-  connectionStatus: ConnectionStatus;
-  activeView: 'home' | string;
-  modules: ModuleDescriptor[];
-  moduleOrder: string[];
-  reorderMode: boolean;
-  moduleStates: Record<string, unknown>;
-  telemetry: SystemTelemetry | null;
-  toast: { message: string; isError: boolean; id: number } | null;
-  settingsOpen: boolean;
-  soundAlertsEnabled: boolean;
-  activeAlert: ActiveAlert | null;
-  activePendingPrompt: AgentPendingRequest | null;
-  promptOutbox: QueuedPrompt[];
-  wolRelay: WolRelayConfig;
-  authNeeded: boolean;
-}
-
-type Listener = (state: AppState) => void;
-
-function loadProfiles(): { profiles: ServerProfile[]; activeId: string } {
-  try {
-    const raw = localStorage.getItem(STORAGE_PROFILES_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as ServerProfile[];
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        // Sanitize accidental 6-digit pairing codes saved as raw tokens
-        const sanitized = parsed.map((p) =>
-          p.token && /^\d{6}$/.test(p.token.trim()) ? { ...p, token: undefined } : p
-        );
-        const savedActive = localStorage.getItem(STORAGE_ACTIVE_ID_KEY);
-        const activeId = sanitized.some((p) => p.id === savedActive)
-          ? savedActive!
-          : sanitized[0].id;
-        return { profiles: sanitized, activeId };
-      }
-    }
-  } catch {
-    // fallback to default
-  }
-
-  const legacyHost = localStorage.getItem(LEGACY_HOST_KEY) || DEFAULT_HOST;
-  const initial: ServerProfile = {
-    id: 'pc_default',
-    name: 'PC Principal',
-    address: legacyHost,
-  };
-  return { profiles: [initial], activeId: initial.id };
-}
+export type {
+  ActiveAlert,
+  AppState,
+  ArtagNativeBridge,
+  ConnectionMode,
+  QueuedPrompt,
+  ServerProfile,
+  WolNeighbor,
+  WolRelayConfig,
+};
+export {
+  buildHttpBaseUrl,
+  buildWolRelayBaseUrl,
+  getNativeBridge,
+  normalizeMacAddress,
+  normalizeServerAddress,
+  resolveProfileAddress,
+};
 
 export class AppStore {
   private state: AppState;
