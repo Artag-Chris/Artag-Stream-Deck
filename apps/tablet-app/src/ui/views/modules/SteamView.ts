@@ -677,7 +677,7 @@ export class SteamViewController {
         }
       }
       if (carouselEl) {
-        carouselEl.style.display = list.length > 0 ? 'flex' : 'none';
+        carouselEl.classList.toggle('is-empty', list.length === 0);
       }
     }
 

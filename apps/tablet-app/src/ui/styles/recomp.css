@@ -49,17 +49,6 @@
   border-radius: 6px;
 }
 
-.sg-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.sg-btn.mods {
-  background: #475569;
-}
-
 /* Multi-PC Settings Modal */
 .host-btn {
   border: 1px solid var(--border);

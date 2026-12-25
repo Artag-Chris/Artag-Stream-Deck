@@ -9,18 +9,6 @@
     overflow: hidden;
   }
 
-  .st-fr-carousel {
-    display: flex !important;
-  }
-  .st-fr-chip {
-    width: 88px !important;
-    min-width: 88px !important;
-  }
-  .st-fr-chip-avatar {
-    width: 48px !important;
-    height: 48px !important;
-  }
-
   .topbar {
     padding: 8px 12px;
     gap: 8px;
@@ -90,7 +78,6 @@
 
   /* ---- SHARED MODULE SUBBAR ---- */
   .yt-view,
-  .steam-view,
   .sys-view,
   .ag-view {
     height: auto !important;
@@ -186,143 +173,6 @@
 
   .yt-deck-grid .key-label {
     font-size: 0.74rem !important;
-  }
-
-  /* ---- STEAM & RECOMPLAUNCHER MODULES (PORTRAIT: PHONE & TABLET) ---- */
-  .steam-view .yt-subbar {
-    display: flex !important;
-    flex-wrap: wrap !important;
-    align-items: center !important;
-    justify-content: space-between !important;
-    gap: 8px !important;
-  }
-
-  .steam-view .yt-subbar-actions {
-    width: 100% !important;
-    display: grid !important;
-    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-    gap: 6px !important;
-  }
-
-  .steam-view .yt-subbar-actions .chip-btn {
-    justify-content: center !important;
-    padding: 7px 6px !important;
-    font-size: 0.75rem !important;
-    white-space: nowrap !important;
-  }
-
-  .steam-body {
-    display: flex !important;
-    flex-direction: column !important;
-    height: auto !important;
-    gap: 10px !important;
-    overflow: visible !important;
-    padding-bottom: 16px;
-  }
-
-  .steam-left,
-  .steam-right {
-    width: 100% !important;
-    max-width: 100% !important;
-    height: auto !important;
-    min-height: 0 !important;
-  }
-
-  .steam-running-banner {
-    flex-wrap: wrap !important;
-    gap: 8px !important;
-    padding: 10px 12px !important;
-  }
-
-  .steam-profiles-bar {
-    overflow-x: auto !important;
-    padding: 7px 10px !important;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .st-prof-pills {
-    flex-wrap: nowrap !important;
-  }
-
-  .st-prof-pill {
-    white-space: nowrap !important;
-    flex-shrink: 0 !important;
-  }
-
-  .steam-library-panel {
-    padding: 10px !important;
-    gap: 8px !important;
-    height: auto !important;
-  }
-
-  .steam-tabs-row {
-    gap: 6px !important;
-  }
-
-  .steam-tabs-row .st-tab {
-    padding: 7px 5px !important;
-    font-size: 0.75rem !important;
-    white-space: nowrap !important;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .steam-filter-bar input {
-    padding: 8px 11px !important;
-    font-size: 0.85rem !important;
-  }
-
-  .steam-games-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-    grid-auto-rows: auto !important;
-    max-height: 50dvh !important;
-    gap: 10px !important;
-    overflow-y: auto !important;
-  }
-
-  .steam-deck-grid,
-  .recomp-deck-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
-    grid-template-rows: none !important;
-    grid-auto-rows: minmax(68px, auto) !important;
-    gap: 8px !important;
-  }
-
-  .steam-deck-grid .deck-key,
-  .recomp-deck-grid .deck-key {
-    padding: 8px 4px !important;
-  }
-
-  .steam-deck-grid .key-label,
-  .recomp-deck-grid .key-label {
-    font-size: 0.72rem !important;
-    line-height: 1.15 !important;
-    text-align: center !important;
-  }
-
-  /* Steam Friends Submenu in Portrait */
-  .st-friends-layout {
-    display: flex !important;
-    flex-direction: column !important;
-    height: auto !important;
-    gap: 10px !important;
-    overflow: visible !important;
-    padding-bottom: 16px;
-  }
-
-  .st-friends-list-panel {
-    width: 100% !important;
-    max-height: 36dvh !important;
-  }
-
-  .st-friends-scroll {
-    max-height: 24dvh !important;
-    overflow-y: auto !important;
-  }
-
-  .st-friend-chat-panel {
-    width: 100% !important;
-    height: auto !important;
   }
 
   /* ---- SYSTEM UTILITIES MODULE (PORTRAIT - vw/dvh) ---- */
@@ -765,90 +615,8 @@
     min-height: 0;
   }
 
-  .steam-body,
   .yt-body {
     min-height: 0;
-  }
-
-  /* ---- STEAM & RECOMPLAUNCHER (MOBILE LANDSCAPE) ---- */
-  .steam-view {
-    height: auto !important;
-    overflow: visible !important;
-    gap: 8px !important;
-  }
-
-  .steam-body {
-    grid-template-columns: 1.45fr 0.85fr !important;
-    height: auto !important;
-    gap: 8px !important;
-    overflow: visible !important;
-  }
-
-  .steam-library-panel {
-    padding: 8px !important;
-    gap: 6px !important;
-  }
-
-  .steam-tabs-row .st-tab {
-    padding: 5px 6px !important;
-    font-size: 0.74rem !important;
-  }
-
-  .steam-filter-bar input {
-    padding: 6px 10px !important;
-    font-size: 0.82rem !important;
-  }
-
-  .steam-games-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-    grid-auto-rows: auto !important;
-    max-height: calc(100dvh - 148px) !important;
-    gap: 8px !important;
-  }
-
-  .steam-game-card {
-    height: auto !important;
-    min-height: 0 !important;
-  }
-
-  .sg-cover {
-    height: 74px !important;
-  }
-
-  .sg-footer {
-    height: auto !important;
-    padding: 6px 8px !important;
-    flex-direction: column !important;
-    align-items: stretch !important;
-    gap: 5px !important;
-  }
-
-  .sg-title {
-    font-size: 0.76rem !important;
-  }
-
-  .sg-actions {
-    width: 100% !important;
-  }
-
-  .sg-btn {
-    width: 100% !important;
-    text-align: center !important;
-    padding: 5px 8px !important;
-    font-size: 0.74rem !important;
-  }
-
-  .steam-deck-grid,
-  .recomp-deck-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-    grid-template-rows: none !important;
-    grid-auto-rows: minmax(52px, auto) !important;
-    gap: 6px !important;
-  }
-
-  .st-friends-layout {
-    grid-template-columns: 230px 1fr !important;
-    gap: 8px !important;
   }
 
   /* ---- YOUTUBE MODULE (MOBILE LANDSCAPE) ---- */
@@ -1576,47 +1344,6 @@
 }
 
 
-/* ============================================================
-   NARROW PHONE PORTRAIT (<= 560px width): stacked game card footer
-   ============================================================ */
-@media (max-width: 560px) {
-  .steam-game-card {
-    height: auto !important;
-    min-height: 0 !important;
-  }
 
-  .sg-cover {
-    height: 84px !important;
-  }
-
-  .sg-footer {
-    flex-direction: column !important;
-    align-items: stretch !important;
-    height: auto !important;
-    padding: 7px 8px !important;
-    gap: 6px !important;
-  }
-
-  .sg-title {
-    font-size: 0.78rem !important;
-    width: 100%;
-  }
-
-  .sg-actions {
-    width: 100% !important;
-  }
-
-  .sg-btn {
-    width: 100% !important;
-    text-align: center !important;
-    padding: 6px 8px !important;
-    font-size: 0.76rem !important;
-  }
-
-  .steam-deck-grid .key-label,
-  .recomp-deck-grid .key-label {
-    font-size: 0.68rem !important;
-  }
-}
 
 
