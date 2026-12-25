@@ -8,20 +8,41 @@ import type { AuthPort, PairedDevice } from '../src/domain/ports/out/AuthPort.js
 import type { DeckUseCases } from '../src/domain/ports/in/DeckUseCases.js';
 
 function makeStubAuth(): AuthPort {
-  const device: PairedDevice = {
+  const adminDevice: PairedDevice = {
     id: 'dev_1',
     name: 'Test Tablet',
+    role: 'admin',
+    createdAt: Date.now(),
+    lastUsedAt: Date.now(),
+  };
+  const viewerDevice: PairedDevice = {
+    id: 'dev_2',
+    name: 'Guest Viewer',
+    role: 'viewer',
+    createdAt: Date.now(),
+    lastUsedAt: Date.now(),
+  };
+  const controlDevice: PairedDevice = {
+    id: 'dev_3',
+    name: 'Guest Control',
+    role: 'control',
     createdAt: Date.now(),
     lastUsedAt: Date.now(),
   };
   return {
     isAuthRequired: () => true,
-    verifyToken: (token: string) => (token === 'valid-token' ? device : null),
-    createPairingCode: () => ({ code: '123456', expiresAt: Date.now() + 300_000 }),
+    verifyToken: (token: string) => {
+      if (token === 'valid-token') return adminDevice;
+      if (token === 'viewer-token') return viewerDevice;
+      if (token === 'control-token') return controlDevice;
+      return null;
+    },
+    createPairingCode: (_ttl, role) => ({ code: '123456', expiresAt: Date.now() + 300_000, role }),
     getActivePairingCode: () => ({ code: '123456', expiresAt: Date.now() + 300_000 }),
     redeemPairingCode: () => ({ ok: false, status: 400, error: 'disabled' }),
-    listDevices: () => [device],
+    listDevices: () => [adminDevice, viewerDevice, controlDevice],
     revokeDevice: () => false,
+    setDeviceRole: () => true,
   };
 }
 
@@ -153,6 +174,30 @@ test('WebSocketGateway: blocks non-extension origins on /ws/bridge and validates
     assert.equal(localDevices.status, 200);
     const localJson = JSON.parse(localDevices.body) as Record<string, unknown>;
     assert.equal('activePairing' in localJson, true);
+
+    const viewerPairCode = await httpRequest(port, 'POST', '/api/pair/code', {
+      Host: 'evil.example',
+      Authorization: 'Bearer viewer-token',
+    });
+    assert.equal(viewerPairCode.status, 403);
+
+    const controlDelete = await httpRequest(port, 'DELETE', '/api/devices/dev_1', {
+      Host: 'evil.example',
+      Authorization: 'Bearer control-token',
+    });
+    assert.equal(controlDelete.status, 403);
+
+    const viewerFrame = await httpRequest(port, 'GET', '/api/desktop/frame', {
+      Host: 'evil.example',
+      Authorization: 'Bearer viewer-token',
+    });
+    assert.equal(viewerFrame.status, 403);
+
+    const adminPairCode = await httpRequest(port, 'POST', '/api/pair/code', {
+      Host: 'evil.example',
+      Authorization: 'Bearer valid-token',
+    });
+    assert.equal(adminPairCode.status, 200);
   } finally {
     gateway.stop();
   }

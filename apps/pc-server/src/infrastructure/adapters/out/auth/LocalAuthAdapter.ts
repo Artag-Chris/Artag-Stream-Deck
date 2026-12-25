@@ -4,10 +4,12 @@ import os from 'os';
 import path from 'path';
 import type {
   AuthPort,
+  DeviceRole,
   PairedDevice,
   PairingCodeInfo,
   RedeemPairingResult,
 } from '../../../../domain/ports/out/AuthPort.js';
+import { normalizeDeviceRole } from '../../../utils/authPolicy.js';
 import { writeSecretFileAtomic, writeSecretJsonAtomic } from '../../../utils/secureFile.js';
 
 interface StoredDevice extends PairedDevice {
@@ -90,6 +92,7 @@ export class LocalAuthAdapter implements AuthPort {
       return {
         id: 'env-token',
         name: 'ARTAG_TOKEN',
+        role: 'admin',
         createdAt: 0,
       };
     }
@@ -100,6 +103,7 @@ export class LocalAuthAdapter implements AuthPort {
         return {
           id: device.id,
           name: device.name,
+          role: normalizeDeviceRole(device.role, 'admin'),
           createdAt: device.createdAt,
           lastUsedAt: device.lastUsedAt,
         };
@@ -109,10 +113,10 @@ export class LocalAuthAdapter implements AuthPort {
     return null;
   }
 
-  createPairingCode(ttlMs = DEFAULT_PAIRING_TTL_MS): PairingCodeInfo {
+  createPairingCode(ttlMs = DEFAULT_PAIRING_TTL_MS, role: DeviceRole = 'admin'): PairingCodeInfo {
     const code = String(crypto.randomInt(100000, 1000000));
     const expiresAt = Date.now() + ttlMs;
-    this.activePairing = { code, expiresAt };
+    this.activePairing = { code, expiresAt, role: normalizeDeviceRole(role, 'admin') };
     this.writePairingHintFile(this.activePairing);
     return { ...this.activePairing };
   }
@@ -168,11 +172,13 @@ export class LocalAuthAdapter implements AuthPort {
     this.rateLimits.delete(remoteIp);
     this.clearPairingHintFile();
 
+    const assignedRole = normalizeDeviceRole(active.role, 'admin');
     const token = crypto.randomBytes(32).toString('hex');
     const cleanName = (deviceName || 'Dispositivo móvil').trim().slice(0, 48) || 'Dispositivo móvil';
     const stored: StoredDevice = {
       id: crypto.randomUUID(),
       name: cleanName,
+      role: assignedRole,
       createdAt: now,
       lastUsedAt: now,
       tokenHash: sha256Hex(token),
@@ -187,6 +193,7 @@ export class LocalAuthAdapter implements AuthPort {
       device: {
         id: stored.id,
         name: stored.name,
+        role: stored.role,
         createdAt: stored.createdAt,
         lastUsedAt: stored.lastUsedAt,
       },
@@ -194,12 +201,21 @@ export class LocalAuthAdapter implements AuthPort {
   }
 
   listDevices(): PairedDevice[] {
-    return this.devices.map(({ id, name, createdAt, lastUsedAt }) => ({
+    return this.devices.map(({ id, name, role, createdAt, lastUsedAt }) => ({
       id,
       name,
+      role: normalizeDeviceRole(role, 'admin'),
       createdAt,
       lastUsedAt,
     }));
+  }
+
+  setDeviceRole(id: string, role: DeviceRole): boolean {
+    const target = this.devices.find((d) => d.id === id);
+    if (!target) return false;
+    target.role = normalizeDeviceRole(role, 'admin');
+    this.saveStore();
+    return true;
   }
 
   revokeDevice(id: string): boolean {

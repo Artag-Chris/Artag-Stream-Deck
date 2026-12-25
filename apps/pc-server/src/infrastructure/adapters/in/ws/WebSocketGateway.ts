@@ -7,7 +7,12 @@ import { pipeline } from 'stream/promises';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { ClientToServerMessage, ServerToClientMessage } from '@artag/contracts';
 import type { DeckUseCases } from '../../../../domain/ports/in/DeckUseCases.js';
-import type { AuthPort, PairedDevice } from '../../../../domain/ports/out/AuthPort.js';
+import type { AuthPort, DeviceRole, PairedDevice } from '../../../../domain/ports/out/AuthPort.js';
+import {
+  hasRequiredRole,
+  normalizeDeviceRole,
+  requiredRoleForAction,
+} from '../../../utils/authPolicy.js';
 import type { ScreenshotPort } from '../../../../domain/ports/out/ScreenshotPort.js';
 import type { RemoteDesktopPort } from '../../../../domain/ports/out/RemoteDesktopPort.js';
 import type { BrowserBridgeAdapter } from '../../out/browser/BrowserBridgeAdapter.js';
@@ -119,6 +124,7 @@ export class WebSocketGateway {
   private readonly bridgeWss: WebSocketServer;
   private readonly clients = new Set<WebSocket>();
   private readonly aliveClients = new WeakMap<WebSocket, boolean>();
+  private readonly clientRoles = new WeakMap<WebSocket, DeviceRole>();
   private readonly clientRates = new WeakMap<WebSocket, { windowStart: number; count: number }>();
   private readonly bridgeToken = (process.env.ARTAG_BRIDGE_TOKEN || '').trim();
   private telemetryTimer: ReturnType<typeof setInterval> | null = null;
@@ -282,11 +288,35 @@ export class WebSocketGateway {
     }
   }
 
-  private isHttpAuthorized(req: http.IncomingMessage, parsedUrl: URL): boolean {
-    if (!this.auth.isAuthRequired()) return true;
-    if (isLoopbackHttpAllowed(req)) return true;
+  private getHttpRole(req: http.IncomingMessage, parsedUrl: URL): DeviceRole | null {
+    if (!this.auth.isAuthRequired()) return 'admin';
+    if (isLoopbackHttpAllowed(req)) return 'admin';
     const token = extractBearerToken(req, parsedUrl);
-    return this.auth.verifyToken(token) !== null;
+    const device = this.auth.verifyToken(token);
+    if (!device) return null;
+    return normalizeDeviceRole(device.role, 'admin');
+  }
+
+  private requireHttpRole(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    parsedUrl: URL,
+    required: DeviceRole
+  ): boolean {
+    const role = this.getHttpRole(req, parsedUrl);
+    if (!role) {
+      this.sendJson(res, 401, { ok: false, error: 'No autorizado' });
+      return false;
+    }
+    if (!hasRequiredRole(role, required)) {
+      this.sendJson(res, 403, { ok: false, error: `Requiere rol ${required}` });
+      return false;
+    }
+    return true;
+  }
+
+  private isHttpAuthorized(req: http.IncomingMessage, parsedUrl: URL): boolean {
+    return this.getHttpRole(req, parsedUrl) !== null;
   }
 
   private async handleHttp(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -368,23 +398,51 @@ export class WebSocketGateway {
       return;
     }
 
-    // Generar nuevo código de emparejamiento (solo loopback validado o autenticado)
+    // Generar nuevo código de emparejamiento (solo loopback validado o admin)
     if (req.method === 'POST' && urlPath === '/api/pair/code') {
       if (origin && !ALLOWED_ORIGINS.has(origin)) {
         this.sendJson(res, 403, { ok: false, error: 'Origen no permitido' });
         return;
       }
-      if (!this.isHttpAuthorized(req, parsedUrl)) {
-        this.sendJson(res, 401, { ok: false, error: 'No autorizado' });
+      if (!this.requireHttpRole(req, res, parsedUrl, 'admin')) return;
+      let role: DeviceRole = 'admin';
+      try {
+        const body = await readJsonBody(req);
+        if (body.role !== undefined) role = normalizeDeviceRole(body.role, 'control');
+      } catch {
+        // default to admin if body is empty
+      }
+      const info = this.auth.createPairingCode(undefined, role);
+      if (process.stdout.isTTY) {
+        console.log(`[Auth] Nuevo código de emparejamiento (${role}): ${info.code} (válido 5 min)`);
+      } else {
+        console.log(`[Auth] Nuevo código de emparejamiento generado (rol: ${role}, válido 5 min)`);
+      }
+      this.sendJson(res, 200, { ok: true, code: info.code, expiresAt: info.expiresAt, role: info.role ?? role });
+      return;
+    }
+
+    // Cambiar rol de un dispositivo vinculado (solo admin)
+    if (req.method === 'POST' && /^\/api\/devices\/[^/]+\/role$/.test(urlPath)) {
+      if (!this.requireHttpRole(req, res, parsedUrl, 'admin')) return;
+      const deviceId = decodeURIComponent(
+        urlPath.slice('/api/devices/'.length, -'/role'.length)
+      );
+      if (typeof this.auth.setDeviceRole !== 'function') {
+        this.sendJson(res, 501, { ok: false, error: 'Roles no soportados' });
         return;
       }
-      const info = this.auth.createPairingCode();
-      if (process.stdout.isTTY) {
-        console.log(`[Auth] Nuevo código de emparejamiento: ${info.code} (válido 5 min)`);
-      } else {
-        console.log('[Auth] Nuevo código de emparejamiento generado (válido 5 min)');
+      try {
+        const body = await readJsonBody(req);
+        if (body.role !== 'admin' && body.role !== 'control' && body.role !== 'viewer') {
+          this.sendJson(res, 400, { ok: false, error: 'Rol inválido (admin | control | viewer)' });
+          return;
+        }
+        const ok = this.auth.setDeviceRole(deviceId, body.role);
+        this.sendJson(res, ok ? 200 : 404, { ok, role: body.role });
+      } catch (err) {
+        this.sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : 'Solicitud inválida' });
       }
-      this.sendJson(res, 200, { ok: true, code: info.code, expiresAt: info.expiresAt });
       return;
     }
 
@@ -405,12 +463,9 @@ export class WebSocketGateway {
       return;
     }
 
-    // Revocar dispositivo vinculado
+    // Revocar dispositivo vinculado (solo admin)
     if (req.method === 'DELETE' && urlPath.startsWith('/api/devices/')) {
-      if (!this.isHttpAuthorized(req, parsedUrl)) {
-        this.sendJson(res, 401, { ok: false, error: 'No autorizado' });
-        return;
-      }
+      if (!this.requireHttpRole(req, res, parsedUrl, 'admin')) return;
       const deviceId = decodeURIComponent(urlPath.slice('/api/devices/'.length));
       const revoked = this.auth.revokeDevice(deviceId);
       this.sendJson(res, revoked ? 200 : 404, { ok: revoked });
@@ -446,10 +501,7 @@ export class WebSocketGateway {
     }
 
     if (req.method === 'POST' && urlPath === '/api/share/upload') {
-      if (!this.isHttpAuthorized(req, parsedUrl)) {
-        this.sendJson(res, 401, { ok: false, error: 'No autorizado' });
-        return;
-      }
+      if (!this.requireHttpRole(req, res, parsedUrl, 'control')) return;
       const maxUploadBytes = Number(process.env.ARTAG_SHARE_MAX_BYTES || 10 * 1024 * 1024 * 1024);
       const declaredLen = Number(req.headers['content-length'] || 0);
       if (declaredLen > maxUploadBytes) {
@@ -567,12 +619,9 @@ export class WebSocketGateway {
       return;
     }
 
-    // Escritorio remoto: fotograma JPEG en vivo del escritorio del PC (requiere auth)
+    // Escritorio remoto: fotograma JPEG en vivo del escritorio del PC (requiere rol control)
     if (req.method === 'GET' && urlPath === '/api/desktop/frame') {
-      if (!this.isHttpAuthorized(req, parsedUrl)) {
-        this.sendJson(res, 401, { ok: false, error: 'No autorizado' });
-        return;
-      }
+      if (!this.requireHttpRole(req, res, parsedUrl, 'control')) return;
       if (!this.remoteDesktopPort) {
         this.sendJson(res, 404, { ok: false, error: 'Escritorio remoto no disponible' });
         return;
@@ -611,6 +660,7 @@ export class WebSocketGateway {
   private handleClientConnection(ws: WebSocket, device: PairedDevice | null): void {
     this.clients.add(ws);
     this.aliveClients.set(ws, true);
+    this.clientRoles.set(ws, device ? normalizeDeviceRole(device.role, 'admin') : 'admin');
     const label = device ? device.name : 'dev-unauthenticated';
     console.log(`[Client] Dispositivo conectado: ${label} (activos: ${this.clients.size})`);
 
@@ -688,6 +738,18 @@ export class WebSocketGateway {
       }
 
       case 'module:action': {
+        const role = this.clientRoles.get(ws) ?? 'viewer';
+        const required = requiredRoleForAction(msg.moduleId, msg.action);
+        if (!hasRequiredRole(role, required)) {
+          this.send(ws, {
+            type: 'action:result',
+            requestId: msg.requestId,
+            moduleId: msg.moduleId,
+            action: msg.action,
+            result: { ok: false, error: `Permisos insuficientes (requiere rol ${required})` },
+          });
+          return;
+        }
         const result = await this.useCases.executeAction(msg.moduleId, msg.action, msg.payload);
         this.send(ws, {
           type: 'action:result',
