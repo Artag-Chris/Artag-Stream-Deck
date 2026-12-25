@@ -32,9 +32,22 @@ if (-not (Test-Path $runner)) {
 }
 
 if (-not $Limited -and $runner.StartsWith($env:LOCALAPPDATA, [StringComparison]::OrdinalIgnoreCase)) {
-  Write-Host '[ADVERTENCIA] run-server.cmd esta en %LOCALAPPDATA%. Se recomienda instalar en Program Files.' -ForegroundColor Yellow
-  Write-Host '              Restringiendo ACLs del script al usuario actual y Administradores...' -ForegroundColor Yellow
-  icacls $runner /inheritance:r /grant:r "*S-1-5-32-544:F" "*S-1-5-18:F" "$env:USERNAME:RX" | Out-Null
+  Write-Host '[ADVERTENCIA] La instalacion esta en %LOCALAPPDATA%. Se recomienda instalar en Program Files.' -ForegroundColor Yellow
+  Write-Host '              Restringiendo ACLs de scripts y dist al usuario actual (solo lectura) y Administradores...' -ForegroundColor Yellow
+  $targets = @(
+    $runner,
+    (Join-Path $InstallDir 'start-hidden.vbs'),
+    (Join-Path $InstallDir 'apps\pc-server\dist')
+  )
+  foreach ($target in $targets) {
+    if (Test-Path $target) {
+      if ((Get-Item $target).PSIsContainer) {
+        icacls $target /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "$env:USERNAME:(OI)(CI)RX" | Out-Null
+      } else {
+        icacls $target /inheritance:r /grant:r "*S-1-5-32-544:F" "*S-1-5-18:F" "$env:USERNAME:RX" | Out-Null
+      }
+    }
+  }
 }
 
 $taskName = 'ArtagStreamDeckServer'

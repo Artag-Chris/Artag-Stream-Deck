@@ -34,7 +34,7 @@ export class HttpWsShareGateway {
       void this.handleHttp(req, res);
     });
 
-    this.wss = new WebSocketServer({ noServer: true });
+    this.wss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
 
     this.server.on('upgrade', (req, socket, head) => {
       const remoteIp = normalizeIp(req.socket.remoteAddress ?? '');

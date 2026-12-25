@@ -16,7 +16,7 @@
     "dev:server": "npm run dev -w @artag/pc-server",
     "start:server": "npm run start -w @artag/pc-server",
     "dev:tablet": "npm run dev -w @artag/tablet-app",
-    "test": "npm run test -w @artag/pc-server",
+    "test": "npm run test -w @artag/pc-server && npm run test -w @artag/share-hub",
     "android:sync": "npm run android:sync -w @artag/tablet-app"
   }
 }
