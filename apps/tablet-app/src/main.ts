@@ -3,17 +3,41 @@ import { WebSocketDeckClient } from './infrastructure/WebSocketDeckClient';
 import { AppStore } from './application/AppStore';
 import { ICONS } from './ui/icons';
 import { renderHomeView, resetHomeRenderCache } from './ui/views/HomeView';
-import { YouTubeViewController } from './ui/views/modules/YouTubeView';
-import { SteamViewController } from './ui/views/modules/SteamView';
-import { RecompViewController } from './ui/views/modules/RecompView';
-import { SystemViewController } from './ui/views/modules/SystemView';
-import { AgentsViewController } from './ui/views/modules/AgentsView';
-import { CamerasViewController } from './ui/views/modules/CamerasView';
-import { MacrosViewController } from './ui/views/modules/MacrosView';
-import { ObsViewController } from './ui/views/modules/ObsView';
-import { ShareViewController } from './ui/views/modules/ShareView';
-import { DevicesViewController } from './ui/views/modules/DevicesView';
 import { DirectShareHubClient } from './infrastructure/DirectShareHubClient';
+
+interface ModuleViewController {
+  mount(container: HTMLElement, store: AppStore): void;
+  update(store: AppStore): void;
+  unmount?(container?: HTMLElement): void;
+}
+
+interface ShareViewLike extends ModuleViewController {
+  setDirectClient(client: DirectShareHubClient): void;
+  uploadExternalFile(file: File): void;
+}
+
+const VIEW_ALIASES: Record<string, string> = {
+  antigravity: 'agents',
+};
+
+const directShare = new DirectShareHubClient();
+
+const VIEW_LOADERS: Record<string, () => Promise<ModuleViewController>> = {
+  youtube: async () => new (await import('./ui/views/modules/YouTubeView')).YouTubeViewController(),
+  steam: async () => new (await import('./ui/views/modules/SteamView')).SteamViewController(),
+  recomp: async () => new (await import('./ui/views/modules/RecompView')).RecompViewController(),
+  system: async () => new (await import('./ui/views/modules/SystemView')).SystemViewController(),
+  agents: async () => new (await import('./ui/views/modules/AgentsView')).AgentsViewController(),
+  cameras: async () => new (await import('./ui/views/modules/CamerasView')).CamerasViewController(),
+  macros: async () => new (await import('./ui/views/modules/MacrosView')).MacrosViewController(),
+  obs: async () => new (await import('./ui/views/modules/ObsView')).ObsViewController(),
+  share: async () => {
+    const view = new (await import('./ui/views/modules/ShareView')).ShareViewController();
+    view.setDirectClient(directShare);
+    return view;
+  },
+  devices: async () => new (await import('./ui/views/modules/DevicesView')).DevicesViewController(),
+};
 
 const appRoot = document.getElementById('app')!;
 
@@ -172,20 +196,36 @@ setInterval(updateClock, 10000);
 
 const client = new WebSocketDeckClient();
 const store = new AppStore(client);
-const ytView = new YouTubeViewController();
-const steamView = new SteamViewController();
-const recompView = new RecompViewController();
-const systemView = new SystemViewController();
-const agentsView = new AgentsViewController();
-const camerasView = new CamerasViewController();
-const macrosView = new MacrosViewController();
-const obsView = new ObsViewController();
-const shareView = new ShareViewController();
-const devicesView = new DevicesViewController();
-const directShare = new DirectShareHubClient();
-shareView.setDirectClient(directShare);
+const loadedViews = new Map<string, ModuleViewController>();
+const loadingViews = new Map<string, Promise<ModuleViewController>>();
+let mountedView: string | null = null;
+let mountRequestId = 0;
 
-// Ask Bluetooth permission once on Android 12+ and periodically push local peripherals
+function resolveViewId(rawId: string): string {
+  return VIEW_ALIASES[rawId] || rawId;
+}
+
+function getOrLoadView(viewId: string): Promise<ModuleViewController> | null {
+  const cached = loadedViews.get(viewId);
+  if (cached) return Promise.resolve(cached);
+  const inflight = loadingViews.get(viewId);
+  if (inflight) return inflight;
+  const loader = VIEW_LOADERS[viewId];
+  if (!loader) return null;
+  const promise = loader()
+    .then((instance) => {
+      loadedViews.set(viewId, instance);
+      loadingViews.delete(viewId);
+      return instance;
+    })
+    .catch((err) => {
+      loadingViews.delete(viewId);
+      throw err;
+    });
+  loadingViews.set(viewId, promise);
+  return promise;
+}
+
 const nativeForDevices = (window as unknown as {
   ArtagNative?: { requestBluetoothPermission?: () => void };
 }).ArtagNative;
@@ -201,7 +241,6 @@ setInterval(() => {
   void store.reportLocalDevices();
 }, 25000);
 
-let mountedView: string | null = null;
 let homeTouching = false;
 let homeScrollTimer: ReturnType<typeof setTimeout> | null = null;
 let homeRenderPending = false;
@@ -437,14 +476,14 @@ function render(): void {
     }
   }
 
-  if (mountedView === 'cameras' && s.activeView !== 'cameras') {
-    camerasView.unmount(mainContent);
-  }
-  if (mountedView === 'system' && s.activeView !== 'system') {
-    systemView.unmount();
+  const nextView = s.activeView === 'home' ? 'home' : resolveViewId(s.activeView);
+
+  if (mountedView && mountedView !== 'home' && mountedView !== nextView) {
+    loadedViews.get(mountedView)?.unmount?.(mainContent);
   }
 
-  if (s.activeView === 'home') {
+  if (nextView === 'home') {
+    mountRequestId++;
     if (mountedView !== 'home') {
       mountedView = 'home';
       homeRenderPending = false;
@@ -455,77 +494,39 @@ function render(): void {
     } else {
       renderHomeView(mainContent, store);
     }
-  } else if (s.activeView === 'youtube') {
-    if (mountedView !== 'youtube') {
-      mountedView = 'youtube';
-      ytView.mount(mainContent, store);
-    } else {
-      ytView.update(store);
-    }
-  } else if (s.activeView === 'steam') {
-    if (mountedView !== 'steam') {
-      mountedView = 'steam';
-      steamView.mount(mainContent, store);
-    } else {
-      steamView.update(store);
-    }
-  } else if (s.activeView === 'recomp') {
-    if (mountedView !== 'recomp') {
-      mountedView = 'recomp';
-      recompView.mount(mainContent, store);
-    } else {
-      recompView.update(store);
-    }
-  } else if (s.activeView === 'system') {
-    if (mountedView !== 'system') {
-      mountedView = 'system';
-      systemView.mount(mainContent, store);
-    } else {
-      systemView.update(store);
-    }
-  } else if (s.activeView === 'agents' || s.activeView === 'antigravity') {
-    if (mountedView !== 'agents') {
-      mountedView = 'agents';
-      agentsView.mount(mainContent, store);
-    } else {
-      agentsView.update(store);
-    }
-  } else if (s.activeView === 'cameras') {
-    if (mountedView !== 'cameras') {
-      mountedView = 'cameras';
-      camerasView.mount(mainContent, store);
-    } else {
-      camerasView.update(store);
-    }
-  } else if (s.activeView === 'macros') {
-    if (mountedView !== 'macros') {
-      mountedView = 'macros';
-      macrosView.mount(mainContent, store);
-    } else {
-      macrosView.update(store);
-    }
-  } else if (s.activeView === 'obs') {
-    if (mountedView !== 'obs') {
-      mountedView = 'obs';
-      obsView.mount(mainContent, store);
-    } else {
-      obsView.update(store);
-    }
-  } else if (s.activeView === 'share') {
-    if (mountedView !== 'share') {
-      mountedView = 'share';
-      shareView.mount(mainContent, store);
-    } else {
-      shareView.update(store);
-    }
-  } else if (s.activeView === 'devices') {
-    if (mountedView !== 'devices') {
-      mountedView = 'devices';
-      devicesView.mount(mainContent, store);
-    } else {
-      devicesView.update(store);
-    }
+    return;
   }
+
+  if (mountedView === nextView) {
+    loadedViews.get(nextView)?.update(store);
+    return;
+  }
+
+  const cached = loadedViews.get(nextView);
+  if (cached) {
+    mountRequestId++;
+    mountedView = nextView;
+    cached.mount(mainContent, store);
+    return;
+  }
+
+  const loaderPromise = getOrLoadView(nextView);
+  if (!loaderPromise) return;
+
+  const reqId = ++mountRequestId;
+  mountedView = null;
+  mainContent.innerHTML = '<div style="padding:24px;text-align:center;opacity:.65;font-size:.9rem;">Cargando modulo...</div>';
+  void loaderPromise
+    .then((view) => {
+      if (reqId !== mountRequestId) return;
+      if (resolveViewId(store.getState().activeView) !== nextView) return;
+      mountedView = nextView;
+      view.mount(mainContent, store);
+    })
+    .catch((err) => {
+      if (reqId !== mountRequestId) return;
+      mainContent.innerHTML = `<div style="padding:24px;text-align:center;color:#f87171;font-size:.9rem;">Error al cargar modulo: ${String(err)}</div>`;
+    });
 }
 
 const openSettings = () => store.setSettingsOpen(true);
@@ -584,7 +585,7 @@ agPromptCloseBtn.addEventListener('click', () => {
 store.subscribe(render);
 directShare.subscribe(() => {
   if (mountedView === 'share') {
-    shareView.update(store);
+    loadedViews.get('share')?.update(store);
   }
 });
 render();
@@ -624,8 +625,9 @@ function checkAndroidSharedIntent(): void {
         const file = new File(parts, meta.name || 'archivo', {
           type: meta.mime || 'application/octet-stream',
         });
-        void store.openModule('share').then(() => {
-          setTimeout(() => shareView.uploadExternalFile(file), 250);
+        void store.openModule('share').then(async () => {
+          const view = (await getOrLoadView('share')) as ShareViewLike | null;
+          if (view) setTimeout(() => view.uploadExternalFile(file), 250);
         });
         return;
       }
