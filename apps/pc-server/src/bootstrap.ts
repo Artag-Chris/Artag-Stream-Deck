@@ -34,6 +34,7 @@ import { HttpWsShareHubAdapter } from './infrastructure/adapters/out/share/HttpW
 import { WindowsDevicesAdapter } from './infrastructure/adapters/out/devices/WindowsDevicesAdapter.js';
 import { LocalDeviceOverridesAdapter } from './infrastructure/adapters/out/devices/LocalDeviceOverridesAdapter.js';
 import { LocalDeviceProfilesAdapter } from './infrastructure/adapters/out/devices/LocalDeviceProfilesAdapter.js';
+import { notifyWindowsLowBattery } from './infrastructure/adapters/out/devices/WindowsBatteryNotifier.js';
 import { NodeTelemetryAdapter } from './infrastructure/adapters/out/telemetry/NodeTelemetryAdapter.js';
 import { LocalAuthAdapter } from './infrastructure/adapters/out/auth/LocalAuthAdapter.js';
 import { WebSocketGateway } from './infrastructure/adapters/in/ws/WebSocketGateway.js';
@@ -154,7 +155,8 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
       true,
       () => (gatewayRef ? gatewayRef.getClientCount() > 0 : false),
       new LocalDeviceOverridesAdapter(),
-      new LocalDeviceProfilesAdapter()
+      new LocalDeviceProfilesAdapter(),
+      (title, message) => notifyWindowsLowBattery(title, message)
     );
     modules.push(devicesModule);
   }

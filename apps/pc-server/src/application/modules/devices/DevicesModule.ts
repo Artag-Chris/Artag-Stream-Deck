@@ -84,6 +84,7 @@ export class DevicesModule implements DeckModulePort {
     private readonly shouldAutoPoll: () => boolean = () => true,
     private readonly overridesPort?: DeviceOverridesPort,
     private readonly profilesPort?: DeviceProfilesPort,
+    private readonly onBatteryAlert?: (title: string, message: string, level: 'low' | 'critical') => void,
   ) {
     if (this.profilesPort) {
       this.state = {
@@ -219,6 +220,15 @@ export class DevicesModule implements DeckModulePort {
       this.state.criticalBatteryThreshold,
       this.alertedKeys,
     );
+    if (addedAlerts.length > 0 && this.onBatteryAlert) {
+      for (const a of addedAlerts) {
+        const isCritical = a.kind === 'critical_battery';
+        const title = isCritical
+          ? `Batería crítica: ${a.deviceName}`
+          : `Batería baja: ${a.deviceName}`;
+        this.onBatteryAlert(title, a.message, isCritical ? 'critical' : 'low');
+      }
+    }
     const nextAlerts =
       addedAlerts.length > 0
         ? [...addedAlerts, ...this.state.alerts].slice(0, MAX_ALERTS)
