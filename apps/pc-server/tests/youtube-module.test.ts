@@ -247,3 +247,29 @@ test('YouTubeModule falls back to Windows media keys when bridge is offline', as
   assert.equal(res.ok, true);
   assert.ok(calls.includes('mediaKey:play_pause'));
 });
+
+test('YouTubeModule closes a tab via bridge and clears state when none remain', async () => {
+  const { calls, windowControl, browserBridge, youtubeSearch } = createMocks(true);
+  const origSend = browserBridge.sendCommand.bind(browserBridge);
+  browserBridge.sendCommand = async (target, command, payload) => {
+    if (command === 'close_tab') {
+      calls.push(`bridge:${target}:${command}:${JSON.stringify(payload || {})}`);
+      return {
+        ok: true,
+        data: {
+          message: 'Pestaña cerrada',
+          tabs: [],
+          activeTabId: null,
+          state: null,
+        } as any,
+      };
+    }
+    return origSend(target, command, payload);
+  };
+  const yt = new YouTubeModule(windowControl, browserBridge, youtubeSearch);
+  const res = await yt.executeAction('close_tab', { tabId: 111 });
+  assert.equal(res.ok, true);
+  assert.ok(calls.some((c) => c.startsWith('bridge:youtube:close_tab')));
+  assert.equal(yt.getState().tabOpen, false);
+  assert.deepEqual(yt.getState().tabs, []);
+});

@@ -458,6 +458,46 @@ async function handleCommand(msg) {
       return;
     }
 
+    if (command === 'close_tab') {
+      const tabs = await chrome.tabs.query({ url: YOUTUBE_URL_PATTERN });
+      const requestedId = Number(payload?.tabId);
+      let targetTab =
+        Number.isFinite(requestedId) && requestedId > 0
+          ? tabs.find((t) => t.id === requestedId)
+          : await findYouTubeTab();
+      if (!targetTab || targetTab.id === undefined) {
+        send({ type: 'bridge:response', requestId, ok: false, error: 'Pestaña de YouTube no encontrada' });
+        return;
+      }
+
+      const closedId = targetTab.id;
+      await chrome.tabs.remove(closedId);
+      knownYouTubeTabIds.delete(closedId);
+      if (selectedTabId === closedId) {
+        await setSelectedTabId(null);
+      }
+      await syncActiveYouTubeTab();
+      const remainingTabs = await listYouTubeTabs();
+      const nextActive = await findYouTubeTab();
+      const nextStateRes =
+        nextActive?.id !== undefined ? await sendToTab(nextActive.id, { type: 'yt:get_state' }) : null;
+      const nextState =
+        nextActive && nextActive.id !== undefined ? nextStateRes?.state || baseTabState(nextActive) : null;
+      send({
+        type: 'bridge:response',
+        requestId,
+        ok: true,
+        data: {
+          message: 'Pestaña de YouTube cerrada',
+          closedTabId: closedId,
+          tabs: remainingTabs,
+          activeTabId: nextActive?.id ?? null,
+          state: nextState,
+        },
+      });
+      return;
+    }
+
     if (command === 'switch_tab') {
       const targetId = Number(payload?.tabId);
       const tabs = await chrome.tabs.query({ url: YOUTUBE_URL_PATTERN });

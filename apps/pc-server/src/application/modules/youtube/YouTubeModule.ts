@@ -40,6 +40,7 @@ export class YouTubeModule implements DeckModulePort {
       'search',
       'play_video',
       'switch_tab',
+      'close_tab',
     ],
     available: true,
   };
@@ -152,6 +153,49 @@ export class YouTubeModule implements DeckModulePort {
     switch (ytAction) {
       case 'focus':
         return this.ensureYouTubeFocused();
+
+      case 'close_tab': {
+        if (!this.browserBridge.isConnected()) {
+          return { ok: false, error: 'Extensión del navegador offline' };
+        }
+        const tabId = Number(payload.tabId);
+        const cmdPayload = Number.isFinite(tabId) && tabId > 0 ? { tabId } : {};
+        const res = await this.browserBridge.sendCommand<{
+          state?: Partial<YouTubeState> | null;
+          tabs?: YouTubeState['tabs'];
+          activeTabId?: number | null;
+          message?: string;
+        }>('youtube', 'close_tab', cmdPayload);
+        if (!res.ok) {
+          return { ok: false, error: res.error || 'No se pudo cerrar la pestaña' };
+        }
+        const remainingTabs = Array.isArray(res.data?.tabs) ? res.data.tabs : [];
+        if (remainingTabs.length === 0) {
+          this.applyYouTubeState({
+            tabOpen: false,
+            tabs: [],
+            activeTabId: null,
+          });
+        } else if (res.data?.state) {
+          this.applyYouTubeState({
+            ...res.data.state,
+            tabOpen: true,
+            tabs: remainingTabs,
+            activeTabId: res.data.activeTabId ?? null,
+          });
+        } else {
+          this.patchState({
+            connected: true,
+            tabs: remainingTabs,
+            activeTabId: res.data?.activeTabId ?? this.state.activeTabId,
+            updatedAt: Date.now(),
+          });
+        }
+        return {
+          ok: true,
+          message: res.data?.message || 'Pestaña de YouTube cerrada',
+        };
+      }
 
       case 'switch_tab': {
         const tabId = Number(payload.tabId);
@@ -392,6 +436,7 @@ export class YouTubeModule implements DeckModulePort {
       search: 'Búsqueda completada',
       play_video: 'Reproduciendo video',
       switch_tab: 'Cambiando pestaña de YouTube',
+      close_tab: 'Pestaña de YouTube cerrada',
     };
     return labels[action] ?? action;
   }

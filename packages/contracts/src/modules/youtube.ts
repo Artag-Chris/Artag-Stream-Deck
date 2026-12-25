@@ -15,7 +15,8 @@ export type YouTubeActionType =
   | 'go_home'
   | 'search'
   | 'play_video'
-  | 'switch_tab';
+  | 'switch_tab'
+  | 'close_tab';
 
 export interface YouTubeActionPayloadMap {
   focus: Record<string, never>;
@@ -35,6 +36,7 @@ export interface YouTubeActionPayloadMap {
   search: { query: string };
   play_video: { videoId?: string; url?: string };
   switch_tab: { tabId: number };
+  close_tab: { tabId?: number };
 }
 
 export interface YouTubeTabInfo {

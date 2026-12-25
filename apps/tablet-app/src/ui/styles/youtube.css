@@ -496,6 +496,48 @@
   display: none;
 }
 
+.yt-window-card-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  flex-shrink: 0;
+}
+
+.yt-window-close {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: clamp(20px, 2.8dvh, 24px);
+  height: clamp(20px, 2.8dvh, 24px);
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(15, 23, 42, 0.88);
+  color: rgba(255, 255, 255, 0.88);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 2;
+}
+
+.yt-window-close:active {
+  background: rgba(239, 68, 68, 0.88);
+  border-color: rgba(248, 113, 113, 0.9);
+  color: #fff;
+}
+
+.yt-window-close svg {
+  width: 11px;
+  height: 11px;
+  display: block;
+}
+
+.yt-close-tab-chip {
+  border-color: rgba(239, 68, 68, 0.42);
+  color: #fca5a5;
+}
+
 .yt-window-card {
   flex: 1 0 clamp(120px, 21dvw, 220px);
   max-width: clamp(150px, 28dvw, 280px);

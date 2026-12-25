@@ -116,6 +116,10 @@ export class YouTubeViewController {
               <span class="btn-svg">${ICONS.home}</span>
               <span>Inicio YT</span>
             </button>
+            <button class="chip-btn yt-close-tab-chip" id="ytCloseTabBtn" title="Cerrar pestaña actual de YouTube" style="display:none;">
+              <span class="btn-svg">${ICONS.close}</span>
+              <span>Cerrar</span>
+            </button>
           </div>
         </div>
 
@@ -303,9 +307,24 @@ export class YouTubeViewController {
       });
     }
 
+    container.querySelector('#ytCloseTabBtn')?.addEventListener('click', () => {
+      const yt = store.getYouTubeState();
+      if (!yt.tabOpen) return;
+      const tabId = yt.activeTabId ?? undefined;
+      void store.triggerAction('youtube', 'close_tab', tabId ? { tabId } : {});
+    });
+
     const track = container.querySelector<HTMLElement>('#ytWindowTrack');
     track?.addEventListener('click', (event) => {
       const target = event.target as HTMLElement | null;
+      const closeBtn = target?.closest<HTMLButtonElement>('[data-yt-close-tab]');
+      if (closeBtn) {
+        event.stopPropagation();
+        const closeId = Number(closeBtn.dataset.ytCloseTab);
+        if (!Number.isFinite(closeId)) return;
+        void store.triggerAction('youtube', 'close_tab', { tabId: closeId });
+        return;
+      }
       const card = target?.closest<HTMLButtonElement>('[data-yt-tab]');
       if (!card) return;
       const tabId = Number(card.dataset.ytTab);
@@ -434,6 +453,10 @@ export class YouTubeViewController {
 
     const yt = store.getYouTubeState();
     const tabs = yt.tabs || [];
+    const closeChip = this.root?.querySelector<HTMLButtonElement>('#ytCloseTabBtn');
+    if (closeChip) {
+      closeChip.style.display = yt.connected && yt.tabOpen ? 'inline-flex' : 'none';
+    }
 
     if (tabs.length <= 1) {
       carousel.style.display = 'none';
@@ -465,22 +488,31 @@ export class YouTubeViewController {
         .map((tab, index) => {
           const selected = tab.tabId === yt.activeTabId;
           return `
-            <button
-              type="button"
-              class="yt-window-card${selected ? ' active' : ''}"
-              data-yt-tab="${tab.tabId}"
-              role="tab"
-              aria-selected="${selected ? 'true' : 'false'}"
-              aria-pressed="${selected ? 'true' : 'false'}"
-              title="${escapeHtml(tab.title)}"
-            >
-              <span class="yt-window-top">
-                <span class="yt-window-index">Ventana ${index + 1}</span>
-                ${tab.audible ? `<span class="yt-window-audio" aria-label="Con audio">${ICONS.volumeUp}</span>` : ''}
-                ${tab.active ? '<span class="yt-window-dot" aria-label="Pestaña en foco"></span>' : ''}
-              </span>
-              <span class="yt-window-title">${escapeHtml(tab.title)}</span>
-            </button>
+            <div class="yt-window-card-wrap">
+              <button
+                type="button"
+                class="yt-window-card${selected ? ' active' : ''}"
+                data-yt-tab="${tab.tabId}"
+                role="tab"
+                aria-selected="${selected ? 'true' : 'false'}"
+                aria-pressed="${selected ? 'true' : 'false'}"
+                title="${escapeHtml(tab.title)}"
+              >
+                <span class="yt-window-top">
+                  <span class="yt-window-index">Ventana ${index + 1}</span>
+                  ${tab.audible ? `<span class="yt-window-audio" aria-label="Con audio">${ICONS.volumeUp}</span>` : ''}
+                  ${tab.active ? '<span class="yt-window-dot" aria-label="Pestaña en foco"></span>' : ''}
+                </span>
+                <span class="yt-window-title">${escapeHtml(tab.title)}</span>
+              </button>
+              <button
+                type="button"
+                class="yt-window-close"
+                data-yt-close-tab="${tab.tabId}"
+                aria-label="Cerrar ${escapeHtml(tab.title)}"
+                title="Cerrar pestaña"
+              >${ICONS.close}</button>
+            </div>
           `;
         })
         .join('');
@@ -519,6 +551,10 @@ export class YouTubeViewController {
   private stepTab(store: AppStore, delta: number): void {
     const yt = store.getYouTubeState();
     const tabs = yt.tabs || [];
+    const closeChip = this.root?.querySelector<HTMLButtonElement>('#ytCloseTabBtn');
+    if (closeChip) {
+      closeChip.style.display = yt.connected && yt.tabOpen ? 'inline-flex' : 'none';
+    }
     if (tabs.length < 2 || this.switchingTab) return;
     const currentIndex = tabs.findIndex((tab) => tab.tabId === yt.activeTabId);
     const baseIndex = currentIndex >= 0 ? currentIndex : 0;
