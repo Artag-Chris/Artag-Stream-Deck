@@ -4,6 +4,7 @@ import type {
   DevicesState,
   MacrosState,
   ObsState,
+  PersonalState,
   RecompState,
   ShareState,
   SteamState,
@@ -144,6 +145,16 @@ export function renderHomeView(container: HTMLElement, store: AppStore): void {
       } else if (ds?.hosts?.length) {
         const count = ds.hosts.reduce((sum, h) => sum + h.peripherals.length, 0);
         badge = `<div class="live-chip">🔌 ${ds.hosts.length} eq • ${count} perif.</div>`;
+      }
+    } else if (mod.id === 'personal') {
+      const ps = state.moduleStates.personal as PersonalState | undefined;
+      if (ps?.authenticated) {
+        const pending = ps.outreachStats?.pendingReview || 0;
+        badge = pending
+          ? `<div class="live-chip playing">💼 ${pending} por aprobar • ${ps.vacancies.length} vac.</div>`
+          : `<div class="live-chip">💼 ${ps.vacancies.length} vacantes</div>`;
+      } else {
+        badge = `<div class="live-chip">Conectar atiende</div>`;
       }
     }
     liveBadges[mod.id] = badge;

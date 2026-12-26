@@ -43,6 +43,7 @@ const VIEW_LOADERS: Record<string, () => Promise<ModuleViewController>> = {
     return view;
   },
   devices: async () => new (await import('./ui/views/modules/DevicesView')).DevicesViewController(),
+  personal: async () => new (await import('./ui/views/modules/PersonalView')).PersonalViewController(),
 };
 
 const appRoot = document.getElementById('app')!;

@@ -60,6 +60,9 @@ export const ADMIN_ONLY_ACTIONS = new Set([
   'recomp:uninstall_mod',
   'playnite:install_mods',
   'playnite:uninstall_mod',
+  'personal:configure',
+  'personal:login',
+  'personal:logout',
 ]);
 
 export const VIEWER_ALLOWED_ACTIONS = new Set([

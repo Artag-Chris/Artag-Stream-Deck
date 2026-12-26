@@ -12,6 +12,7 @@ import { MacrosModule } from './application/modules/macros/MacrosModule.js';
 import { ObsModule } from './application/modules/obs/ObsModule.js';
 import { ShareModule } from './application/modules/share/ShareModule.js';
 import { DevicesModule } from './application/modules/devices/DevicesModule.js';
+import { PersonalModule } from './application/modules/personal/PersonalModule.js';
 import { WindowsNativeAdapter } from './infrastructure/adapters/out/windows/WindowsNativeAdapter.js';
 import { BrowserBridgeAdapter } from './infrastructure/adapters/out/browser/BrowserBridgeAdapter.js';
 import { YouTubeSearchAdapter } from './infrastructure/adapters/out/youtube/YouTubeSearchAdapter.js';
@@ -36,6 +37,7 @@ import { HttpWsShareHubAdapter } from './infrastructure/adapters/out/share/HttpW
 import { WindowsDevicesAdapter } from './infrastructure/adapters/out/devices/WindowsDevicesAdapter.js';
 import { LocalDeviceOverridesAdapter } from './infrastructure/adapters/out/devices/LocalDeviceOverridesAdapter.js';
 import { LocalDeviceProfilesAdapter } from './infrastructure/adapters/out/devices/LocalDeviceProfilesAdapter.js';
+import { CvHarnessClient } from './infrastructure/adapters/out/personal/CvHarnessClient.js';
 import { notifyWindowsLowBattery } from './infrastructure/adapters/out/devices/WindowsBatteryNotifier.js';
 import { NodeTelemetryAdapter } from './infrastructure/adapters/out/telemetry/NodeTelemetryAdapter.js';
 import { LocalAuthAdapter } from './infrastructure/adapters/out/auth/LocalAuthAdapter.js';
@@ -166,6 +168,7 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
       (title, message) => notifyWindowsLowBattery(title, message)
     );
     modules.push(devicesModule);
+    modules.push(new PersonalModule(new CvHarnessClient()));
   }
 
   // Application Orchestrator
