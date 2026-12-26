@@ -9,7 +9,7 @@ import type {
 import '../styles/mods.css';
 import type { AppStore } from '../../application/AppStore';
 
-export type ModsModalModuleId = 'steam' | 'recomp';
+export type ModsModalModuleId = 'steam' | 'recomp' | 'playnite';
 
 export interface ModsModalOpenOptions {
   moduleId: ModsModalModuleId;
@@ -17,6 +17,7 @@ export interface ModsModalOpenOptions {
   gameName: string;
   gameId: string;
   defaultTargetMode?: ModTargetMode;
+  canInstall?: boolean;
 }
 
 interface SelectedMod {
@@ -63,6 +64,7 @@ export class ModsModalController {
   private gameId = '';
   private source: ModSource = 'gamebanana';
   private targetMode: ModTargetMode = 'auto';
+  private canInstall = true;
   private customSubdir = '';
   private selected = new Map<string, SelectedMod>();
   private resultByKey = new Map<string, ModSearchResult>();
@@ -97,6 +99,7 @@ export class ModsModalController {
     this.source = 'gamebanana';
     this.targetMode =
       options.defaultTargetMode ?? (options.moduleId === 'recomp' ? 'mods' : 'auto');
+    this.canInstall = options.canInstall !== false;
     this.customSubdir = '';
     this.selected.clear();
     this.resultByKey.clear();
@@ -166,8 +169,13 @@ export class ModsModalController {
         </form>
 
         <div class="mods-status" data-mods="status"></div>
+        ${
+          this.canInstall
+            ? ''
+            : '<div class="mods-preview-banner" style="margin:0.35rem 0;padding:0.45rem 0.65rem;border-radius:10px;background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.38);color:#fde68a;font-size:0.78rem;">Vista previa — instala el juego para poder aplicar mods.</div>'
+        }
 
-        <div class="mods-options-row">
+        <div class="mods-options-row" style="${this.canInstall ? '' : 'display:none;'}">
           <label class="mods-option-label" for="modsSourceSelect">Fuente</label>
           <select class="mods-select mods-source-select" id="modsSourceSelect" data-mods="sourceSelect">
             <option value="gamebanana">GameBanana</option>
@@ -207,7 +215,9 @@ export class ModsModalController {
           <span class="mods-sel-count" data-mods="selCount">0 seleccionados</span>
           <div class="mods-foot-actions">
             <button type="button" class="modal-btn mods-folder-btn" data-mods="openFolderBtn" style="display:none;">📂 Carpeta mods</button>
-            <button type="button" class="modal-btn primary mods-install-btn" data-mods="installBtn" disabled>Instalar seleccionados</button>
+            <button type="button" class="modal-btn primary mods-install-btn" data-mods="installBtn" disabled>${
+              this.canInstall ? 'Instalar seleccionados' : 'Juego no instalado'
+            }</button>
           </div>
         </div>
       </div>
@@ -828,9 +838,10 @@ export class ModsModalController {
     }
     const installBtn = this.query<HTMLButtonElement>('[data-mods="installBtn"]');
     if (installBtn) {
-      installBtn.disabled = this.selected.size === 0;
-      installBtn.textContent =
-        this.selected.size > 0
+      installBtn.disabled = !this.canInstall || this.selected.size === 0;
+      installBtn.textContent = !this.canInstall
+        ? 'Juego no instalado'
+        : this.selected.size > 0
           ? `Instalar seleccionados (${this.selected.size})`
           : 'Instalar seleccionados';
     }

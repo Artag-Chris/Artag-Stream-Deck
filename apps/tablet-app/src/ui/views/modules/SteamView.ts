@@ -534,7 +534,7 @@ export class SteamViewController {
                 ? `<button class="sg-btn download" data-open-dl="1" style="background:#0284c7;">⏳ ${game.downloadPercent ?? 0}%</button>`
                 : game.installed
                   ? `<button class="sg-btn mods" data-mods="${escapeHtml(game.appId)}">Mods</button><button class="sg-btn play" data-play="${escapeHtml(game.appId)}">Jugar</button>`
-                  : `<button class="sg-btn download" data-install="${escapeHtml(game.appId)}">Descargar</button>`;
+                  : `<button class="sg-btn mods" data-mods="${escapeHtml(game.appId)}">Mods</button><button class="sg-btn download" data-install="${escapeHtml(game.appId)}">Descargar</button>`;
 
             card.innerHTML = `
               <div class="sg-cover">
@@ -586,6 +586,7 @@ export class SteamViewController {
       gameName: game.name,
       gameId: game.appId,
       defaultTargetMode: 'auto',
+      canInstall: Boolean(game.installed),
     });
   }
 

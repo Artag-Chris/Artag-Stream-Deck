@@ -1,4 +1,4 @@
-import type { MacrosState, RecompState, SteamState } from '@artag/contracts';
+import type { MacrosState, PlayniteState, RecompState, SteamState } from '@artag/contracts';
 import type { AppStore } from '../../../application/AppStore';
 import { getModuleIcon, ICONS } from '../../icons';
 import '../../styles/games.css';
@@ -9,7 +9,7 @@ interface SubViewController {
   unmount?(container?: HTMLElement): void;
 }
 
-export type GamePlatformId = 'steam' | 'recomp';
+export type GamePlatformId = 'steam' | 'recomp' | 'playnite';
 
 interface GamePlatformEntry {
   id: GamePlatformId;
@@ -33,6 +33,13 @@ const GAME_PLATFORMS: GamePlatformEntry[] = [
     subtitle: 'Juegos recompilados, catálogo y mods',
     iconClass: 'recomp',
     load: async () => new (await import('./RecompView')).RecompViewController(),
+  },
+  {
+    id: 'playnite',
+    name: 'Playnite',
+    subtitle: 'Biblioteca unificada (Steam, Epic, GOG, emuladores) y mods',
+    iconClass: 'playnite',
+    load: async () => new (await import('./PlayniteView')).PlayniteViewController(),
   },
 ];
 
@@ -201,6 +208,21 @@ export class GamesViewController {
           detail = rc.profile?.username ? `Perfil: ${rc.profile.username}` : 'Juegos recompilados listos';
         }
         if (rc?.installedGames?.length) stats.push(`${rc.installedGames.length} instalados`);
+      } else if (p.id === 'playnite') {
+        const pn = state.moduleStates.playnite as PlayniteState | undefined;
+        if (pn?.running) {
+          statusLabel = 'Activo';
+          statusCls = 'running';
+          detail = 'Playnite abierto en el PC';
+        } else if (pn?.libraryExported) {
+          statusLabel = 'Listo';
+          statusCls = 'running';
+          detail = `${pn.sources.length} orígenes sincronizados`;
+        } else {
+          statusLabel = 'Sincronizar';
+          detail = 'Abre Playnite una vez para exportar biblioteca';
+        }
+        if (pn?.games?.length) stats.push(`${pn.games.length} juegos`);
       }
 
       const isActive = this.activePlatform === p.id;

@@ -58,6 +58,8 @@ export const ADMIN_ONLY_ACTIONS = new Set([
   'steam:uninstall_mod',
   'recomp:install_mods',
   'recomp:uninstall_mod',
+  'playnite:install_mods',
+  'playnite:uninstall_mod',
 ]);
 
 export const VIEWER_ALLOWED_ACTIONS = new Set([
@@ -66,6 +68,7 @@ export const VIEWER_ALLOWED_ACTIONS = new Set([
   'steam:refresh_library',
   'steam:refresh_friends',
   'recomp:refresh_library',
+  'playnite:refresh_library',
   'system:refresh_hardware',
   'agents:refresh',
   'agents:select_conversation',

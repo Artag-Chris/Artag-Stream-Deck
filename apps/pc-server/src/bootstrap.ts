@@ -4,6 +4,7 @@ import { DeckOrchestratorService } from './application/services/DeckOrchestrator
 import { YouTubeModule } from './application/modules/youtube/YouTubeModule.js';
 import { SteamModule } from './application/modules/steam/SteamModule.js';
 import { RecompModule } from './application/modules/recomp/RecompModule.js';
+import { PlayniteModule } from './application/modules/playnite/PlayniteModule.js';
 import { SystemModule } from './application/modules/system/SystemModule.js';
 import { HarnessModule } from './application/modules/agents/HarnessModule.js';
 import { CamerasModule } from './application/modules/cameras/CamerasModule.js';
@@ -16,6 +17,7 @@ import { BrowserBridgeAdapter } from './infrastructure/adapters/out/browser/Brow
 import { YouTubeSearchAdapter } from './infrastructure/adapters/out/youtube/YouTubeSearchAdapter.js';
 import { LocalSteamAdapter } from './infrastructure/adapters/out/steam/LocalSteamAdapter.js';
 import { LocalRecompAdapter } from './infrastructure/adapters/out/recomp/LocalRecompAdapter.js';
+import { LocalPlayniteAdapter } from './infrastructure/adapters/out/playnite/LocalPlayniteAdapter.js';
 import { LocalModsAdapter } from './infrastructure/adapters/out/mods/LocalModsAdapter.js';
 import { GameModsService } from './application/services/GameModsService.js';
 import { WindowsSystemAdapter } from './infrastructure/adapters/out/system/WindowsSystemAdapter.js';
@@ -82,6 +84,7 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
   const camerasAdapter = new LocalCamerasAdapter();
   const macrosAdapter = new LocalMacrosAdapter();
   const obsAdapter = new ObsWebSocketAdapter();
+  const playniteAdapter = new LocalPlayniteAdapter();
   const shareHubAdapter = new HttpWsShareHubAdapter();
   const devicesAdapter = new WindowsDevicesAdapter();
   const telemetry = new NodeTelemetryAdapter();
@@ -109,6 +112,10 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
     if (recompAdapter.isInstalled()) {
       recompModule = new RecompModule(windowControl, recompAdapter, true, modsService);
       modules.push(recompModule);
+    }
+
+    if (playniteAdapter.isInstalled()) {
+      modules.push(new PlayniteModule(playniteAdapter, modsService));
     }
   }
 

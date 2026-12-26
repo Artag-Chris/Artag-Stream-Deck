@@ -12,7 +12,7 @@ export interface ModGameContext {
   gameName: string;
   gameDir: string;
   modsDir: string;
-  platform: 'steam' | 'recomp';
+  platform: 'steam' | 'recomp' | 'playnite';
   /** Nombres alternativos (p. ej. nombre del port vs. título del juego) para resolver la ficha en la fuente. */
   searchAliases?: string[];
 }

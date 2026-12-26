@@ -153,6 +153,11 @@
   color: #fde68a;
 }
 
+.games-card-icon.playnite {
+  background: rgba(249, 115, 22, 0.18);
+  color: #fdba74;
+}
+
 .games-card-info {
   flex: 1;
   min-width: 0;

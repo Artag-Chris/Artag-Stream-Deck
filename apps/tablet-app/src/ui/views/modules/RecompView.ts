@@ -292,7 +292,7 @@ export class RecompViewController {
         ? `<button class="sg-btn stop" data-close="${escapeHtml(game.id)}">Cerrar</button>`
         : game.installed
           ? `<button class="sg-btn mods" data-mods="${escapeHtml(game.id)}">Mods</button><button class="sg-btn play" data-play="${escapeHtml(game.id)}">Jugar</button>`
-          : `<button class="sg-btn download" data-catalog="${escapeHtml(game.id)}">Descargar</button>`;
+          : `<button class="sg-btn mods" data-mods="${escapeHtml(game.id)}">Mods</button><button class="sg-btn download" data-catalog="${escapeHtml(game.id)}">Descargar</button>`;
 
       card.innerHTML = `
         <div class="sg-cover">
@@ -330,6 +330,7 @@ export class RecompViewController {
       gameName: game.gameTitle || game.name,
       gameId: game.id,
       defaultTargetMode: 'mods',
+      canInstall: Boolean(game.installed),
     });
   }
 }

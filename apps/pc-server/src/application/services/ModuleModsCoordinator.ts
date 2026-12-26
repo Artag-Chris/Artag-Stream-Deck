@@ -178,6 +178,9 @@ export class ModuleModsCoordinator {
     if (!game) {
       return { ok: false, error: 'Juego no encontrado para instalar mods' };
     }
+    if (!game.gameDir || !game.gameDir.trim()) {
+      return { ok: false, error: 'Instala el juego para aplicar mods' };
+    }
 
     let options: ModInstallOptions;
     try {

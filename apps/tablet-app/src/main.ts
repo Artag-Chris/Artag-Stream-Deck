@@ -21,6 +21,7 @@ const VIEW_ALIASES: Record<string, string> = {
   antigravity: 'agents',
   steam: 'games',
   recomp: 'games',
+  playnite: 'games',
 };
 
 const directShare = new DirectShareHubClient();
@@ -30,6 +31,7 @@ const VIEW_LOADERS: Record<string, () => Promise<ModuleViewController>> = {
   games: async () => new (await import('./ui/views/modules/GamesView')).GamesViewController(),
   steam: async () => new (await import('./ui/views/modules/SteamView')).SteamViewController(),
   recomp: async () => new (await import('./ui/views/modules/RecompView')).RecompViewController(),
+  playnite: async () => new (await import('./ui/views/modules/PlayniteView')).PlayniteViewController(),
   system: async () => new (await import('./ui/views/modules/SystemView')).SystemViewController(),
   agents: async () => new (await import('./ui/views/modules/AgentsView')).AgentsViewController(),
   cameras: async () => new (await import('./ui/views/modules/CamerasView')).CamerasViewController(),

@@ -49,14 +49,20 @@ export function renderHomeView(container: HTMLElement, store: AppStore): void {
   const rawModules = store.getOrderedModules();
   const hasSteam = rawModules.some((m) => m.id === 'steam');
   const hasRecomp = rawModules.some((m) => m.id === 'recomp');
+  const hasPlaynite = rawModules.some((m) => m.id === 'playnite');
   const orderedModules = rawModules
-    .filter((m) => !(hasSteam && hasRecomp && m.id === 'recomp'))
+    .filter((m) => {
+      if (hasSteam && (m.id === 'recomp' || m.id === 'playnite')) return false;
+      if (!hasSteam && hasRecomp && m.id === 'playnite') return false;
+      return true;
+    })
     .map((m) => {
-      if ((m.id === 'steam' || m.id === 'recomp') && (hasSteam || hasRecomp)) {
+      if (m.id === 'steam' || m.id === 'recomp' || m.id === 'playnite') {
+        const count = [hasSteam, hasRecomp, hasPlaynite].filter(Boolean).length;
         return {
           ...m,
           name: 'Juegos',
-          subtitle: hasSteam && hasRecomp ? 'Steam, Recomp y más' : m.name,
+          subtitle: count > 1 ? 'Steam, Recomp, Playnite y más' : m.name,
           accentColor: '#3b82f6',
         };
       }

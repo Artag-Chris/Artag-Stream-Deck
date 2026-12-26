@@ -1,0 +1,6 @@
+Id: ArtagDeckExport
+Name: Artag Stream Deck Exporter
+Author: Artag Stream Deck
+Version: 1.0.0
+Module: ArtagDeckExport.psm1
+Type: Script
