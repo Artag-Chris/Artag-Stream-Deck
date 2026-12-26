@@ -164,7 +164,9 @@ export class AppStore {
         const requestedView =
           this.state.activeView === 'antigravity' ? 'agents' : this.state.activeView;
         const activeViewValid =
-          requestedView === 'home' || incomingModules.some((m) => m.id === requestedView);
+          requestedView === 'home' ||
+          requestedView === 'games' ||
+          incomingModules.some((m) => m.id === requestedView);
 
         const rawStates = (msg.states || {}) as Record<string, unknown>;
         const initialAgentsState = (rawStates.agents ||
@@ -1026,6 +1028,9 @@ export class AppStore {
     this.haptic();
     this.patch({ activeView: canonicalId });
 
+    // Local selector hub; individual game launchers call syncModuleOpen() when chosen.
+    if (canonicalId === 'games') return;
+
     if (canonicalId === 'cameras' && this.state.wolRelay.url && this.state.wolRelay.token) {
       void this.pollDirectRelayCameras();
       if (this.state.connectionStatus !== 'connected') return;
@@ -1043,6 +1048,22 @@ export class AppStore {
     if (result.ok) {
       if (result.message) this.showToast(result.message);
     } else if (moduleId !== 'cameras') {
+      this.showToast(result.error || 'Error abriendo módulo', true);
+    }
+  }
+
+  async syncModuleOpen(moduleId: string): Promise<void> {
+    if (this.state.connectionStatus !== 'connected') {
+      this.showToast('PC desconectado. Revisa el perfil en Ajustes.', true);
+      return;
+    }
+    const { result, state } = await this.client.openModule(moduleId);
+    if (state) {
+      this.patch({ moduleStates: { ...this.state.moduleStates, [moduleId]: state } });
+    }
+    if (result.ok) {
+      if (result.message) this.showToast(result.message);
+    } else {
       this.showToast(result.error || 'Error abriendo módulo', true);
     }
   }

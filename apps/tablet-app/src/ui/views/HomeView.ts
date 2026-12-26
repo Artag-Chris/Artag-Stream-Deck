@@ -518,6 +518,10 @@ function attachTouchDragHandlers(
       didDrag = false;
       return;
     }
+    if (moduleId === 'steam' || moduleId === 'recomp' || moduleId === 'playnite') {
+      store.openModule('games');
+      return;
+    }
     store.openModule(moduleId);
   });
 }

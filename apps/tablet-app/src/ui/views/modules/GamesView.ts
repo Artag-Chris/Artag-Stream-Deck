@@ -249,6 +249,7 @@ export class GamesViewController {
         this.selectorOpen = false;
         this.syncMode();
         void this.mountPlatform(p.id);
+        void store.syncModuleOpen(p.id);
       });
       gridEl.appendChild(card);
     }
