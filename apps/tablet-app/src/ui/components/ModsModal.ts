@@ -5,6 +5,7 @@ import type {
   ModSource,
   ModTargetMode,
   ModsState,
+  PlayniteState,
 } from '@artag/contracts';
 import '../styles/mods.css';
 import type { AppStore } from '../../application/AppStore';
@@ -427,6 +428,9 @@ export class ModsModalController {
   private getModsState(store: AppStore): ModsState | null {
     if (this.moduleId === 'steam') return store.getSteamState().mods ?? null;
     if (this.moduleId === 'recomp') return store.getRecompState().mods ?? null;
+    if (this.moduleId === 'playnite') {
+      return (store.getState().moduleStates.playnite as PlayniteState | undefined)?.mods ?? null;
+    }
     return null;
   }
 
