@@ -1,15 +1,18 @@
 # Plan: Módulo Reloj StandBy + Cámara bajo demanda
 
 ## Objetivo
-Darle segunda vida a un celular Android viejo/dedicado usándolo como **reloj de escritorio / mesa de noche con wallpapers** configurables en vivo desde Artag Stream Deck, con **ahorro de energía real** y **cámara bajo demanda** (ver en vivo, foto o grabación corta) sin mantener la cámara encendida 24/7.
+Darle segunda vida a un celular Android viejo/dedicado usándolo como **reloj de escritorio / mesa de noche con wallpapers**, **luz ambiental / mini barra RGB** y **cámara bajo demanda** (ver en vivo, foto o grabación corta), todo configurable en vivo desde Artag Stream Deck con **ahorro de energía real**, **cuidado de pantalla** y **protección de batería (límite 80%)**.
 
 ---
 
 ## Principios de diseño
-1. **Energía y cuidado de pantalla primero:**
+1. **Energía, pantalla y batería primero:**
    - Cámara **apagada por defecto** (se enciende solo bajo demanda y se corta automáticamente por inactividad, batería baja o sobrecalentamiento).
    - Modo **OLED-safe**: fondo negro puro, brillo mínimo nocturno y *pixel shift* (desplazamiento sutil del reloj cada minuto para evitar *burn-in*).
    - Si el celular es LCD, atenuación agresiva de brillo + apagado opcional en horario de sueño (despertable con toque o desde el Deck).
+   - **Protección de batería (límite 80% para evitar que se infle):**
+     - Activar el límite nativo del fabricante en el celular si existe (ej. *Proteger batería* 80–85% en Samsung/Pixel/Xiaomi/Motorola).
+     - Como respaldo (o si el equipo no trae esa opción), monitorear nivel y temperatura desde la app y disparar **alerta en el Deck al llegar al 80% / ≥ 40–42 °C** (ideal para combinar con un enchufe inteligente o desconectar).
 2. **Modular y escalable (sin god files):**
    - Contratos en `packages/contracts/src/modules/standby.ts`.
    - Servidor PC: módulo ligero `StandbyModule` que persiste config en JSON seguro y coordina eventos WebSocket entre el **celular reloj** y el **dispositivo controlador** (tablet/cel/PC).
@@ -39,6 +42,10 @@ Darle segunda vida a un celular Android viejo/dedicado usándolo como **reloj de
 **Funcionalidades:**
 - Estilos de reloj: minimalista digital, *Flip*, analógico simple y modo compacto con clima/batería/CPU del PC opcional.
 - Wallpapers configurables desde el Deck: negro OLED, gradientes suaves, galería de imágenes locales o URL.
+- **Modo Luz Ambiental / Mini Barra RGB:**
+  - Selector de color sólido y *presets* (`Cálida`, `Cyber`, `Roja noche`, `Arcoíris suave`).
+  - Efectos suaves (respiración / degradado lento) + control de brillo y **temporizador de apagado automático** (para no dejar la pantalla al 100% toda la noche).
+  - Reacción opcional a **alertas del Deck** (ej. pulso verde al terminar un agente, amarillo si espera aprobación, azul en modo juego).
 - *Pixel shift* cada 60s + modo noche programable (ej. `23:00–07:00`).
 - Despertar pantalla al tocar o al enviar comando `wake` desde el Deck.
 
@@ -69,17 +76,19 @@ Darle segunda vida a un celular Android viejo/dedicado usándolo como **reloj de
 - Bridge nativo en `MainActivity` / Java plugin:
   - Control real de brillo de ventana (`WindowManager.LayoutParams.screenBrightness`).
   - *Keep screen on* / *immersive fullscreen* real (ocultar barra de estado y navegación).
-  - Lectura de **batería y temperatura** del celular reloj (corte automático de cámara si sube de temperatura, ej. > 42 °C).
+  - Lectura de **batería y temperatura** del celular reloj:
+    - Alerta en el Deck al superar **80%** si está cargando sin límite nativo (recordatorio anti-hinchamiento / futuro gatillo para enchufe inteligente).
+    - Corte automático de cámara y reducción de brillo de la luz ambiental si la temperatura sube (ej. > 42 °C).
 - Grabación de clips cortos (`MediaRecorder` / `CameraX`) guardados localmente o enviados al PC/Share Hub.
 - Opción de registrar el celular reloj como una fuente más dentro de `CamerasModule` / `CamerasView`.
 - **Plan B recomendado:** Si el uso de cámara requiere estabilidad 24/7 o foco/exposición avanzada, migrar la captura de `getUserMedia` a `CameraX` nativo.
 
 **Criterio de listo:**
-- El celular opera toda la noche sin calentarse, con brillo real atenuado y cámara lista bajo demanda.
+- El celular opera toda la noche sin calentarse, con brillo real atenuado, alerta de batería al 80% y cámara lista bajo demanda.
 
 ---
 
 ## Decisiones pendientes antes de empezar
 - ¿El celular dedicado tiene pantalla **OLED/AMOLED** o **LCD**?
-- ¿Estará siempre enchufado (con cargador inteligente o límite de carga al 80%)?
+- ¿El celular soporta límite nativo de carga al **80–85%** o usará alerta/enchufe inteligente?
 - ¿La vista en vivo de la cámara vivirá solo en `StandbyView` o también aparecerá en `CamerasView`?
