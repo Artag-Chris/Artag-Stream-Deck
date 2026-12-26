@@ -1,5 +1,6 @@
-import type { RecompState, SteamState } from '@artag/contracts';
+import type { MacrosState, RecompState, SteamState } from '@artag/contracts';
 import type { AppStore } from '../../../application/AppStore';
+import { getModuleIcon, ICONS } from '../../icons';
 import '../../styles/games.css';
 
 interface SubViewController {
@@ -12,36 +13,54 @@ export type GamePlatformId = 'steam' | 'recomp';
 
 interface GamePlatformEntry {
   id: GamePlatformId;
-  label: string;
+  name: string;
+  subtitle: string;
+  iconClass: string;
   load: () => Promise<SubViewController>;
 }
 
 const GAME_PLATFORMS: GamePlatformEntry[] = [
   {
     id: 'steam',
-    label: 'Steam',
+    name: 'Steam',
+    subtitle: 'Biblioteca, perfiles, amigos, descargas y mods',
+    iconClass: '',
     load: async () => new (await import('./SteamView')).SteamViewController(),
   },
   {
     id: 'recomp',
-    label: 'Recomp',
+    name: 'RecompLauncher',
+    subtitle: 'Juegos recompilados, catálogo y mods',
+    iconClass: 'recomp',
     load: async () => new (await import('./RecompView')).RecompViewController(),
   },
 ];
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 export class GamesViewController {
   private root: HTMLElement | null = null;
   private bodyEl: HTMLElement | null = null;
+  private selectorEl: HTMLElement | null = null;
+  private barEl: HTMLElement | null = null;
   private store: AppStore | null = null;
-  private activePlatform: GamePlatformId = 'steam';
+  private selectorOpen = true;
+  private activePlatform: GamePlatformId | null = null;
   private mountedPlatform: GamePlatformId | null = null;
   private readonly loaded = new Map<GamePlatformId, SubViewController>();
   private mountToken = 0;
 
   setPreferredPlatform(platform: GamePlatformId): void {
     this.activePlatform = platform;
-    if (this.root && this.store && this.mountedPlatform !== platform) {
-      this.syncTabs(this.store);
+    this.selectorOpen = false;
+    if (this.root && this.store) {
+      this.syncMode();
       void this.mountPlatform(platform);
     }
   }
@@ -50,36 +69,60 @@ export class GamesViewController {
     this.root = container;
     this.store = store;
 
-    const available = this.getAvailablePlatforms(store);
-    if (available.length > 0 && !available.some((p) => p.id === this.activePlatform)) {
-      this.activePlatform = available[0].id;
+    if (!this.activePlatform) {
+      this.selectorOpen = true;
     }
 
     container.innerHTML = `
       <div class="games-hub">
-        <div class="games-hub-bar" id="gamesHubBar">
-          <div class="games-hub-tabs" id="gamesHubTabs"></div>
-          <button type="button" class="games-hub-macro-btn" id="gamesMacrosBtn" title="Abrir Macros de juego">
-            <span>Macros</span>
+        <div class="games-hub-bar" id="gamesHubBar" style="display:none;">
+          <button type="button" class="games-switch-btn" id="gamesSwitchBtn">
+            <span>Cambiar lanzador</span>
           </button>
+          <span class="games-bar-title" id="gamesBarTitle">Juegos</span>
         </div>
-        <div class="games-hub-body" id="gamesHubBody"></div>
+        <div class="games-selector" id="gamesSelector">
+          <div class="games-sel-head">
+            <div>
+              <h2>Juegos</h2>
+              <p>Elige un lanzador o abre tus macros de modo juego</p>
+            </div>
+            <button type="button" class="modal-btn" id="gamesBackHomeBtn">${ICONS.back || ''} Inicio</button>
+          </div>
+          <div class="games-sel-grid" id="gamesSelGrid"></div>
+        </div>
+        <div class="games-hub-body" id="gamesHubBody" style="display:none;"></div>
       </div>
     `;
 
+    this.barEl = container.querySelector<HTMLElement>('#gamesHubBar');
+    this.selectorEl = container.querySelector<HTMLElement>('#gamesSelector');
     this.bodyEl = container.querySelector<HTMLElement>('#gamesHubBody');
-    container.querySelector('#gamesMacrosBtn')?.addEventListener('click', () => {
-      void store.openModule('macros');
+
+    container.querySelector('#gamesSwitchBtn')?.addEventListener('click', () => {
+      this.selectorOpen = true;
+      this.syncMode();
+      this.renderSelector(store);
+    });
+    container.querySelector('#gamesBackHomeBtn')?.addEventListener('click', () => {
+      store.goHome();
     });
 
-    this.syncTabs(store);
-    void this.mountPlatform(this.activePlatform);
+    this.syncMode();
+    if (this.selectorOpen || !this.activePlatform) {
+      this.renderSelector(store);
+    } else {
+      void this.mountPlatform(this.activePlatform);
+    }
   }
 
   update(store: AppStore): void {
     this.store = store;
     if (!this.root) return;
-    this.syncTabs(store);
+    if (this.selectorOpen) {
+      this.renderSelector(store);
+      return;
+    }
     if (this.mountedPlatform) {
       this.loaded.get(this.mountedPlatform)?.update(store);
     }
@@ -92,7 +135,23 @@ export class GamesViewController {
     }
     this.mountedPlatform = null;
     this.bodyEl = null;
+    this.selectorEl = null;
+    this.barEl = null;
     this.root = null;
+    this.selectorOpen = true;
+    this.activePlatform = null;
+  }
+
+  private syncMode(): void {
+    const showSel = this.selectorOpen || !this.activePlatform;
+    if (this.selectorEl) this.selectorEl.style.display = showSel ? 'flex' : 'none';
+    if (this.barEl) this.barEl.style.display = showSel ? 'none' : 'flex';
+    if (this.bodyEl) this.bodyEl.style.display = showSel ? 'none' : 'flex';
+    const titleEl = this.root?.querySelector<HTMLElement>('#gamesBarTitle');
+    if (titleEl && this.activePlatform) {
+      const entry = GAME_PLATFORMS.find((p) => p.id === this.activePlatform);
+      titleEl.textContent = entry?.name || 'Juegos';
+    }
   }
 
   private getAvailablePlatforms(store: AppStore): GamePlatformEntry[] {
@@ -101,38 +160,100 @@ export class GamesViewController {
     return filtered.length > 0 ? filtered : GAME_PLATFORMS;
   }
 
-  private syncTabs(store: AppStore): void {
-    const tabsEl = this.root?.querySelector<HTMLElement>('#gamesHubTabs');
-    if (!tabsEl) return;
+  private renderSelector(store: AppStore): void {
+    const gridEl = this.root?.querySelector<HTMLElement>('#gamesSelGrid');
+    if (!gridEl) return;
     const platforms = this.getAvailablePlatforms(store);
     const state = store.getState();
 
-    tabsEl.innerHTML = '';
-    for (const p of platforms) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `games-hub-tab${p.id === this.activePlatform ? ' active' : ''}`;
+    gridEl.innerHTML = '';
 
-      let dotClass = 'games-hub-dot';
+    for (const p of platforms) {
+      const card = document.createElement('div');
+      let statusLabel = 'Listo';
+      let statusCls = 'idle';
+      let detail = 'Toca Abrir para gestionar este lanzador';
+      const stats: string[] = [];
+
       if (p.id === 'steam') {
         const st = state.moduleStates.steam as SteamState | undefined;
-        if (st?.runningGames?.length) dotClass += ' playing';
-        else if (st?.steamRunning) dotClass += ' online';
+        if (st?.runningGames?.length) {
+          statusLabel = 'En juego';
+          statusCls = 'running';
+          detail = `Ejecutando: ${st.runningGames[0].name}`;
+        } else if (st?.steamRunning) {
+          statusLabel = 'Activo';
+          statusCls = 'running';
+          detail = 'Steam abierto en el PC';
+        } else {
+          statusLabel = 'Cerrado';
+        }
+        if (st?.games?.length) stats.push(`${st.games.length} juegos`);
       } else if (p.id === 'recomp') {
         const rc = state.moduleStates.recomp as RecompState | undefined;
-        if (rc?.runningGames?.length) dotClass += ' playing';
-        else if (rc?.installedGames?.length) dotClass += ' online';
+        if (rc?.runningGames?.length) {
+          statusLabel = 'En juego';
+          statusCls = 'running';
+          detail = `Ejecutando: ${rc.runningGames[0].name}`;
+        } else if (rc?.installedGames?.length) {
+          statusLabel = 'Listo';
+          statusCls = 'running';
+          detail = rc.profile?.username ? `Perfil: ${rc.profile.username}` : 'Juegos recompilados listos';
+        }
+        if (rc?.installedGames?.length) stats.push(`${rc.installedGames.length} instalados`);
       }
 
-      btn.innerHTML = `<span class="${dotClass}"></span><span>${p.label}</span>`;
-      btn.addEventListener('click', () => {
-        if (this.activePlatform === p.id) return;
+      const isActive = this.activePlatform === p.id;
+      card.className = `games-card${isActive ? ' active' : ''}`;
+      card.innerHTML = `
+        <div class="games-card-top">
+          <span class="games-card-icon ${p.iconClass}">${getModuleIcon(p.id)}</span>
+          <div class="games-card-info">
+            <div class="games-card-title-row">
+              <strong>${escapeHtml(p.name)}</strong>
+              <span class="np-status ${statusCls}">${escapeHtml(statusLabel)}</span>
+            </div>
+            <span class="games-card-sub">${escapeHtml(p.subtitle)}</span>
+          </div>
+        </div>
+        <div class="games-card-detail">${escapeHtml(detail)}</div>
+        ${stats.length ? `<div class="games-card-stats">${stats.map((s) => `<span class="ag-stat">${escapeHtml(s)}</span>`).join('')}</div>` : ''}
+        <div class="games-card-actions">
+          <button type="button" class="modal-btn primary" data-game-open="${p.id}">Abrir</button>
+        </div>
+      `;
+      card.querySelector('[data-game-open]')?.addEventListener('click', () => {
         this.activePlatform = p.id;
-        this.syncTabs(store);
+        this.selectorOpen = false;
+        this.syncMode();
         void this.mountPlatform(p.id);
       });
-      tabsEl.appendChild(btn);
+      gridEl.appendChild(card);
     }
+
+    const mc = state.moduleStates.macros as MacrosState | undefined;
+    const macroCount = mc?.macros?.length || 0;
+    const macroCard = document.createElement('div');
+    macroCard.className = 'games-card';
+    macroCard.innerHTML = `
+      <div class="games-card-top">
+        <span class="games-card-icon macros">${getModuleIcon('macros')}</span>
+        <div class="games-card-info">
+          <div class="games-card-title-row">
+            <strong>Macros y Modo Juego</strong>
+          </div>
+          <span class="games-card-sub">Atajos rápidos, apps y rutinas de juego</span>
+        </div>
+      </div>
+      <div class="games-card-detail">${macroCount ? `${macroCount} ${macroCount === 1 ? 'botón configurado' : 'botones configurados'}` : 'Crea botones personalizados para tu sesión de juego'}</div>
+      <div class="games-card-actions">
+        <button type="button" class="modal-btn" id="gamesOpenMacrosCardBtn">Abrir Macros</button>
+      </div>
+    `;
+    macroCard.querySelector('#gamesOpenMacrosCardBtn')?.addEventListener('click', () => {
+      void store.openModule('macros');
+    });
+    gridEl.appendChild(macroCard);
   }
 
   private async mountPlatform(platformId: GamePlatformId): Promise<void> {
@@ -149,7 +270,7 @@ export class GamesViewController {
 
     let view = this.loaded.get(platformId);
     if (!view) {
-      this.bodyEl.innerHTML = `<div class="obs-empty" style="padding:1rem;">Cargando ${entry.label}...</div>`;
+      this.bodyEl.innerHTML = `<div class="obs-empty" style="padding:1rem;">Cargando ${entry.name}...</div>`;
       view = await entry.load();
       if (token !== this.mountToken || !this.bodyEl || !this.store) return;
       this.loaded.set(platformId, view);
