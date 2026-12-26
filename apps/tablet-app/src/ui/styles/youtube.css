@@ -1269,3 +1269,122 @@
   }
 }
 
+
+
+.yt-panel-tabs {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.yt-panel-tab {
+  flex: 1;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 6px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.yt-panel-tab.active {
+  background: rgba(255, 0, 51, 0.18);
+  border-color: rgba(255, 0, 51, 0.55);
+  color: #fff;
+}
+
+.yt-panel-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+}
+
+.yt-res-play-area {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.yt-add-queue-btn {
+  flex-shrink: 0;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.14);
+  color: #bae6fd;
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 6px 9px;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.yt-queue-head {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.yt-q-head-btn {
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 6px 10px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.yt-q-head-btn.primary {
+  flex: 1;
+  background: rgba(255, 0, 51, 0.22);
+  border-color: rgba(255, 0, 51, 0.5);
+}
+
+.yt-q-head-btn.danger {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: #fca5a5;
+}
+
+.yt-q-head-btn:disabled,
+.yt-q-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.yt-q-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.yt-q-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.yt-q-btn.danger {
+  background: rgba(239, 68, 68, 0.15);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: #fca5a5;
+}

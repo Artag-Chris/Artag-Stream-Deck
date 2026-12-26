@@ -273,3 +273,30 @@ test('YouTubeModule closes a tab via bridge and clears state when none remain', 
   assert.equal(yt.getState().tabOpen, false);
   assert.deepEqual(yt.getState().tabs, []);
 });
+
+test('YouTubeModule manages shared queue: add, dedupe, move, next, remove and clear', async () => {
+  const { calls, windowControl, browserBridge, youtubeSearch } = createMocks(true);
+  const yt = new YouTubeModule(windowControl, browserBridge, youtubeSearch);
+
+  await yt.executeAction('queue_add', { videoId: 'vid111', title: 'Video Uno' });
+  await yt.executeAction('queue_add', { videoId: 'vid111', title: 'Video Uno Duplicado' });
+  await yt.executeAction('queue_add', { videoId: 'vid222', title: 'Video Dos' });
+  assert.equal((yt.getState().queue || []).length, 2);
+
+  const secondId = yt.getState().queue![1].id;
+  await yt.executeAction('queue_move', { id: secondId, direction: 'up' });
+  assert.equal(yt.getState().queue![0].videoId, 'vid222');
+
+  const nextRes = await yt.executeAction('queue_next');
+  assert.equal(nextRes.ok, true);
+  assert.ok(calls.some((c) => c.includes('play_video') && c.includes('vid222')));
+  assert.equal((yt.getState().queue || []).length, 1);
+
+  const remainingId = yt.getState().queue![0].id;
+  await yt.executeAction('queue_remove', { id: remainingId });
+  assert.equal((yt.getState().queue || []).length, 0);
+
+  await yt.executeAction('queue_add', { videoId: 'vid333', title: 'Video Tres' });
+  await yt.executeAction('queue_clear');
+  assert.equal((yt.getState().queue || []).length, 0);
+});

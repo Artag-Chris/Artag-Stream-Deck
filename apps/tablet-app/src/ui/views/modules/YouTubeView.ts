@@ -1,4 +1,4 @@
-import type { YouTubeVideoResult } from '@artag/contracts';
+import type { YouTubeQueueItem, YouTubeVideoResult } from '@artag/contracts';
 import { getNativeBridge, type AppStore } from '../../../application/AppStore';
 import { ICONS } from '../../icons';
 import '../../styles/youtube.css';
@@ -92,6 +92,8 @@ export class YouTubeViewController {
   private isDraggingVolume = false;
   private switchingTab = false;
   private lastActiveTabId: number | null = null;
+  private activePanelTab: 'search' | 'queue' = 'search';
+  private lastQueueSig = '';
 
   mount(container: HTMLElement, store: AppStore): void {
     const yt = store.getYouTubeState();
@@ -167,19 +169,32 @@ export class YouTubeViewController {
             </div>
 
             <div class="yt-search-panel">
-              <form class="yt-search-form" id="ytSearchForm">
-                <input
-                  type="text"
-                  id="ytSearchInput"
-                  placeholder="Buscar video en YouTube y reproducir..."
-                  autocomplete="off"
-                />
-                <button type="submit" class="search-submit" id="ytSearchSubmit">
-                  <span class="btn-svg">${ICONS.search}</span>
-                  <span>Buscar</span>
-                </button>
-              </form>
-              <div class="yt-results" id="ytResults"></div>
+              <div class="yt-panel-tabs">
+                <button type="button" class="yt-panel-tab active" id="ytTabSearchBtn">Buscar</button>
+                <button type="button" class="yt-panel-tab" id="ytTabQueueBtn">Cola (<span id="ytQueueCount">0</span>)</button>
+              </div>
+              <div id="ytSearchPane" class="yt-panel-pane">
+                <form class="yt-search-form" id="ytSearchForm">
+                  <input
+                    type="text"
+                    id="ytSearchInput"
+                    placeholder="Buscar video en YouTube y reproducir..."
+                    autocomplete="off"
+                  />
+                  <button type="submit" class="search-submit" id="ytSearchSubmit">
+                    <span class="btn-svg">${ICONS.search}</span>
+                    <span>Buscar</span>
+                  </button>
+                </form>
+                <div class="yt-results" id="ytResults"></div>
+              </div>
+              <div id="ytQueuePane" class="yt-panel-pane" style="display:none;">
+                <div class="yt-queue-head">
+                  <button type="button" class="yt-q-head-btn primary" id="ytQueueNextBtn">Siguiente en cola</button>
+                  <button type="button" class="yt-q-head-btn danger" id="ytQueueClearBtn">Vaciar</button>
+                </div>
+                <div class="yt-results" id="ytQueueList"></div>
+              </div>
             </div>
           </section>
 
@@ -314,6 +329,21 @@ export class YouTubeViewController {
       void store.triggerAction('youtube', 'close_tab', tabId ? { tabId } : {});
     });
 
+    container.querySelector('#ytTabSearchBtn')?.addEventListener('click', () => {
+      this.activePanelTab = 'search';
+      this.syncPanelTabs();
+    });
+    container.querySelector('#ytTabQueueBtn')?.addEventListener('click', () => {
+      this.activePanelTab = 'queue';
+      this.syncPanelTabs();
+    });
+    container.querySelector('#ytQueueNextBtn')?.addEventListener('click', () => {
+      void store.triggerAction('youtube', 'queue_next');
+    });
+    container.querySelector('#ytQueueClearBtn')?.addEventListener('click', () => {
+      void store.triggerAction('youtube', 'queue_clear');
+    });
+
     const track = container.querySelector<HTMLElement>('#ytWindowTrack');
     track?.addEventListener('click', (event) => {
       const target = event.target as HTMLElement | null;
@@ -441,6 +471,19 @@ export class YouTubeViewController {
     if (!this.searching) {
       this.renderResults(store, yt.searchResults || [], false);
     }
+    this.renderQueue(store, yt.queue || []);
+  }
+
+  private syncPanelTabs(): void {
+    const searchBtn = this.root?.querySelector<HTMLButtonElement>('#ytTabSearchBtn');
+    const queueBtn = this.root?.querySelector<HTMLButtonElement>('#ytTabQueueBtn');
+    const searchPane = this.root?.querySelector<HTMLElement>('#ytSearchPane');
+    const queuePane = this.root?.querySelector<HTMLElement>('#ytQueuePane');
+    const isQueue = this.activePanelTab === 'queue';
+    searchBtn?.classList.toggle('active', !isQueue);
+    queueBtn?.classList.toggle('active', isQueue);
+    if (searchPane) searchPane.style.display = isQueue ? 'none' : '';
+    if (queuePane) queuePane.style.display = isQueue ? '' : 'none';
   }
 
   private renderWindowCarousel(store: AppStore): void {
@@ -685,25 +728,96 @@ export class YouTubeViewController {
 
     container.innerHTML = '';
     for (const item of results) {
-      const row = document.createElement('button');
+      const row = document.createElement('div');
       row.className = 'yt-result-item';
       row.innerHTML = `
-        <div class="res-thumb">
-          <img src="${escapeHtml(item.thumbnail)}" alt="" loading="lazy" />
-          <span class="res-dur">${escapeHtml(item.duration)}</span>
-        </div>
-        <div class="res-meta">
-          <span class="res-title">${escapeHtml(item.title)}</span>
-          <span class="res-channel">${escapeHtml(item.channel)}</span>
-        </div>
+        <button type="button" class="yt-res-play-area">
+          <div class="res-thumb">
+            <img src="${escapeHtml(item.thumbnail)}" alt="" loading="lazy" />
+            <span class="res-dur">${escapeHtml(item.duration)}</span>
+          </div>
+          <div class="res-meta">
+            <span class="res-title">${escapeHtml(item.title)}</span>
+            <span class="res-channel">${escapeHtml(item.channel)}</span>
+          </div>
+        </button>
+        <button type="button" class="yt-add-queue-btn" title="Agregar a la cola">+ Cola</button>
       `;
-      row.addEventListener('click', () => {
+      row.querySelector('.yt-res-play-area')?.addEventListener('click', () => {
         store.triggerAction('youtube', 'play_video', {
           videoId: item.videoId,
           url: item.url,
         });
       });
+      row.querySelector('.yt-add-queue-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        void store.triggerAction('youtube', 'queue_add', {
+          videoId: item.videoId,
+          title: item.title,
+          channel: item.channel,
+          duration: item.duration,
+          thumbnail: item.thumbnail,
+          url: item.url,
+        });
+      });
       container.appendChild(row);
     }
+  }
+
+  private renderQueue(store: AppStore, queue: YouTubeQueueItem[]): void {
+    const countEl = this.root?.querySelector<HTMLElement>('#ytQueueCount');
+    if (countEl) countEl.textContent = String(queue.length);
+    const nextBtn = this.root?.querySelector<HTMLButtonElement>('#ytQueueNextBtn');
+    const clearBtn = this.root?.querySelector<HTMLButtonElement>('#ytQueueClearBtn');
+    if (nextBtn) nextBtn.disabled = queue.length === 0;
+    if (clearBtn) clearBtn.disabled = queue.length === 0;
+
+    const container = this.root?.querySelector<HTMLElement>('#ytQueueList');
+    if (!container) return;
+
+    const sig = queue.map((q) => q.id).join(',');
+    if (sig === this.lastQueueSig) return;
+    this.lastQueueSig = sig;
+
+    if (queue.length === 0) {
+      container.innerHTML = `<div class="yt-results-empty">La cola está vacía. Busca videos y pulsa <strong>+ Cola</strong> para agregarlos.</div>`;
+      return;
+    }
+
+    container.innerHTML = '';
+    queue.forEach((item, idx) => {
+      const row = document.createElement('div');
+      row.className = 'yt-result-item yt-queue-item';
+      row.innerHTML = `
+        <button type="button" class="yt-res-play-area" title="Reproducir ahora">
+          <div class="res-thumb">
+            <img src="${escapeHtml(item.thumbnail)}" alt="" loading="lazy" />
+            <span class="res-dur">${escapeHtml(item.duration)}</span>
+          </div>
+          <div class="res-meta">
+            <span class="res-title">${escapeHtml(item.title)}</span>
+            <span class="res-channel">${escapeHtml(item.channel)}</span>
+          </div>
+        </button>
+        <div class="yt-q-actions">
+          <button type="button" class="yt-q-btn" data-q-move="up" ${idx === 0 ? 'disabled' : ''} title="Subir">↑</button>
+          <button type="button" class="yt-q-btn" data-q-move="down" ${idx === queue.length - 1 ? 'disabled' : ''} title="Bajar">↓</button>
+          <button type="button" class="yt-q-btn danger" data-q-del="1" title="Quitar">×</button>
+        </div>
+      `;
+      row.querySelector('.yt-res-play-area')?.addEventListener('click', () => {
+        void store.triggerAction('youtube', 'queue_play_now', { id: item.id });
+      });
+      row.querySelector('[data-q-move="up"]')?.addEventListener('click', () => {
+        void store.triggerAction('youtube', 'queue_move', { id: item.id, direction: 'up' });
+      });
+      row.querySelector('[data-q-move="down"]')?.addEventListener('click', () => {
+        void store.triggerAction('youtube', 'queue_move', { id: item.id, direction: 'down' });
+      });
+      row.querySelector('[data-q-del]')?.addEventListener('click', () => {
+        void store.triggerAction('youtube', 'queue_remove', { id: item.id });
+      });
+      container.appendChild(row);
+    });
   }
 }

@@ -3,6 +3,7 @@ import {
   type ActionResult,
   type ModuleDescriptor,
   type YouTubeActionType,
+  type YouTubeQueueItem,
   type YouTubeState,
   type YouTubeVideoResult,
 } from '@artag/contracts';
@@ -41,12 +42,19 @@ export class YouTubeModule implements DeckModulePort {
       'play_video',
       'switch_tab',
       'close_tab',
+      'queue_add',
+      'queue_remove',
+      'queue_move',
+      'queue_clear',
+      'queue_play_now',
+      'queue_next',
     ],
     available: true,
   };
 
   private state: YouTubeState = { ...INITIAL_YOUTUBE_STATE };
   private readonly listeners = new Set<StateChangeCallback>();
+  private lastAutoAdvancedVideoId: string | null = null;
 
   constructor(
     private readonly windowControl: WindowControlPort,
@@ -120,6 +128,22 @@ export class YouTubeModule implements DeckModulePort {
     }
 
     this.patchState(next);
+
+    const queue = this.state.queue ?? [];
+    const videoId = this.state.videoId;
+    if (
+      queue.length > 0 &&
+      videoId &&
+      this.state.duration > 10 &&
+      this.state.currentTime >= this.state.duration - 1.5 &&
+      !this.state.playing &&
+      this.lastAutoAdvancedVideoId !== videoId
+    ) {
+      this.lastAutoAdvancedVideoId = videoId;
+      void this.playNextFromQueue();
+    } else if (this.state.playing && videoId && this.lastAutoAdvancedVideoId === videoId && this.state.currentTime < this.state.duration - 5) {
+      this.lastAutoAdvancedVideoId = null;
+    }
   }
 
   getState(): YouTubeState {
@@ -295,6 +319,73 @@ export class YouTubeModule implements DeckModulePort {
         await this.windowControl.openUrl('https://www.youtube.com');
         return { ok: true, message: 'Abriendo inicio de YouTube' };
 
+      case 'queue_add': {
+        const videoId = typeof payload.videoId === 'string' ? payload.videoId.trim() : '';
+        const title = typeof payload.title === 'string' ? payload.title.trim() : '';
+        if (!videoId || !title) {
+          return { ok: false, error: 'Falta videoId o título para agregar a la cola' };
+        }
+        const current = this.state.queue ?? [];
+        if (current.some((q) => q.videoId === videoId)) {
+          return { ok: true, message: 'Ese video ya está en la cola' };
+        }
+        if (current.length >= 50) {
+          return { ok: false, error: 'La cola alcanzó el máximo de 50 videos' };
+        }
+        const rawUrl = typeof payload.url === 'string' ? payload.url.trim() : '';
+        const item: YouTubeQueueItem = {
+          id: `ytq_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          videoId,
+          title,
+          channel: typeof payload.channel === 'string' ? payload.channel.trim() : 'YouTube',
+          duration: typeof payload.duration === 'string' ? payload.duration.trim() : '',
+          thumbnail: typeof payload.thumbnail === 'string' ? payload.thumbnail.trim() : '',
+          url: rawUrl || `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`,
+          addedAt: Date.now(),
+        };
+        this.patchState({ queue: [...current, item], updatedAt: Date.now() });
+        return { ok: true, message: `Agregado a la cola: ${item.title}` };
+      }
+
+      case 'queue_remove': {
+        const id = typeof payload.id === 'string' ? payload.id.trim() : '';
+        const current = this.state.queue ?? [];
+        const next = current.filter((q) => q.id !== id);
+        if (next.length === current.length) return { ok: false, error: 'Video no encontrado en la cola' };
+        this.patchState({ queue: next, updatedAt: Date.now() });
+        return { ok: true, message: 'Video quitado de la cola' };
+      }
+
+      case 'queue_move': {
+        const id = typeof payload.id === 'string' ? payload.id.trim() : '';
+        const direction = payload.direction === 'up' ? 'up' : 'down';
+        const current = [...(this.state.queue ?? [])];
+        const idx = current.findIndex((q) => q.id === id);
+        if (idx === -1) return { ok: false, error: 'Video no encontrado en la cola' };
+        const target = direction === 'up' ? idx - 1 : idx + 1;
+        if (target < 0 || target >= current.length) return { ok: true };
+        const [moved] = current.splice(idx, 1);
+        current.splice(target, 0, moved);
+        this.patchState({ queue: current, updatedAt: Date.now() });
+        return { ok: true };
+      }
+
+      case 'queue_clear':
+        this.patchState({ queue: [], updatedAt: Date.now() });
+        return { ok: true, message: 'Cola vaciada' };
+
+      case 'queue_play_now': {
+        const id = typeof payload.id === 'string' ? payload.id.trim() : '';
+        const current = this.state.queue ?? [];
+        const item = current.find((q) => q.id === id);
+        if (!item) return { ok: false, error: 'Video no encontrado en la cola' };
+        this.patchState({ queue: current.filter((q) => q.id !== id), updatedAt: Date.now() });
+        return this.playQueueItem(item);
+      }
+
+      case 'queue_next':
+        return this.playNextFromQueue();
+
       case 'play_pause':
       case 'next':
       case 'previous':
@@ -312,6 +403,31 @@ export class YouTubeModule implements DeckModulePort {
       default:
         return { ok: false, error: `Acción no soportada en YouTube: ${action}` };
     }
+  }
+
+  private async playQueueItem(item: YouTubeQueueItem): Promise<ActionResult> {
+    if (this.browserBridge.isConnected()) {
+      const res = await this.browserBridge.sendCommand('youtube', 'play_video', {
+        videoId: item.videoId,
+        url: item.url,
+      });
+      if (res.ok) {
+        return { ok: true, message: `Reproduciendo de la cola: ${item.title}` };
+      }
+    }
+    await this.windowControl.openUrl(item.url);
+    await this.focusBrowserWindow();
+    return { ok: true, message: `Abriendo de la cola: ${item.title}` };
+  }
+
+  private async playNextFromQueue(): Promise<ActionResult> {
+    const current = this.state.queue ?? [];
+    if (current.length === 0) {
+      return { ok: false, error: 'La cola está vacía' };
+    }
+    const [nextItem, ...rest] = current;
+    this.patchState({ queue: rest, updatedAt: Date.now() });
+    return this.playQueueItem(nextItem);
   }
 
   private async ensureYouTubeFocused(): Promise<ActionResult> {
@@ -437,6 +553,12 @@ export class YouTubeModule implements DeckModulePort {
       play_video: 'Reproduciendo video',
       switch_tab: 'Cambiando pestaña de YouTube',
       close_tab: 'Pestaña de YouTube cerrada',
+      queue_add: 'Video agregado a la cola',
+      queue_remove: 'Video quitado de la cola',
+      queue_move: 'Cola reordenada',
+      queue_clear: 'Cola vaciada',
+      queue_play_now: 'Reproduciendo de la cola',
+      queue_next: 'Siguiente video en cola',
     };
     return labels[action] ?? action;
   }

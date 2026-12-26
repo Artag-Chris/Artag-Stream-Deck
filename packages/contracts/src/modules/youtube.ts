@@ -16,7 +16,13 @@ export type YouTubeActionType =
   | 'search'
   | 'play_video'
   | 'switch_tab'
-  | 'close_tab';
+  | 'close_tab'
+  | 'queue_add'
+  | 'queue_remove'
+  | 'queue_move'
+  | 'queue_clear'
+  | 'queue_play_now'
+  | 'queue_next';
 
 export interface YouTubeActionPayloadMap {
   focus: Record<string, never>;
@@ -37,6 +43,19 @@ export interface YouTubeActionPayloadMap {
   play_video: { videoId?: string; url?: string };
   switch_tab: { tabId: number };
   close_tab: { tabId?: number };
+  queue_add: {
+    videoId: string;
+    title: string;
+    channel?: string;
+    duration?: string;
+    thumbnail?: string;
+    url?: string;
+  };
+  queue_remove: { id: string };
+  queue_move: { id: string; direction: 'up' | 'down' };
+  queue_clear: Record<string, never>;
+  queue_play_now: { id: string };
+  queue_next: Record<string, never>;
 }
 
 export interface YouTubeTabInfo {
@@ -54,6 +73,17 @@ export interface YouTubeVideoResult {
   duration: string;
   thumbnail: string;
   url: string;
+}
+
+export interface YouTubeQueueItem {
+  id: string;
+  videoId: string;
+  title: string;
+  channel: string;
+  duration: string;
+  thumbnail: string;
+  url: string;
+  addedAt: number;
 }
 
 export interface YouTubeState {
@@ -74,6 +104,7 @@ export interface YouTubeState {
   captionsEnabled: boolean;
   searchQuery: string;
   searchResults: YouTubeVideoResult[];
+  queue?: YouTubeQueueItem[];
   tabs?: YouTubeTabInfo[];
   activeTabId?: number | null;
   updatedAt: number;
@@ -97,6 +128,7 @@ export const INITIAL_YOUTUBE_STATE: YouTubeState = {
   captionsEnabled: false,
   searchQuery: '',
   searchResults: [],
+  queue: [],
   tabs: [],
   activeTabId: null,
   updatedAt: 0,
