@@ -680,17 +680,22 @@
   }
 
   .steam-left {
-    flex: 1 1 auto;
+    flex: 0 0 auto;
     min-height: 0;
+    width: 100%;
   }
 
   .steam-library-panel {
-    flex: 1 1 auto;
-    min-height: clamp(240px, 46dvh, 560px);
+    flex: 0 0 auto;
+    min-height: 0;
+    max-height: none;
+    overflow: visible;
     padding: clamp(7px, 1.8vw, 10px);
   }
 
   .steam-games-grid {
+    flex: 0 0 auto;
+    overflow: visible;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: clamp(6px, 1.8vw, 10px);
   }
@@ -761,8 +766,10 @@
    ============================================================ */
 @media (max-width: 560px) {
   .sg-cover {
-    aspect-ratio: 16 / 9;
-    max-height: clamp(78px, 14dvh, 108px);
+    aspect-ratio: 460 / 215;
+    width: 100%;
+    height: auto;
+    max-height: none;
   }
 
   .sg-footer {
