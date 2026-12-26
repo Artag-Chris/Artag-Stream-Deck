@@ -102,3 +102,71 @@ Ejemplo de vista:
 - **`system`:** agregar **mezclador de volumen por aplicación** (Comet, Discord, juego, música) y selector rápido de salida/entrada de audio.
 - **`macros`:** permitir que una macro encadene acciones de otros módulos (ej. *"Modo Gaming"* = abrir Steam + cambiar escena OBS + ajustar audio).
 - **`cameras` / `agents` / `devices`:** unificar el canal de notificaciones (toast en tablet + sonido/TTS opcional en PC) para compartir configuración y silencio/No molestar.
+
+---
+
+## 4. Revisión creativa por módulo (2026-12-26)
+
+Hoja de ruta de ideas priorizadas pensando en **integrar módulos entre sí** y **darle segunda vida a hardware viejo**. Las marcadas con `[StandBy]` se conectan con [PLAN_RELOJ_CAMARA.md](./PLAN_RELOJ_CAMARA.md).
+
+### `youtube`
+- **Modo Jukebox / Sala:** varios celulares agregando a la cola y mostrando quién pidió cada video.
+- **Temporizador de sueño (*Sleep Timer*):** bajar volumen gradualmente en 10–30 min y pausar/cerrar pestaña.
+- **Perfiles de ambiente:** botones rápidos (*Focus Lo-Fi*, *Ruido blanco*, *Noticias*).
+
+### `steam`
+- **Auto-escena al abrir juego:** activar rutina automática (luz RGB `[StandBy]`, audio, Discord/OBS).
+- **Resumen de sesión y alertas visuales:** pulso en el reloj `[StandBy]` cuando termine una descarga.
+
+### `recomp`
+- **Perfiles de mando/config por juego:** elegir entre escritorio o sala (TV/Moonlight).
+- **Detector de actualizaciones:** listar qué recompilaciones tienen versión nueva.
+
+### `playnite`
+- **Botón "Sorpréndeme":** elegir juego al azar filtrado por tiempo disponible (< 30 min, instalado, género).
+- **Sección "A medias":** últimos 3–5 juegos arriba para no perder el hilo entre 557 títulos.
+- **Aviso de exportación vieja:** indicador si el JSON de biblioteca lleva días sin actualizarse.
+
+### `mods`
+- **Perfiles / Colecciones de mods:** activar/desactivar *packs* completos en 1 toque.
+- **Lista de deseos (*Wishlist*):** guardar mods de juegos no instalados para cuando se descarguen.
+- **Backup automático:** copia previa antes de instalar/actualizar para revertir rápido si crashea.
+
+### `agents`
+- **Mission Control `[StandBy]`:** vista compacta para tablet/reloj con agentes trabajando, pendientes y tiempo.
+- **Alertas de luz `[StandBy]`:** pulso verde al terminar tarea, amarillo si espera aprobación.
+- **Respuestas rápidas / voz:** chips de *Aprobar / Cancelar / Continuar* y resumen diario de commits/tareas.
+
+### `system`
+- **Escenas "Me voy" / "Llegué":** bloquear PC, apagar monitores, bajar luces `[StandBy]` y armar cámaras (y viceversa con WoL).
+- **Detector de PC caliente/ruidoso:** alertar si CPU/GPU suben sin juego abierto y mostrar el proceso culpable.
+- **Modo Cine / Concentración:** ajustar audio, brillo/monitores y notificaciones en 1 toque.
+
+### `cameras`
+- **Zonas de interés (máscaras):** ignorar ventanas/ventiladores para evitar falsas alarmas.
+- **Timeline visual del día:** tira de miniaturas (*snapshots*) de eventos de hoy.
+- **Cámara del reloj `[StandBy]`:** integrar el celular dedicado como fuente bajo demanda aquí mismo.
+
+### `macros`
+- **Escenas encadenadas (*Workflows*):** pasos + esperas + condiciones entre módulos.
+- **Triggers automáticos:** disparar al abrir juego, por horario o con hardware viejo (teclado numérico USB / botones).
+- **Páginas por contexto:** vistas de *Escritorio*, *Streaming*, *Sala* y *Noche*.
+
+### `obs`
+- **Botón "Clip / Marcador":** marcar el minuto exacto de una jugada o error durante la grabación.
+- **Vúmetro + Mute gigante:** niveles en vivo y silencio rápido sin mirar.
+- **Modo Tally Light `[StandBy]`:** celular reloj en rojo *"AL AIRE"* al grabar o transmitir.
+
+### `share`
+- **Portapapeles mágico opcional:** copiar link en PC y mostrar chip *"Abrir en cel"* (o viceversa).
+- **Buzón auto-limpiable:** borrar archivos tras 24 h / 7 días.
+- **Previsualización + "Enviar a cola YouTube":** si llega un link de video, sumarlo directo a la cola compartida.
+
+### `devices`
+- **Historial y salud de batería + alerta 80% `[StandBy]`:** proteger el celular reloj para evitar que se infle.
+- **Mapa de nodos del hogar:** listar equipos y sus capacidades (`pantalla`, `cámara`, `audio`, `WoL`, `batería`).
+
+### Top 3 para priorizar
+1. **Conectar todo con Escenas / Triggers** (y usar `[StandBy]` como luz/Tally/Mission Control).
+2. **Playnite "A medias" + "Sorpréndeme" + Wishlist de Mods.**
+3. **OBS Tally Light + YouTube Sleep Timer + Share Hub "Enviar link a Cola".**
