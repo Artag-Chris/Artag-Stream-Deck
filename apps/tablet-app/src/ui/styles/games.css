@@ -1,10 +1,12 @@
 .games-hub {
+  flex: 1 1 0;
   display: flex;
   flex-direction: column;
-  height: 100%;
   min-height: 0;
+  min-width: 0;
   width: 100%;
   position: relative;
+  overflow: hidden;
 }
 
 .games-hub-bar {
@@ -12,26 +14,27 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  padding: clamp(0.35rem, 0.9dvh, 0.55rem) clamp(0.55rem, 1.5dvw, 0.9rem);
-  background: rgba(15, 23, 42, 0.85);
+  padding: clamp(0.25rem, 0.7dvh, 0.45rem) clamp(0.5rem, 1.4dvw, 0.85rem);
+  background: rgba(15, 23, 42, 0.88);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
+  margin-bottom: clamp(4px, 0.8dvh, 8px);
 }
 
 .games-switch-btn {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.35rem;
   border: 1px solid rgba(96, 165, 250, 0.45);
   background: rgba(59, 130, 246, 0.16);
   color: #e0f2fe;
-  font-size: clamp(0.76rem, 1.2dvw, 0.85rem);
+  font-size: clamp(0.7rem, 1.1dvw, 0.8rem);
   font-weight: 700;
-  padding: 0.4rem 0.8rem;
+  padding: 0.28rem 0.65rem;
   border-radius: 999px;
   cursor: pointer;
   white-space: nowrap;
-  min-height: 2.15rem;
+  min-height: 1.85rem;
 }
 
 .games-bar-title {
@@ -44,16 +47,21 @@
 }
 
 .games-hub-body {
-  flex: 1;
+  flex: 1 1 0;
   min-height: 0;
-  overflow: hidden;
+  min-width: 0;
+  width: 100%;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
-.games-hub-body > * {
-  flex: 1;
+.games-hub-body > .steam-view,
+.games-hub-body > .recomp-view {
+  flex: 1 1 0;
   min-height: 0;
+  min-width: 0;
+  width: 100%;
 }
 
 .games-selector {
