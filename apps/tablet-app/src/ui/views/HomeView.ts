@@ -6,6 +6,7 @@ import type {
   ObsState,
   PersonalState,
   RecompState,
+  StandbyState,
   ShareState,
   SteamState,
   SystemState,
@@ -155,6 +156,15 @@ export function renderHomeView(container: HTMLElement, store: AppStore): void {
           : `<div class="live-chip">💼 ${ps.vacancies.length} vacantes</div>`;
       } else {
         badge = `<div class="live-chip">Conectar atiende</div>`;
+      }
+    } else if (mod.id === 'standby') {
+      const sb = state.moduleStates.standby as StandbyState | undefined;
+      if (sb?.batteryWarning) {
+        badge = `<div class="live-chip playing">⚠️ ${escapeHtml(sb.batteryWarning)}</div>`;
+      } else if (sb?.config?.mode === 'ambient') {
+        badge = `<div class="live-chip">💡 Luz RGB activa</div>`;
+      } else {
+        badge = `<div class="live-chip">🕒 Modo ${escapeHtml(sb?.config?.clockStyle || 'minimal')}</div>`;
       }
     }
     liveBadges[mod.id] = badge;

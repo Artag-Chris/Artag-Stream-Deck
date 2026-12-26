@@ -1,0 +1,255 @@
+.standby-view {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 0;
+  padding-bottom: 1.5rem;
+}
+
+.standby-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+
+.standby-head-left {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.standby-title {
+  margin: 0;
+  font-size: clamp(1.05rem, 2.6dvw, 1.35rem);
+  font-weight: 700;
+}
+
+.standby-sub {
+  margin: 0.1rem 0 0;
+  font-size: clamp(0.74rem, 1.8dvw, 0.85rem);
+  opacity: 0.72;
+}
+
+.standby-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr));
+  gap: 0.7rem;
+}
+
+.standby-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.85rem;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.68);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.standby-card h3 {
+  margin: 0;
+  font-size: clamp(0.88rem, 2dvw, 0.98rem);
+}
+
+.standby-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.standby-pill {
+  padding: 0.45rem 0.8rem;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(2, 6, 23, 0.55);
+  color: #e2e8f0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.standby-pill.active {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: rgba(245, 158, 11, 0.7);
+  color: #fde68a;
+}
+
+.standby-preset-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 0.3rem;
+}
+
+.standby-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.78rem;
+  color: #cbd5e1;
+}
+
+.standby-field input[type="url"],
+.standby-field input[type="text"],
+.standby-field input[type="time"],
+.standby-field input[type="number"],
+.standby-field select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.48rem 0.65rem;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(2, 6, 23, 0.7);
+  color: #f8fafc;
+  font-size: 0.86rem;
+}
+
+.standby-warning {
+  padding: 0.65rem 0.85rem;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+  font-size: 0.82rem;
+}
+
+.standby-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  font-size: 0.82rem;
+  color: #e2e8f0;
+}
+
+/* Fullscreen Kiosk Clock / Wallpaper / Ambient RGB */
+.standby-kiosk {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: #000000;
+  color: #f8fafc;
+  overflow: hidden;
+  touch-action: manipulation;
+  user-select: none;
+}
+
+.standby-kiosk-bg {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  transition: background-color 0.4s ease, opacity 0.4s ease;
+}
+
+.standby-kiosk-bg.breathe {
+  animation: standbyBreathe 4.5s ease-in-out infinite;
+}
+
+.standby-kiosk-bg.cycle {
+  animation: standbyHueCycle 14s linear infinite;
+  background: linear-gradient(135deg, #06b6d4, #8b5cf6, #ec4899, #f59e0b);
+}
+
+.standby-kiosk-dim {
+  position: absolute;
+  inset: 0;
+  background: #000000;
+  pointer-events: none;
+  transition: opacity 0.35s ease;
+}
+
+.standby-kiosk-pulse {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  animation: standbyAlertPulse 1.4s ease-in-out infinite;
+}
+
+.standby-clock-wrap {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  transition: transform 0.8s ease;
+  text-shadow: 0 4px 28px rgba(0, 0, 0, 0.75);
+}
+
+.standby-time-minimal {
+  font-size: clamp(3.6rem, 18dvw, 10rem);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.standby-time-flip {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.standby-flip-card {
+  padding: 0.5rem 0.9rem;
+  border-radius: 16px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  font-size: clamp(3rem, 14dvw, 8rem);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.standby-date {
+  font-size: clamp(0.95rem, 3dvw, 1.45rem);
+  opacity: 0.78;
+  text-transform: capitalize;
+}
+
+.standby-alert-label {
+  margin-top: 0.4rem;
+  padding: 0.3rem 0.75rem;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.standby-kiosk-hint {
+  position: absolute;
+  bottom: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  font-size: 0.72rem;
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+@keyframes standbyBreathe {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+
+@keyframes standbyHueCycle {
+  0% { filter: hue-rotate(0deg); }
+  100% { filter: hue-rotate(360deg); }
+}
+
+@keyframes standbyAlertPulse {
+  0%, 100% { opacity: 0.1; }
+  50% { opacity: 0.65; }
+}

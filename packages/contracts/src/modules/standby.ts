@@ -1,0 +1,98 @@
+export type StandbyMode = 'clock' | 'wallpaper' | 'ambient';
+
+export type StandbyClockStyle = 'minimal' | 'flip' | 'analog';
+
+export type StandbyAmbientPreset = 'warm' | 'cyber' | 'night_red' | 'rainbow' | 'custom';
+
+export type StandbyAmbientEffect = 'solid' | 'breathe' | 'cycle';
+
+export type StandbyActionType =
+  | 'refresh'
+  | 'update_config'
+  | 'set_mode'
+  | 'set_ambient'
+  | 'trigger_alert_pulse'
+  | 'clear_alert_pulse'
+  | 'report_telemetry'
+  | 'wake';
+
+export interface StandbyConfig {
+  mode: StandbyMode;
+  clockStyle: StandbyClockStyle;
+  wallpaperUrl: string;
+  ambientPreset: StandbyAmbientPreset;
+  ambientColor: string;
+  ambientEffect: StandbyAmbientEffect;
+  brightness: number;
+  nightModeEnabled: boolean;
+  nightStart: string;
+  nightEnd: string;
+  nightBrightness: number;
+  pixelShiftEnabled: boolean;
+  autoOffMinutes: number;
+  reactToDeckAlerts: boolean;
+  batteryAlertPercent: number;
+  cameraEnabled: boolean;
+}
+
+export interface StandbyTelemetry {
+  deviceId: string;
+  deviceName: string;
+  batteryPercent: number | null;
+  charging: boolean;
+  temperatureC: number | null;
+  lastSeenAt: number;
+}
+
+export interface StandbyAlertPulse {
+  color: string;
+  label: string;
+  expiresAt: number;
+}
+
+export interface StandbyState {
+  config: StandbyConfig;
+  telemetry: StandbyTelemetry | null;
+  activeAlertPulse: StandbyAlertPulse | null;
+  batteryWarning: string;
+  wakeNonce: number;
+  updatedAt: number;
+}
+
+export const STANDBY_AMBIENT_PRESETS: Record<
+  Exclude<StandbyAmbientPreset, 'custom'>,
+  { label: string; color: string; effect: StandbyAmbientEffect }
+> = {
+  warm: { label: 'Cálida', color: '#ff9e44', effect: 'solid' },
+  cyber: { label: 'Cyber', color: '#06b6d4', effect: 'breathe' },
+  night_red: { label: 'Roja noche', color: '#dc2626', effect: 'solid' },
+  rainbow: { label: 'Arcoíris suave', color: '#8b5cf6', effect: 'cycle' },
+};
+
+export const INITIAL_STANDBY_CONFIG: StandbyConfig = {
+  mode: 'clock',
+  clockStyle: 'minimal',
+  wallpaperUrl: '',
+  ambientPreset: 'warm',
+  ambientColor: '#ff9e44',
+  ambientEffect: 'solid',
+  brightness: 60,
+  nightModeEnabled: true,
+  nightStart: '23:00',
+  nightEnd: '07:00',
+  nightBrightness: 15,
+  pixelShiftEnabled: true,
+  autoOffMinutes: 0,
+  reactToDeckAlerts: true,
+  batteryAlertPercent: 80,
+  cameraEnabled: false,
+};
+
+export const INITIAL_STANDBY_STATE: StandbyState = {
+  config: { ...INITIAL_STANDBY_CONFIG },
+  telemetry: null,
+  activeAlertPulse: null,
+  batteryWarning: '',
+  wakeNonce: 0,
+  updatedAt: 0,
+};
