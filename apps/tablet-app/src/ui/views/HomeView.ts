@@ -46,7 +46,22 @@ export function renderHomeView(container: HTMLElement, store: AppStore): void {
   removeAllGhosts();
 
   const state = store.getState();
-  const orderedModules = store.getOrderedModules();
+  const rawModules = store.getOrderedModules();
+  const hasSteam = rawModules.some((m) => m.id === 'steam');
+  const hasRecomp = rawModules.some((m) => m.id === 'recomp');
+  const orderedModules = rawModules
+    .filter((m) => !(hasSteam && hasRecomp && m.id === 'recomp'))
+    .map((m) => {
+      if ((m.id === 'steam' || m.id === 'recomp') && (hasSteam || hasRecomp)) {
+        return {
+          ...m,
+          name: 'Juegos',
+          subtitle: hasSteam && hasRecomp ? 'Steam, Recomp y más' : m.name,
+          accentColor: '#3b82f6',
+        };
+      }
+      return m;
+    });
   const activeProf = store.getActiveProfile();
 
   // Build render signature so background telemetry ticks don't destroy scroll momentum
@@ -68,14 +83,13 @@ export function renderHomeView(container: HTMLElement, store: AppStore): void {
       const yt = state.moduleStates.youtube as YouTubeState | undefined;
       if (yt?.playing) badge = `<div class="live-chip playing">▶ ${escapeHtml(yt.title)}</div>`;
       else if (yt?.tabOpen) badge = `<div class="live-chip">Pestaña abierta</div>`;
-    } else if (mod.id === 'steam') {
+    } else if (mod.id === 'steam' || mod.id === 'recomp') {
       const st = state.moduleStates.steam as SteamState | undefined;
-      if (st?.runningGames?.length) badge = `<div class="live-chip playing">🎮 ${escapeHtml(st.runningGames[0].name)}</div>`;
-      else if (st?.steamRunning) badge = `<div class="live-chip">Steam activo • ${st.games.length} juegos</div>`;
-    } else if (mod.id === 'recomp') {
       const rc = state.moduleStates.recomp as RecompState | undefined;
-      if (rc?.runningGames?.length) badge = `<div class="live-chip playing">🎮 ${escapeHtml(rc.runningGames[0].name)}</div>`;
-      else if (rc?.installedGames?.length) badge = `<div class="live-chip">${rc.installedGames.length} instalados • ${rc.profile?.username || 'Local'}</div>`;
+      if (st?.runningGames?.length) badge = `<div class="live-chip playing">🎮 ${escapeHtml(st.runningGames[0].name)}</div>`;
+      else if (rc?.runningGames?.length) badge = `<div class="live-chip playing">🎮 ${escapeHtml(rc.runningGames[0].name)}</div>`;
+      else if (st?.steamRunning) badge = `<div class="live-chip">Steam activo • ${st.games.length} juegos</div>`;
+      else if (rc?.installedGames?.length) badge = `<div class="live-chip">${rc.installedGames.length} juegos Recomp</div>`;
     } else if (mod.id === 'system') {
       const sys = state.moduleStates.system as SystemState | undefined;
       if (sys?.metrics?.gpuTempC != null) badge = `<div class="live-chip">GPU ${sys.metrics.gpuTempC}°C • CPU ${sys.metrics.cpuPercent}%</div>`;
@@ -268,19 +282,17 @@ export function renderHomeView(container: HTMLElement, store: AppStore): void {
       } else if (yt?.tabOpen) {
         liveBadge = `<div class="live-chip">Pestaña abierta</div>`;
       }
-    } else if (mod.id === 'steam') {
+    } else if (mod.id === 'steam' || mod.id === 'recomp') {
       const st = state.moduleStates.steam as SteamState | undefined;
+      const rc = state.moduleStates.recomp as RecompState | undefined;
       if (st?.runningGames?.length) {
         liveBadge = `<div class="live-chip playing">🎮 ${escapeHtml(st.runningGames[0].name)}</div>`;
+      } else if (rc?.runningGames?.length) {
+        liveBadge = `<div class="live-chip playing">🎮 ${escapeHtml(rc.runningGames[0].name)}</div>`;
       } else if (st?.steamRunning) {
         liveBadge = `<div class="live-chip">Steam activo • ${st.games.length} juegos</div>`;
-      }
-    } else if (mod.id === 'recomp') {
-      const rc = state.moduleStates.recomp as RecompState | undefined;
-      if (rc?.runningGames?.length) {
-        liveBadge = `<div class="live-chip playing">🎮 ${escapeHtml(rc.runningGames[0].name)}</div>`;
       } else if (rc?.installedGames?.length) {
-        liveBadge = `<div class="live-chip">${rc.installedGames.length} instalados • ${rc.profile?.username || 'Local'}</div>`;
+        liveBadge = `<div class="live-chip">${rc.installedGames.length} juegos Recomp</div>`;
       }
     } else if (mod.id === 'system') {
       const sys = state.moduleStates.system as SystemState | undefined;

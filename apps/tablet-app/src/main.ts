@@ -17,14 +17,21 @@ interface ShareViewLike extends ModuleViewController {
   uploadExternalFile(file: File): void;
 }
 
+interface GamesViewLike extends ModuleViewController {
+  setPreferredPlatform(platform: 'steam' | 'recomp'): void;
+}
+
 const VIEW_ALIASES: Record<string, string> = {
   antigravity: 'agents',
+  steam: 'games',
+  recomp: 'games',
 };
 
 const directShare = new DirectShareHubClient();
 
 const VIEW_LOADERS: Record<string, () => Promise<ModuleViewController>> = {
   youtube: async () => new (await import('./ui/views/modules/YouTubeView')).YouTubeViewController(),
+  games: async () => new (await import('./ui/views/modules/GamesView')).GamesViewController(),
   steam: async () => new (await import('./ui/views/modules/SteamView')).SteamViewController(),
   recomp: async () => new (await import('./ui/views/modules/RecompView')).RecompViewController(),
   system: async () => new (await import('./ui/views/modules/SystemView')).SystemViewController(),
@@ -528,6 +535,10 @@ function render(): void {
     .then((view) => {
       if (reqId !== mountRequestId) return;
       if (resolveViewId(store.getState().activeView) !== nextView) return;
+      const rawView = store.getState().activeView;
+      if (nextView === 'games' && (rawView === 'steam' || rawView === 'recomp')) {
+        (view as GamesViewLike).setPreferredPlatform(rawView);
+      }
       mountedView = nextView;
       view.mount(mainContent, store);
     })
