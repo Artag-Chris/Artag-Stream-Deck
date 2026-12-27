@@ -32,9 +32,12 @@ Luego agregar el proveedor `openrouter` a `C:\Users\scris\.config\opencode\openc
         "apiKey": "{env:OPENROUTER_API_KEY}"
       },
       "models": {
-        "deepseek/deepseek-chat-v3-0324:free": { "name": "DeepSeek V3 (Free)" },
-        "qwen/qwen3-coder:free": { "name": "Qwen3 Coder (Free)" },
-        "meta-llama/llama-3.3-70b-instruct:free": { "name": "Llama 3.3 70B (Free)" }
+        "z-ai/glm-5.3:free": { "name": "GLM 5.3 (Free)" },
+        "nvidia/nemotron-3-ultra-550b-a55b:free": { "name": "Nemotron 3 Ultra 550B (Free)" },
+        "nvidia/nemotron-3.5-lightning:free": { "name": "Nemotron 3.5 Lightning (Free)" },
+        "google/gemma-4-31b-it:free": { "name": "Gemma 4 31B (Free)" },
+        "google/gemma-4-26b-a4b-it:free": { "name": "Gemma 4 26B A4B (Free)" },
+        "prime-intellect/intellect-4:free": { "name": "INTELLECT-4 (Free)" }
       }
     }
   }
