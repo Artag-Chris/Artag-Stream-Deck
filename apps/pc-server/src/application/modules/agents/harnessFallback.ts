@@ -41,16 +41,24 @@ export function pickNextFallbackTarget(
 
 /**
  * Picks the next free model from a harness's live model catalog:
- * OpenRouter `:free` models first, then local Ollama models as unlimited fallback.
+ * OpenRouter `:free` / `openrouter/free` models first, then OpenCode `-free` models,
+ * then local Ollama models as unlimited fallback.
  */
 export function pickNextFreeModel(
   models: AgentModelOption[],
   attemptedIds: Set<string>
 ): AgentModelOption | null {
   const openRouterFree = models.filter(
-    (m) => !attemptedIds.has(m.id) && /:free$/i.test(m.modelId || m.id)
+    (m) =>
+      !attemptedIds.has(m.id) &&
+      (/:free$/i.test(m.modelId || m.id) || /\/free$/i.test(m.modelId || m.id))
   );
   if (openRouterFree.length > 0) return openRouterFree[0];
+
+  const openCodeFree = models.filter(
+    (m) => !attemptedIds.has(m.id) && /-free$/i.test(m.modelId || m.id)
+  );
+  if (openCodeFree.length > 0) return openCodeFree[0];
 
   const ollamaLocal = models.filter(
     (m) =>

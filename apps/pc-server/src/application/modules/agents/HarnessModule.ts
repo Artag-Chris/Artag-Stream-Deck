@@ -634,6 +634,21 @@ export class HarnessModule implements DeckModulePort {
       return { ok: false, error: `${adapter.name} está desactivado en configuración` };
     }
 
+    const currentSelected = typeof snap.values.model === 'string' ? snap.values.model.trim() : '';
+    if (!currentSelected && typeof adapter.setModel === 'function' && runtime.models.length > 0) {
+      const autoModel = pickNextFreeModel(runtime.models, new Set());
+      if (autoModel) {
+        try {
+          await adapter.setModel(autoModel.id);
+          this.config?.update(adapter.id, { model: autoModel.id });
+          snap.values.model = autoModel.id;
+          this.publish(true);
+        } catch {
+          // proceed without blocking send
+        }
+      }
+    }
+
     const res = await enqueuePromptDelivery({
       runtime,
       prompt,
