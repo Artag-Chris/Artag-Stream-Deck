@@ -7,15 +7,19 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.os.Build;
 import android.os.Bundle;
+import android.speech.RecognizerIntent;
 import android.webkit.JavascriptInterface;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowCompat;
 import com.getcapacitor.BridgeActivity;
+import java.util.ArrayList;
 import java.util.List;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
     private static final int REQ_POST_NOTIF = 4201;
+    private static final int REQ_VOICE_INPUT = 4202;
 
     private ShareBridge shareBridge;
     private BluetoothBridge bluetoothBridge;
@@ -61,6 +65,32 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_VOICE_INPUT && getBridge() != null && getBridge().getWebView() != null) {
+            String spoken = "";
+            String err = "";
+            if (resultCode == RESULT_OK && data != null) {
+                ArrayList<String> results = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if (results != null && !results.isEmpty() && results.get(0) != null) {
+                    spoken = results.get(0).trim();
+                }
+            } else if (resultCode != RESULT_CANCELED) {
+                err = "No se pudo reconocer voz";
+            }
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("text", spoken);
+                payload.put("error", err);
+                final String js = "window.dispatchEvent(new CustomEvent('artag-voice-result',{detail:" + payload.toString() + "}));";
+                getBridge().getWebView().post(() -> getBridge().getWebView().evaluateJavascript(js, null));
+            } catch (Exception ignored) {
+                // ignore json serialization error
+            }
+        }
+    }
+
     private class NativeBridge {
         @JavascriptInterface
         public void requestNotificationPermission() {
@@ -79,6 +109,20 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void notifyTaskDone(String title, String body) {
             DeckAlertService.showTaskNotification(MainActivity.this, title, body);
+        }
+
+        @JavascriptInterface
+        public boolean startVoiceRecognition() {
+            try {
+                Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-CO");
+                intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Habla tu prompt para el agente...");
+                runOnUiThread(() -> startActivityForResult(intent, REQ_VOICE_INPUT));
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
         }
 
         @JavascriptInterface
