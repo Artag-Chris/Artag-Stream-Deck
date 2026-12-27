@@ -79,6 +79,7 @@ export class HarnessModule implements DeckModulePort {
       'dismiss_pending_prompt',
       'interrupt',
       'force_send',
+      'close_harness',
       'set_model',
       'set_agent',
       'get_harness_config',
@@ -485,6 +486,8 @@ export class HarnessModule implements DeckModulePort {
         return this.actionSetAgent(payload);
       case 'interrupt':
         return this.actionInterrupt(payload);
+      case 'close_harness':
+        return this.actionCloseHarness(payload);
       case 'force_send': {
         const runtime = this.resolveRuntime(payload);
         if (!runtime) return { ok: false, error: 'Harness no encontrado' };
@@ -1039,6 +1042,49 @@ export class HarnessModule implements DeckModulePort {
           ? `Agente aplicado en ${adapter.name}`
           : `Agente predeterminado actualizado en ${adapter.name}`,
     };
+  }
+
+  private async actionCloseHarness(payload: Record<string, unknown>): Promise<ActionResult> {
+    const runtime = this.resolveRuntime(payload);
+    if (!runtime) return { ok: false, error: 'Harness no encontrado' };
+    const adapter = runtime.adapter;
+    try {
+      adapter.dispose?.();
+    } catch {
+      // ignore dispose errors
+    }
+
+    const hints = adapter.getFocusHints?.();
+    const procs = (hints?.processes || [])
+      .map((p) => p.replace(/\.exe$/i, '').trim())
+      .filter((p) => /^[a-zA-Z0-9._-]+$/.test(p));
+
+    if (procs.length === 0) {
+      runtime.available = false;
+      runtime.mode = 'offline';
+      runtime.detail = 'Sesión detenida';
+      runtime.updatedAt = Date.now();
+      this.publish(true);
+      return { ok: true, message: `${adapter.name} detenido` };
+    }
+
+    if (process.platform === 'win32') {
+      const { execFile } = await import('child_process');
+      for (const proc of procs) {
+        await new Promise<void>((resolve) => {
+          execFile('taskkill', ['/IM', `${proc}.exe`, '/T', '/F'], { windowsHide: true }, () =>
+            resolve()
+          );
+        });
+      }
+    }
+
+    runtime.available = false;
+    runtime.mode = 'offline';
+    runtime.detail = 'Cerrado remotamente';
+    runtime.updatedAt = Date.now();
+    this.publish(true);
+    return { ok: true, message: `${adapter.name} cerrado en el PC` };
   }
 
   private async actionInterrupt(payload: Record<string, unknown>): Promise<ActionResult> {

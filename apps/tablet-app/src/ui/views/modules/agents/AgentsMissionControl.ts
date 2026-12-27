@@ -79,6 +79,7 @@ export class AgentsMissionControl {
             <div class="ag-mc-actions">
               <button type="button" class="modal-btn primary" data-mc-open="${escapeHtml(h.id)}">Abrir</button>
               <button type="button" class="modal-btn" data-mc-config="${escapeHtml(h.id)}">Configurar</button>
+              <button type="button" class="modal-btn danger-btn" data-mc-close="${escapeHtml(h.id)}" data-mc-name="${escapeHtml(h.name)}">Cerrar</button>
             </div>
           </div>
         `;
@@ -175,6 +176,15 @@ export class AgentsMissionControl {
         const id = btn.dataset.mcConfig || '';
         this.close(backdrop);
         cb.onConfigureHarness(id);
+      });
+    });
+    backdrop.querySelectorAll<HTMLButtonElement>('[data-mc-close]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.mcClose || '';
+        const name = btn.dataset.mcName || id;
+        if (id && confirm(`¿Cerrar ${name} en el PC?`)) {
+          void store.triggerAction('agents', 'close_harness', { harnessId: id });
+        }
       });
     });
     backdrop.querySelectorAll<HTMLButtonElement>('[data-mc-del-q]').forEach((btn) => {
