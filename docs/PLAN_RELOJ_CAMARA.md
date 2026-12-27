@@ -29,15 +29,19 @@ Darle segunda vida a un celular Android viejo/dedicado usándolo como **reloj de
 
 ## Fases de implementación
 
-### Fase 1 — MVP Reloj StandBy y Configuración Remota
-**Archivos propuestos:**
-- `packages/contracts/src/modules/standby.ts` (tipos: `StandbyTheme`, `StandbyWallpaper`, `StandbyDeviceConfig`, `StandbyState`, acciones)
-- `apps/pc-server/src/application/modules/standby/StandbyModule.ts`
-- `apps/pc-server/src/infrastructure/adapters/out/standby/LocalStandbyConfigAdapter.ts` (reutilizar `secureFile.ts`)
-- `apps/pc-server/src/bootstrap.ts` + `authPolicy.ts` (registrar módulo y roles)
-- `apps/tablet-app/src/ui/views/modules/StandbyView.ts` (panel de control + acceso a "Usar este equipo como reloj")
-- `apps/tablet-app/src/ui/views/modules/StandbyClockScreen.ts` (vista fullscreen kiosco)
-- `apps/tablet-app/src/ui/styles/standby.css` (CSS responsive con `dvh`, `dvw`, `clamp()`)
+### Fase 1 — MVP Reloj StandBy y Configuración Remota — ✅ Base implementada (`f199eb7`)
+**Ya creado y compilado (95/95 tests OK, pendiente de prueba física con celular dedicado):**
+- `packages/contracts/src/modules/standby.ts` (`clock`/`wallpaper`/`ambient`, `minimal`/`flip`/`analog`, presets RGB, brillo, modo noche, *pixel shift*, alerta batería 80%, telemetría)
+- `apps/pc-server/src/domain/ports/out/StandbyConfigPort.ts`
+- `apps/pc-server/src/infrastructure/adapters/out/standby/LocalStandbyConfigAdapter.ts` (persiste en `%APPDATA%\ArtagStreamDeck\standby.json` con `secureFile.ts`)
+- `apps/pc-server/src/application/modules/standby/StandbyModule.ts` (sincronización remota en vivo por WebSocket, alertas automáticas ≥ 80% cargando y ≥ 42 °C)
+- `apps/pc-server/src/bootstrap.ts` + `authPolicy.ts` (`refresh` para `viewer`, cambios para `control`)
+- `apps/tablet-app/src/ui/views/modules/StandbyView.ts` + `StandbyClockScreen.ts` + `apps/tablet-app/src/ui/styles/standby.css` (modo kiosco fullscreen, doble toque para salir, pulsos de alerta de prueba)
+- `apps/pc-server/tests/standby-module.test.ts`
+
+**Pendiente dentro de Fase 1:**
+- Conectar `StandbyModule.trigger_alert_pulse` automáticamente a eventos de `agents`, `cameras`, `obs` y `steam` (en `bootstrap.ts`).
+- Prueba física de luz RGB / wallpaper remoto entre dos dispositivos reales.
 
 **Funcionalidades:**
 - Estilos de reloj: minimalista digital, *Flip*, analógico simple y modo compacto con clima/batería/CPU del PC opcional.
