@@ -1354,3 +1354,44 @@
   transform: scale(0.96);
 }
 
+.ag-quick-prompts {
+  padding: 0.25rem 0 0.35rem;
+  min-width: 0;
+}
+
+.ag-quick-chips {
+  display: flex;
+  gap: 0.4rem;
+  overflow-x: auto;
+  padding-bottom: 0.15rem;
+  scrollbar-width: none;
+}
+
+.ag-quick-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.ag-quick-chip {
+  flex: 0 0 auto;
+  padding: 0.34rem 0.72rem;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.72);
+  color: #e2e8f0;
+  font-size: clamp(0.72rem, 1.5dvw, 0.8rem);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ag-quick-chip:active {
+  transform: scale(0.95);
+  background: rgba(99, 102, 241, 0.28);
+}
+
+.ag-quick-chip.ag-quick-add {
+  border-style: dashed;
+  border-color: rgba(99, 102, 241, 0.55);
+  color: #c7d2fe;
+}
+

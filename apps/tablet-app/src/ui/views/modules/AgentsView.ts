@@ -10,6 +10,7 @@ import { ICONS } from '../../icons';
 import '../../styles/agents.css';
 import { AgentsConfigModal } from './agents/AgentsConfigModal';
 import { buildAgentPendingCard, renderAgentMessages } from './agents/AgentsPendingCard';
+import { mountAgentsQuickPrompts } from './agents/AgentsQuickPrompts';
 import { renderAgentsSelectorModal } from './agents/AgentsSelectorModal';
 import {
   escapeHtml,
@@ -144,6 +145,7 @@ export class AgentsViewController {
             <div class="ag-messages-scroll" id="agMessagesScroll"></div>
             <div class="ag-echo-pill" id="agEchoPill" style="display:none;"></div>
             <div class="ag-inline-pending" id="agInlinePending" style="display:none;"></div>
+            <div class="ag-quick-prompts" id="agQuickPrompts"></div>
 
             <form class="ag-reply-bar" id="agReplyForm">
               <textarea
@@ -286,6 +288,10 @@ export class AgentsViewController {
 
     const replyForm = container.querySelector<HTMLFormElement>('#agReplyForm');
     const promptInput = container.querySelector<HTMLTextAreaElement>('#agPromptInput');
+    const quickPromptsEl = container.querySelector<HTMLElement>('#agQuickPrompts');
+    if (quickPromptsEl) {
+      mountAgentsQuickPrompts(quickPromptsEl, promptInput);
+    }
 
     const showEcho = (label: string, prompt: string) => {
       const echo = container.querySelector<HTMLElement>('#agEchoPill');

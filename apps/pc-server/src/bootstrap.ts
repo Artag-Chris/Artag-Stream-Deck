@@ -179,7 +179,35 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
         new SocialHarnessClient(personalStore)
       )
     );
-    modules.push(new StandbyModule(new LocalStandbyConfigAdapter()));
+    const standbyModule = new StandbyModule(new LocalStandbyConfigAdapter());
+    modules.push(standbyModule);
+
+    // Bridge agent notifications/pending prompts to StandBy ambient alert pulse
+    let lastNotifId = agentsModule.getState().notifications[0]?.id || '';
+    let lastPendingCount = agentsModule.getState().pendingRequests.length;
+    agentsModule.subscribe((rawState) => {
+      const ag = rawState as ReturnType<HarnessModule['getState']>;
+      const notif = ag.notifications[0];
+      if (notif && notif.id !== lastNotifId) {
+        lastNotifId = notif.id;
+        const isFail = notif.outcome === 'failed';
+        void standbyModule.executeAction('trigger_alert_pulse', {
+          color: isFail ? '#ef4444' : '#22c55e',
+          label: `${notif.harnessName || 'Agente'}: ${notif.title}`.slice(0, 60),
+          durationMs: 7000,
+        });
+      }
+      const pendingCount = ag.pendingRequests.length;
+      if (pendingCount > lastPendingCount) {
+        const latest = ag.pendingRequests[0];
+        void standbyModule.executeAction('trigger_alert_pulse', {
+          color: '#eab308',
+          label: `${latest?.harnessName || 'Agente'}: espera aprobación`.slice(0, 60),
+          durationMs: 10000,
+        });
+      }
+      lastPendingCount = pendingCount;
+    });
   }
 
   // Application Orchestrator
