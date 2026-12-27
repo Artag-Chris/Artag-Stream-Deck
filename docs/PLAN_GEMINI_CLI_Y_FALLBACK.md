@@ -1,7 +1,7 @@
 # Plan: OpenRouter Free + Gemini CLI + Auto-Fallback de Límites
 
 ## Estado actual detectado (2026-12-27)
-- **OpenCode (`opencode.ps1`)**: instalado. En `C:\Users\scris\.config\opencode\opencode.jsonc` hoy solo está configurado **Ollama (`qwen3.6`)** en `http://localhost:11434/v1`.
+- **OpenCode (`opencode.ps1`)**: instalado. En `C:\Users\scris\.config\opencode\opencode.jsonc` está configurado **OpenRouter (Free)** con 6 modelos `:free` reales (sin Ollama local).
 - **Gemini CLI (`gemini`)**: aún **no instalado** en el PC.
 - **Mission Control**: ya es 100% agnóstico de harness — cualquier adaptador nuevo registrado en `HarnessModule` aparece solo.
 
@@ -18,12 +18,6 @@ Luego agregar el proveedor `openrouter` a `C:\Users\scris\.config\opencode\openc
 {
   "$schema": "https://opencode.ai/config.json",
   "provider": {
-    "ollama": {
-      "npm": "@ai-sdk/openai-compatible",
-      "name": "Ollama",
-      "options": { "baseURL": "http://localhost:11434/v1" },
-      "models": { "qwen3.6": { "name": "qwen3.6" } }
-    },
     "openrouter": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "OpenRouter (Free)",
@@ -69,8 +63,7 @@ Objetivo: que si un harness/modelo responde error de cuota o *rate limit*, el si
 ### Cadena sugerida de fallback (configurable)
 1. Harness/modelo principal (ej. **Antigravity** o **OpenCode** con modelo principal)
 2. **Gemini CLI** (free tier de Google)
-3. **OpenCode → OpenRouter `:free`**
-4. **OpenCode → Ollama local (`qwen3.6`)** (ilimitado, 100% offline)
+3. **OpenCode → OpenRouter `:free`** (rotación entre los 6 modelos `:free` activos)
 
 ### Base ya implementada en el repo
 - `apps/pc-server/src/application/modules/agents/harnessFallback.ts`:
