@@ -1,5 +1,6 @@
 import path from 'path';
 import type { DeckModulePort } from './domain/ports/out/DeckModulePort.js';
+import type { AgentHarnessPort } from './domain/ports/out/AgentHarnessPort.js';
 import { DeckOrchestratorService } from './application/services/DeckOrchestratorService.js';
 import { YouTubeModule } from './application/modules/youtube/YouTubeModule.js';
 import { SteamModule } from './application/modules/steam/SteamModule.js';
@@ -148,9 +149,17 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
   modules.push(systemModule);
 
   if (!bootMode) {
+    const enabledAdapters: AgentHarnessPort[] = [antigravityAdapter, openCodeAdapter];
+    if (
+      process.env.ARTAG_ENABLE_GEMINI_CLI === '1' ||
+      process.env.GEMINI_API_KEY ||
+      process.env.GOOGLE_CLOUD_PROJECT
+    ) {
+      enabledAdapters.push(geminiCliAdapter);
+    }
     agentsModule = new HarnessModule(
       windowControl,
-      [antigravityAdapter, openCodeAdapter, geminiCliAdapter],
+      enabledAdapters,
       harnessConfig,
       agentAnnotations
     );

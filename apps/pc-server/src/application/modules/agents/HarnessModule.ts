@@ -58,7 +58,7 @@ export class HarnessModule implements DeckModulePort {
   readonly descriptor: ModuleDescriptor = {
     id: 'agents',
     name: 'Agentes IA',
-    subtitle: 'Antigravity, OpenCode y Gemini CLI: chat, permisos y alertas',
+    subtitle: 'Antigravity y OpenCode: chat, permisos y alertas',
     icon: 'agents',
     accentColor: '#38bdf8',
     category: 'ai',
