@@ -1395,6 +1395,26 @@
   color: #c7d2fe;
 }
 
+.ag-composer-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.ag-composer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  padding-bottom: 0.3rem;
+}
+
+.ag-tool-chip.listening {
+  background: rgba(239, 68, 68, 0.28);
+  border-color: rgba(239, 68, 68, 0.75);
+  color: #fecaca;
+}
+
 .ag-mc-modal {
   max-width: min(860px, 94dvw);
   max-height: 86dvh;

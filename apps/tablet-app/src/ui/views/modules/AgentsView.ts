@@ -13,6 +13,7 @@ import { AgentsMissionControl } from './agents/AgentsMissionControl';
 import { buildAgentPendingCard, renderAgentMessages } from './agents/AgentsPendingCard';
 import { mountAgentsQuickPrompts } from './agents/AgentsQuickPrompts';
 import { renderAgentsSelectorModal } from './agents/AgentsSelectorModal';
+import { attachVoiceDictation } from './agents/AgentsVoiceDictation';
 import {
   escapeHtml,
   formatRelativeTime,
@@ -36,6 +37,7 @@ export class AgentsViewController {
   private selectorOpen = true;
   private readonly configModal = new AgentsConfigModal();
   private readonly missionControl = new AgentsMissionControl();
+  private voiceCleanup: (() => void) | null = null;
 
   mount(container: HTMLElement, store: AppStore): void {
     this.activeTab = 'all';
@@ -150,7 +152,14 @@ export class AgentsViewController {
             <div class="ag-messages-scroll" id="agMessagesScroll"></div>
             <div class="ag-echo-pill" id="agEchoPill" style="display:none;"></div>
             <div class="ag-inline-pending" id="agInlinePending" style="display:none;"></div>
-            <div class="ag-quick-prompts" id="agQuickPrompts"></div>
+            <div class="ag-composer-tools">
+              <div class="ag-quick-prompts" id="agQuickPrompts"></div>
+              <div class="ag-composer-actions">
+                <button type="button" class="ag-quick-chip ag-tool-chip" id="agVoiceBtn" title="Dictar prompt por voz">🎤 Voz</button>
+                <button type="button" class="ag-quick-chip ag-tool-chip" id="agCopyLastBtn" title="Copiar última respuesta del agente">Copiar últ.</button>
+                <button type="button" class="ag-quick-chip ag-tool-chip" id="agShareLastBtn" title="Enviar última respuesta a Share Hub">→ Share</button>
+              </div>
+            </div>
 
             <form class="ag-reply-bar" id="agReplyForm">
               <textarea
@@ -317,6 +326,39 @@ export class AgentsViewController {
     if (quickPromptsEl) {
       mountAgentsQuickPrompts(quickPromptsEl, promptInput);
     }
+    this.voiceCleanup?.();
+    this.voiceCleanup = attachVoiceDictation(
+      container.querySelector<HTMLButtonElement>('#agVoiceBtn'),
+      promptInput,
+      store
+    );
+    const getLastAssistantText = (): string => {
+      const msgs = store.getAgentsState().selectedMessages;
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        if (msgs[i].role === 'assistant' && msgs[i].text.trim()) return msgs[i].text.trim();
+      }
+      return '';
+    };
+    container.querySelector('#agCopyLastBtn')?.addEventListener('click', () => {
+      const text = getLastAssistantText();
+      if (!text) {
+        store.showToast('No hay respuesta del agente para copiar', true);
+        return;
+      }
+      void navigator.clipboard?.writeText(text);
+      store.showToast('Última respuesta copiada');
+    });
+    container.querySelector('#agShareLastBtn')?.addEventListener('click', () => {
+      const text = getLastAssistantText();
+      if (!text) {
+        store.showToast('No hay respuesta del agente para compartir', true);
+        return;
+      }
+      void store.triggerAction('share', 'send_text', {
+        title: 'Respuesta de Agente',
+        text,
+      });
+    });
 
     const showEcho = (label: string, prompt: string) => {
       const echo = container.querySelector<HTMLElement>('#agEchoPill');
