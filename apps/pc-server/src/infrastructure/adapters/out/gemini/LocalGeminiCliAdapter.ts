@@ -44,12 +44,13 @@ function defaultRunner(
 ): Promise<{ ok: boolean; output: string; error?: string }> {
   return new Promise((resolve) => {
     const bin = resolveGeminiBin();
-    const args = ['-p', prompt];
+    const args = ['--skip-trust', '-p', prompt];
     if (opts.model) args.push('-m', opts.model);
 
     const isCmd = process.platform === 'win32' && /\.cmd$/i.test(bin);
     const child = spawn(bin, args, {
       cwd: opts.cwd || process.cwd(),
+      env: { ...process.env, GEMINI_CLI_TRUST_WORKSPACE: 'true' },
       shell: isCmd,
       windowsHide: true,
     });
