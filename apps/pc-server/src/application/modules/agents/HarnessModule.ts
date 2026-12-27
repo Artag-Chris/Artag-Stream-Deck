@@ -45,7 +45,11 @@ import {
   type HarnessModuleOptions,
   type HarnessRuntime,
 } from './harnessUtils.js';
-import { isQuotaOrRateLimitError, pickNextFreeModel } from './harnessFallback.js';
+import {
+  isQuotaOrRateLimitError,
+  pickNextFallbackHarness,
+  pickNextFreeModel,
+} from './harnessFallback.js';
 import { enqueuePromptDelivery } from './promptQueue.js';
 
 export type { HarnessModuleOptions };
@@ -54,7 +58,7 @@ export class HarnessModule implements DeckModulePort {
   readonly descriptor: ModuleDescriptor = {
     id: 'agents',
     name: 'Agentes IA',
-    subtitle: 'Antigravity y OpenCode: chat, permisos y alertas',
+    subtitle: 'Antigravity, OpenCode y Gemini CLI: chat, permisos y alertas',
     icon: 'agents',
     accentColor: '#38bdf8',
     category: 'ai',
@@ -679,7 +683,80 @@ export class HarnessModule implements DeckModulePort {
         }
       }
     }
+    if (!res.ok && isQuotaOrRateLimitError(res.error || '')) {
+      const cross = await this.tryCrossHarnessFailover(runtime, prompt, res.error || '');
+      if (cross) return cross;
+    }
     return res;
+  }
+
+  private async tryCrossHarnessFailover(
+    failedRuntime: HarnessRuntime,
+    prompt: string,
+    originalError: string,
+    title?: string
+  ): Promise<ActionResult | null> {
+    if (!isQuotaOrRateLimitError(originalError)) return null;
+    const attempted = new Set<string>([failedRuntime.adapter.id]);
+
+    for (let i = 0; i < this.runtimes.size; i++) {
+      const candidates = Array.from(this.runtimes.values()).map((r) => {
+        const snap = safeConfigSnapshot(this.config, r.adapter.id);
+        return {
+          id: r.adapter.id,
+          name: r.adapter.name,
+          enabled: snap.values.enabled !== false,
+          available: r.available,
+        };
+      });
+      const next = pickNextFallbackHarness(candidates, attempted);
+      if (!next) return null;
+      attempted.add(next.id);
+
+      const targetRuntime = this.runtimes.get(next.id);
+      if (!targetRuntime) continue;
+
+      try {
+        const created = await targetRuntime.adapter.createConversation({ prompt, title });
+        if (!created || !created.id) continue;
+        const conversation = mergeConversationAnnotations(this.annotations, targetRuntime.adapter.id, {
+          ...created,
+          harnessId: targetRuntime.adapter.id,
+          title:
+            created.title?.trim() ||
+            title ||
+            prompt.replace(/\s+/g, ' ').trim().slice(0, 60),
+          tags: Array.isArray(created.tags) ? [...created.tags] : [],
+        });
+        targetRuntime.previousRunStates.set(conversation.id, 'running');
+        targetRuntime.optimisticRunningAt.set(conversation.id, Date.now());
+        targetRuntime.conversations = [
+          conversation,
+          ...targetRuntime.conversations.filter((c) => c.id !== conversation.id),
+        ];
+        targetRuntime.selectedConversationId = conversation.id;
+        targetRuntime.selectedMessages = [];
+        targetRuntime.selectedMessagesFor = null;
+        targetRuntime.updatedAt = Date.now();
+        this.activeHarnessId = targetRuntime.adapter.id;
+        this.publish(true);
+        this.quickPoll(targetRuntime, 900);
+        return {
+          ok: true,
+          message: `Límite en ${failedRuntime.adapter.name} — saltado automáticamente a ${targetRuntime.adapter.name}`,
+          data: { conversation, failoverFrom: failedRuntime.adapter.id, failoverTo: targetRuntime.adapter.id },
+        };
+      } catch (err) {
+        const msg = errorMessage(err, '');
+        if (!isQuotaOrRateLimitError(msg)) {
+          return {
+            ok: false,
+            error: `Failover a ${targetRuntime.adapter.name} falló: ${msg}`,
+          };
+        }
+      }
+    }
+    return null;
   }
 
   private async actionCreatePrompt(payload: Record<string, unknown>): Promise<ActionResult> {
@@ -783,6 +860,10 @@ export class HarnessModule implements DeckModulePort {
             // fall through to original error
           }
         }
+      }
+      if (isQuotaOrRateLimitError(errMsg)) {
+        const cross = await this.tryCrossHarnessFailover(runtime, prompt, errMsg, title);
+        if (cross) return cross;
       }
       return {
         ok: false,

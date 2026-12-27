@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   fallbackTargetKey,
   isQuotaOrRateLimitError,
+  pickNextFallbackHarness,
   pickNextFallbackTarget,
   pickNextFreeModel,
   type FallbackTarget,
@@ -63,4 +64,24 @@ test('pickNextFreeModel prefers OpenRouter :free models and falls back to Ollama
 
   attempted.add(third!.id);
   assert.equal(pickNextFreeModel(models, attempted), null);
+});
+
+test('pickNextFallbackHarness prefers gemini-cli, then opencode, then antigravity', () => {
+  const candidates = [
+    { id: 'antigravity', name: 'Antigravity', enabled: true, available: true },
+    { id: 'opencode', name: 'OpenCode', enabled: true, available: true },
+    { id: 'gemini-cli', name: 'Gemini CLI', enabled: true, available: true },
+    { id: 'disabled-h', name: 'Disabled', enabled: false, available: true },
+  ];
+
+  const attempted = new Set<string>(['antigravity']);
+  const first = pickNextFallbackHarness(candidates, attempted);
+  assert.equal(first?.id, 'gemini-cli');
+
+  attempted.add(first!.id);
+  const second = pickNextFallbackHarness(candidates, attempted);
+  assert.equal(second?.id, 'opencode');
+
+  attempted.add(second!.id);
+  assert.equal(pickNextFallbackHarness(candidates, attempted), null);
 });

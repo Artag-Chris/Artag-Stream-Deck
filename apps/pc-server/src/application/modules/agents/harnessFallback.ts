@@ -61,3 +61,34 @@ export function pickNextFreeModel(
 
   return null;
 }
+
+export interface CrossHarnessCandidate {
+  id: string;
+  name: string;
+  enabled: boolean;
+  available: boolean;
+}
+
+/**
+ * Picks the next enabled and available harness when the current one hits quota limits.
+ * Preference order: gemini-cli -> opencode -> antigravity -> any other registered harness.
+ */
+export function pickNextFallbackHarness(
+  candidates: CrossHarnessCandidate[],
+  attemptedHarnessIds: Set<string>
+): CrossHarnessCandidate | null {
+  const preferredOrder = ['gemini-cli', 'opencode', 'antigravity'];
+  const eligible = candidates.filter(
+    (c) => c.enabled && c.available && !attemptedHarnessIds.has(c.id)
+  );
+  if (eligible.length === 0) return null;
+
+  eligible.sort((a, b) => {
+    const ia = preferredOrder.indexOf(a.id);
+    const ib = preferredOrder.indexOf(b.id);
+    const ra = ia === -1 ? 999 : ia;
+    const rb = ib === -1 ? 999 : ib;
+    return ra - rb;
+  });
+  return eligible[0];
+}
