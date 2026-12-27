@@ -90,8 +90,12 @@ export async function fetchOpenCodeModels(
   return models;
 }
 
-export async function fetchOpenCodeAgents(api: ApiFn): Promise<string[]> {
-  const res = await api<{ data?: Raw[] } | Raw[]>('/api/agent');
+export async function fetchOpenCodeAgents(
+  api: ApiFn,
+  dialect: 'cli' | 'rune' | null = null
+): Promise<string[]> {
+  const endpoint = dialect === 'cli' ? '/agent' : '/api/agent';
+  const res = await api<{ data?: Raw[] } | Raw[]>(endpoint);
   const rawList: Raw[] = Array.isArray(res)
     ? res
     : Array.isArray((res as { data?: Raw[] })?.data)

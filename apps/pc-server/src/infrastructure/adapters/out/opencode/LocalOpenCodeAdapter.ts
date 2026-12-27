@@ -719,8 +719,9 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
     if (this.agentsCache && this.agentsCache.key === key && now - this.agentsCache.at < ttl) {
       return [...this.agentsCache.agents];
     }
-    const agents = await fetchOpenCodeAgents((pathname, init, timeoutMs) =>
-      this.api(pathname, init, timeoutMs)
+    const agents = await fetchOpenCodeAgents(
+      (pathname, init, timeoutMs) => this.api(pathname, init, timeoutMs),
+      this.dialect
     );
     this.agentsCache = { at: now, key, agents };
     return [...agents];
@@ -808,7 +809,8 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
     const directory = this.directory();
     if (directory) body.location = { directory };
 
-    const res = await this.api<{ data?: Raw }>('/api/session', {
+    const createEndpoint = this.dialect === 'cli' ? '/session' : '/api/session';
+    const res = await this.api<{ data?: Raw } & Raw>(createEndpoint, {
       method: 'POST',
       body: JSON.stringify(body),
     });
