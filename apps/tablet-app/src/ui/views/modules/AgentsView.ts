@@ -9,6 +9,7 @@ import type { AppStore } from '../../../application/AppStore';
 import { ICONS } from '../../icons';
 import '../../styles/agents.css';
 import { AgentsConfigModal } from './agents/AgentsConfigModal';
+import { AgentsMissionControl } from './agents/AgentsMissionControl';
 import { buildAgentPendingCard, renderAgentMessages } from './agents/AgentsPendingCard';
 import { mountAgentsQuickPrompts } from './agents/AgentsQuickPrompts';
 import { renderAgentsSelectorModal } from './agents/AgentsSelectorModal';
@@ -34,6 +35,7 @@ export class AgentsViewController {
   private sending = false;
   private selectorOpen = true;
   private readonly configModal = new AgentsConfigModal();
+  private readonly missionControl = new AgentsMissionControl();
 
   mount(container: HTMLElement, store: AppStore): void {
     this.activeTab = 'all';
@@ -65,6 +67,9 @@ export class AgentsViewController {
             <button class="chip-btn ag-notify-chip" id="agNotifyBtn" title="Ver notificaciones y harness">
               <span class="btn-svg">${ICONS.bell}</span>
               <span id="agNotifyCount">0</span>
+            </button>
+            <button class="chip-btn" id="agMissionBtn" title="Ver todos los harnesses en paralelo">
+              <span>Mission</span>
             </button>
             <button class="chip-btn" id="agSwitchBtn" title="Cambiar de agente / harness">
               <span class="btn-svg">${ICONS.agents}</span>
@@ -185,6 +190,7 @@ export class AgentsViewController {
       </div>
 
       <div class="modal-backdrop ag-config-backdrop" id="agConfigBackdrop"></div>
+      <div class="modal-backdrop ag-mc-backdrop" id="agMissionBackdrop"></div>
     `;
 
     this.root = container;
@@ -194,6 +200,25 @@ export class AgentsViewController {
 
   private bindEvents(container: HTMLElement, store: AppStore): void {
     container.querySelector('#agBackBtn')?.addEventListener('click', () => store.goHome());
+    const missionBackdrop = container.querySelector<HTMLElement>('#agMissionBackdrop');
+    const mcCallbacks = {
+      onOpenHarness: (harnessId: string) => {
+        this.selectorOpen = false;
+        this.closeSelector();
+        void store.triggerAction('agents', 'select_harness', { harnessId });
+      },
+      onConfigureHarness: (harnessId: string) => {
+        this.configModal.open(this.root, harnessId, store);
+      },
+      onClose: () => {},
+    };
+    container.querySelector('#agMissionBtn')?.addEventListener('click', () => {
+      this.missionControl.open(missionBackdrop, store, mcCallbacks);
+    });
+    missionBackdrop?.addEventListener('click', (e) => {
+      if (e.target === missionBackdrop) this.missionControl.close(missionBackdrop);
+    });
+
     container.querySelector('#agSwitchBtn')?.addEventListener('click', () => this.openSelector(store));
     container.querySelector('#agNotifyBtn')?.addEventListener('click', () => this.openSelector(store));
     container.querySelector('#agSelectorClose')?.addEventListener('click', () => this.closeSelector());
@@ -451,6 +476,17 @@ export class AgentsViewController {
     this.renderModels(harness);
     this.renderChat(ag, harness);
     this.renderPending(store, ag, harness);
+    this.missionControl.update(this.root.querySelector<HTMLElement>('#agMissionBackdrop'), store, {
+      onOpenHarness: (harnessId: string) => {
+        this.selectorOpen = false;
+        this.closeSelector();
+        void store.triggerAction('agents', 'select_harness', { harnessId });
+      },
+      onConfigureHarness: (harnessId: string) => {
+        this.configModal.open(this.root, harnessId, store);
+      },
+      onClose: () => {},
+    });
     this.configModal.sync(this.root, store);
   }
 

@@ -1395,3 +1395,152 @@
   color: #c7d2fe;
 }
 
+.ag-mc-modal {
+  max-width: min(860px, 94dvw);
+  max-height: 86dvh;
+  overflow-y: auto;
+}
+
+.ag-mc-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(110px, 42dvw), 1fr));
+  gap: 0.5rem;
+  margin: 0.7rem 0;
+}
+
+.ag-mc-kpi {
+  padding: 0.65rem 0.8rem;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.ag-mc-kpi strong {
+  display: block;
+  font-size: clamp(1.05rem, 2.5dvw, 1.35rem);
+  color: #c7d2fe;
+}
+
+.ag-mc-kpi span {
+  font-size: 0.72rem;
+  opacity: 0.72;
+}
+
+.ag-mc-sec {
+  margin: 0.9rem 0 0.45rem;
+  font-size: 0.82rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #94a3b8;
+}
+
+.ag-mc-sec-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.9rem;
+}
+
+.ag-mc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 0.6rem;
+}
+
+.ag-mc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.8rem;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.ag-mc-card-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.ag-mc-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: rgba(99, 102, 241, 0.18);
+  flex-shrink: 0;
+}
+
+.ag-mc-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.ag-mc-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.ag-mc-meta span {
+  font-size: 0.74rem;
+  opacity: 0.72;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ag-mc-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.ag-stat-warn {
+  background: rgba(234, 179, 8, 0.2) !important;
+  color: #fde047 !important;
+}
+
+.ag-mc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.ag-mc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.ag-mc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.62);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.ag-mc-row-sub {
+  display: block;
+  font-size: 0.76rem;
+  opacity: 0.78;
+  word-break: break-word;
+}
+
+.ag-mc-empty {
+  padding: 0.65rem 0.8rem;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.4);
+  font-size: 0.78rem;
+  opacity: 0.72;
+}
+

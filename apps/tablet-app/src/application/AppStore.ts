@@ -493,6 +493,19 @@ export class AppStore {
     this.enqueueAgentPrompt(prompt, 'antigravity', conversationId);
   }
 
+  removeOutboxPrompt(clientMsgId: string): void {
+    const next = this.state.promptOutbox.filter((item) => item.clientMsgId !== clientMsgId);
+    persistPromptOutbox(next);
+    this.patch({ promptOutbox: next });
+    this.showToast('Prompt eliminado de la cola');
+  }
+
+  retryOutboxPrompts(): void {
+    if (this.state.promptOutbox.length === 0) return;
+    void this.flushPromptOutbox();
+    this.showToast('Reintentando cola de prompts...');
+  }
+
   async flushPromptOutbox(): Promise<void> {
     if (this.flushingOutbox || this.state.connectionStatus !== 'connected') return;
     if (this.state.promptOutbox.length === 0) return;
