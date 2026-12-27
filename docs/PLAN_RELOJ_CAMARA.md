@@ -58,37 +58,40 @@ Darle segunda vida a un celular Android viejo/dedicado usándolo como **reloj de
 
 ---
 
-### Fase 2 — Cámara bajo demanda (MVP WebView)
+### Fase 2 — Cámara remota para Foto, Video y OBS (bajo demanda)
+**Enfoque principal (NO vigilancia 24/7):** usar un celular/tablet con buena **cámara trasera** colocado en un punto fijo (trípode, brazo cenital, plano secundario) y controlarlo remotamente desde otro dispositivo del Deck.
+
 **Archivos propuestos:**
-- `apps/tablet-app/src/application/standby/StandbyCameraController.ts` (control `getUserMedia`, cambio frontal/trasera, snapshot JPEG, auto-apagado por timeout)
-- Extender `StandbyModule.ts` para enrutar comandos y snapshots entre reloj y controlador.
+- `apps/tablet-app/src/application/standby/StandbyCameraController.ts` (`getUserMedia`, cambio frontal/trasera, foto en alta calidad, grabación `MediaRecorder`, vista previa bajo demanda)
+- Extender `StandbyModule.ts` para enrutar comandos (`camera_preview_on/off`, `camera_capture_photo`, `camera_record_start/stop`, `camera_switch_lens`, `camera_torch`)
+- Enlace con **Share Hub** o carpeta local del PC para recibir las fotos/videos grabados automáticamente.
 
 **Funcionalidades:**
-- Encender / apagar cámara remotamente desde el Deck (`camera_start` / `camera_stop`).
-- Elegir lente (`user` frontal / `environment` trasera).
-- Tomar foto instantánea (`camera_snapshot`) y mostrarla en el Deck.
-- Vista previa ligera por snapshots periódicos (bajo consumo de red/CPU) o stream.
-- **Auto-apagado** tras X minutos sin visualización (ej. 5 min) para cuidar batería y temperatura.
+- **Disparador remoto:** tomar foto o iniciar/detener grabación de video desde otro celular/tablet/PC sin tocar el equipo (evita vibraciones y te deja encuadrar solo).
+- **Vista previa opcional bajo demanda:** abrir live preview solo cuando quieras cuadrar el plano o revisar qué pasa en esa cámara.
+- **Auto-apagado** de preview tras X minutos sin uso + corte por temperatura (≥ 42 °C).
+- **Compatibilidad con `Cámaras`:** opción de aparecer como cámara bajo demanda dentro de `CamerasView` cuando sí necesites verla desde ahí.
 
 **Criterio de listo:**
-- Desde otro dispositivo poder activar la cámara del reloj, tomar una foto, ver qué hay y apagarla, confirmando que vuelve al modo ahorro.
+- Dejar un celular apoyado, disparar una foto y un clip corto desde otro dispositivo, y recibir el archivo en el PC/Share Hub sin tocar el celular cámara.
 
 ---
 
-### Fase 3 — Android Nativo, Energía y Enlace con `Cámaras`
+### Fase 3 — Android Nativo, Energía y Enlace con **OBS**
 **Funcionalidades:**
-- Bridge nativo en `MainActivity` / Java plugin:
+- **Integración con OBS (cámara inalámbrica):**
+  - Exponer la cámara del celular/tablet como **fuente de video local** (ej. MJPEG/RTSP/WebRTC vía `CameraX` o app puente compatible como DroidCam/VDO.Ninja/IP Webcam) para agregarla como `Media Source` / `Browser Source` en **OBS**.
+  - Desde `ObsView` poder activar/desactivar esa fuente y encender automáticamente el **Tally Light rojo** en el reloj `[StandBy]` al grabar o estar en vivo.
+- **Bridge nativo en `MainActivity` / Java plugin:**
   - Control real de brillo de ventana (`WindowManager.LayoutParams.screenBrightness`).
   - *Keep screen on* / *immersive fullscreen* real (ocultar barra de estado y navegación).
   - Lectura de **batería y temperatura** del celular reloj:
     - Alerta en el Deck al superar **80%** si está cargando sin límite nativo (recordatorio anti-hinchamiento / futuro gatillo para enchufe inteligente).
-    - Corte automático de cámara y reducción de brillo de la luz ambiental si la temperatura sube (ej. > 42 °C).
-- Grabación de clips cortos (`MediaRecorder` / `CameraX`) guardados localmente o enviados al PC/Share Hub.
-- Opción de registrar el celular reloj como una fuente más dentro de `CamerasModule` / `CamerasView`.
-- **Plan B recomendado:** Si el uso de cámara requiere estabilidad 24/7 o foco/exposición avanzada, migrar la captura de `getUserMedia` a `CameraX` nativo.
+    - Corte automático de cámara/preview y reducción de brillo si la temperatura sube (ej. > 42 °C).
+- **Plan B recomendado:** Para calidad de streaming/grabación estable con foco/exposición manual, migrar captura de `getUserMedia` a **`CameraX` nativo**.
 
 **Criterio de listo:**
-- El celular opera toda la noche sin calentarse, con brillo real atenuado, alerta de batería al 80% y cámara lista bajo demanda.
+- Poder usar la cámara trasera del celular en **OBS** (con *Tally Light* automático), o controlarla remotamente para fotos/videos cortos sin calentar el equipo ni inflar la batería.
 
 ---
 
