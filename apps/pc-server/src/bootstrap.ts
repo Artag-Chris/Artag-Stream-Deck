@@ -29,6 +29,7 @@ import { LocalScreenshotAdapter } from './infrastructure/adapters/out/system/Loc
 import { LocalRemoteDesktopAdapter } from './infrastructure/adapters/out/system/LocalRemoteDesktopAdapter.js';
 import { LocalAntigravityAdapter } from './infrastructure/adapters/out/antigravity/LocalAntigravityAdapter.js';
 import { LocalOpenCodeAdapter } from './infrastructure/adapters/out/opencode/LocalOpenCodeAdapter.js';
+import { LocalGeminiCliAdapter } from './infrastructure/adapters/out/gemini/LocalGeminiCliAdapter.js';
 import { LocalHarnessConfigAdapter } from './infrastructure/adapters/out/agents/LocalHarnessConfigAdapter.js';
 import { LocalAgentAnnotationsAdapter } from './infrastructure/adapters/out/agents/LocalAgentAnnotationsAdapter.js';
 import { LocalCamerasAdapter } from './infrastructure/adapters/out/cameras/LocalCamerasAdapter.js';
@@ -87,6 +88,7 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
   const agentAnnotations = new LocalAgentAnnotationsAdapter();
   const antigravityAdapter = new LocalAntigravityAdapter(harnessConfig);
   const openCodeAdapter = new LocalOpenCodeAdapter(harnessConfig);
+  const geminiCliAdapter = new LocalGeminiCliAdapter();
   const camerasAdapter = new LocalCamerasAdapter();
   const macrosAdapter = new LocalMacrosAdapter();
   const obsAdapter = new ObsWebSocketAdapter();
@@ -148,7 +150,7 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
   if (!bootMode) {
     agentsModule = new HarnessModule(
       windowControl,
-      [antigravityAdapter, openCodeAdapter],
+      [antigravityAdapter, openCodeAdapter, geminiCliAdapter],
       harnessConfig,
       agentAnnotations
     );
