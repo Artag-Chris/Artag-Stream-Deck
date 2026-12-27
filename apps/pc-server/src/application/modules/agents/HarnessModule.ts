@@ -45,6 +45,7 @@ import {
   type HarnessModuleOptions,
   type HarnessRuntime,
 } from './harnessUtils.js';
+import { isQuotaOrRateLimitError, pickNextFreeModel } from './harnessFallback.js';
 import { enqueuePromptDelivery } from './promptQueue.js';
 
 export type { HarnessModuleOptions };
@@ -629,7 +630,7 @@ export class HarnessModule implements DeckModulePort {
       return { ok: false, error: `${adapter.name} está desactivado en configuración` };
     }
 
-    return enqueuePromptDelivery({
+    const res = await enqueuePromptDelivery({
       runtime,
       prompt,
       conversationId,
@@ -638,6 +639,47 @@ export class HarnessModule implements DeckModulePort {
       onOptimisticRunning: () => this.publish(),
       onDelivered: () => this.quickPoll(runtime, 800),
     });
+
+    if (
+      !res.ok &&
+      isQuotaOrRateLimitError(res.error || '') &&
+      typeof adapter.setModel === 'function' &&
+      runtime.models.length > 0
+    ) {
+      const currentModel = typeof snap.values.model === 'string' ? snap.values.model : '';
+      const attempted = new Set<string>(currentModel ? [currentModel] : []);
+      for (let i = 0; i < 3; i++) {
+        const next = pickNextFreeModel(runtime.models, attempted);
+        if (!next) break;
+        attempted.add(next.id);
+        try {
+          await adapter.setModel(next.id);
+          this.config?.update(adapter.id, { model: next.id });
+          this.publish(true);
+        } catch {
+          continue;
+        }
+        const retryRes = await enqueuePromptDelivery({
+          runtime,
+          prompt,
+          conversationId,
+          clientMsgId: clientMsgId ? `${clientMsgId}_fb${i + 1}` : '',
+          sendThrottleMs: this.options.sendThrottleMs,
+          onOptimisticRunning: () => this.publish(),
+          onDelivered: () => this.quickPoll(runtime, 800),
+        });
+        if (retryRes.ok) {
+          return {
+            ...retryRes,
+            message: `Límite alcanzado — cambiado automáticamente a ${next.label}`,
+          };
+        }
+        if (!isQuotaOrRateLimitError(retryRes.error || '')) {
+          return retryRes;
+        }
+      }
+    }
+    return res;
   }
 
   private async actionCreatePrompt(payload: Record<string, unknown>): Promise<ActionResult> {
@@ -689,9 +731,62 @@ export class HarnessModule implements DeckModulePort {
         data: { conversation },
       };
     } catch (err) {
+      const errMsg = errorMessage(err, `No se pudo crear la conversación en ${adapter.name}`);
+      if (
+        isQuotaOrRateLimitError(errMsg) &&
+        typeof adapter.setModel === 'function' &&
+        runtime.models.length > 0
+      ) {
+        const currentModel = model || (typeof snap.values.model === 'string' ? snap.values.model : '');
+        const attempted = new Set<string>(currentModel ? [currentModel] : []);
+        const next = pickNextFreeModel(runtime.models, attempted);
+        if (next) {
+          try {
+            await adapter.setModel(next.id);
+            this.config?.update(adapter.id, { model: next.id });
+            const created = await adapter.createConversation({
+              prompt,
+              title,
+              model: next.id,
+              agent,
+            });
+            if (created && created.id) {
+              const conversation = mergeConversationAnnotations(this.annotations, adapter.id, {
+                ...created,
+                harnessId: adapter.id,
+                title:
+                  created.title?.trim() ||
+                  title ||
+                  prompt.replace(/\s+/g, ' ').trim().slice(0, 60),
+                tags: Array.isArray(created.tags) ? [...created.tags] : [],
+              });
+              runtime.previousRunStates.set(conversation.id, 'running');
+              runtime.optimisticRunningAt.set(conversation.id, Date.now());
+              runtime.conversations = [
+                conversation,
+                ...runtime.conversations.filter((c) => c.id !== conversation.id),
+              ];
+              runtime.selectedConversationId = conversation.id;
+              runtime.selectedMessages = [];
+              runtime.selectedMessagesFor = null;
+              runtime.updatedAt = Date.now();
+              this.activeHarnessId = adapter.id;
+              this.publish(true);
+              this.quickPoll(runtime, 900);
+              return {
+                ok: true,
+                message: `Límite alcanzado — nueva conversación en ${next.label}`,
+                data: { conversation },
+              };
+            }
+          } catch {
+            // fall through to original error
+          }
+        }
+      }
       return {
         ok: false,
-        error: errorMessage(err, `No se pudo crear la conversación en ${adapter.name}`),
+        error: errMsg,
       };
     }
   }

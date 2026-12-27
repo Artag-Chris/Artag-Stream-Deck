@@ -1,3 +1,5 @@
+import type { AgentModelOption } from '@artag/contracts';
+
 export interface FallbackTarget {
   harnessId: string;
   model?: string;
@@ -34,5 +36,28 @@ export function pickNextFallbackTarget(
     const key = fallbackTargetKey(target);
     if (!attemptedKeys.has(key)) return target;
   }
+  return null;
+}
+
+/**
+ * Picks the next free model from a harness's live model catalog:
+ * OpenRouter `:free` models first, then local Ollama models as unlimited fallback.
+ */
+export function pickNextFreeModel(
+  models: AgentModelOption[],
+  attemptedIds: Set<string>
+): AgentModelOption | null {
+  const openRouterFree = models.filter(
+    (m) => !attemptedIds.has(m.id) && /:free$/i.test(m.modelId || m.id)
+  );
+  if (openRouterFree.length > 0) return openRouterFree[0];
+
+  const ollamaLocal = models.filter(
+    (m) =>
+      !attemptedIds.has(m.id) &&
+      ((m.providerID || '').toLowerCase() === 'ollama' || /^ollama::/i.test(m.id))
+  );
+  if (ollamaLocal.length > 0) return ollamaLocal[0];
+
   return null;
 }
