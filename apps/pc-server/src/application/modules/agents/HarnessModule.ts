@@ -642,7 +642,7 @@ export class HarnessModule implements DeckModulePort {
       const autoModel = pickNextFreeModel(runtime.models, new Set());
       if (autoModel) {
         try {
-          await adapter.setModel(autoModel.id);
+          await adapter.setModel(autoModel.id, conversationId);
           this.config?.update(adapter.id, { model: autoModel.id });
           snap.values.model = autoModel.id;
           this.publish(true);
@@ -675,7 +675,7 @@ export class HarnessModule implements DeckModulePort {
         if (!next) break;
         attempted.add(next.id);
         try {
-          await adapter.setModel(next.id);
+          await adapter.setModel(next.id, conversationId);
           this.config?.update(adapter.id, { model: next.id });
           this.publish(true);
         } catch {
