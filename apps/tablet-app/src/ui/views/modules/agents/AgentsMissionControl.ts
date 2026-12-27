@@ -148,7 +148,14 @@ export class AgentsMissionControl {
 
         <div class="ag-mc-sec-row">
           <h3 class="ag-mc-sec" style="margin:0;">Cola de prompts</h3>
-          ${totalQueued ? `<button type="button" class="modal-btn" id="agMcRetryQBtn">Reintentar cola</button>` : ''}
+          ${
+            totalQueued
+              ? `<div style="display:flex;gap:0.4rem;">
+                  <button type="button" class="modal-btn" id="agMcRetryQBtn">Reintentar</button>
+                  <button type="button" class="modal-btn danger-btn" id="agMcClearQBtn">Vaciar</button>
+                </div>`
+              : ''
+          }
         </div>
         <div class="ag-mc-list">${outboxHtml}</div>
       </div>
@@ -163,6 +170,11 @@ export class AgentsMissionControl {
     });
     backdrop.querySelector('#agMcRetryQBtn')?.addEventListener('click', () => {
       store.retryOutboxPrompts();
+    });
+    backdrop.querySelector('#agMcClearQBtn')?.addEventListener('click', () => {
+      for (const q of [...store.getState().promptOutbox]) {
+        store.removeOutboxPrompt(q.clientMsgId);
+      }
     });
     backdrop.querySelectorAll<HTMLButtonElement>('[data-mc-open]').forEach((btn) => {
       btn.addEventListener('click', () => {

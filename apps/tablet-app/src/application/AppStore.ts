@@ -536,12 +536,21 @@ export class AppStore {
               : 'Prompt recibido en tu PC'
           );
         } else {
+          const nextAttempts = (current.attempts || 0) + 1;
+          const reason = res.error ? `: ${res.error.slice(0, 80)}` : '';
+          if (nextAttempts >= 3) {
+            const remaining = this.state.promptOutbox.slice(1);
+            persistPromptOutbox(remaining);
+            this.patch({ promptOutbox: remaining });
+            this.showToast(`Prompt descartado tras 3 intentos${reason}`, true);
+            continue;
+          }
           const updated = this.state.promptOutbox.map((it, idx) =>
-            idx === 0 ? { ...it, attempts: it.attempts + 1 } : it
+            idx === 0 ? { ...it, attempts: nextAttempts } : it
           );
           persistPromptOutbox(updated);
           this.patch({ promptOutbox: updated });
-          this.showToast('Reintentando envío en orden...', true);
+          this.showToast(`Reintentando (${nextAttempts}/3)${reason}`, true);
           this.outboxRetryTimer = setTimeout(() => {
             void this.flushPromptOutbox();
           }, 3000);
