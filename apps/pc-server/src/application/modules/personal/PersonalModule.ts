@@ -1,4 +1,5 @@
 import {
+  INITIAL_PERSONAL_SOCIAL_STATE,
   INITIAL_PERSONAL_STATE,
   type ActionResult,
   type ModuleDescriptor,
@@ -7,6 +8,7 @@ import {
 } from '@artag/contracts';
 import type { DeckModulePort, StateChangeCallback } from '../../../domain/ports/out/DeckModulePort.js';
 import type { PersonalHubPort } from '../../../domain/ports/out/PersonalHubPort.js';
+import type { SocialHubPort } from '../../../infrastructure/adapters/out/personal/SocialHarnessClient.js';
 
 export class PersonalModule implements DeckModulePort {
   readonly descriptor: ModuleDescriptor = {
@@ -29,6 +31,13 @@ export class PersonalModule implements DeckModulePort {
       'mark_draft_sent',
       'create_follow_up',
       'find_company_email',
+      'social_refresh',
+      'social_select_profile',
+      'social_run_cycle',
+      'social_request_draft',
+      'social_mark_published',
+      'social_update_idea_status',
+      'social_add_inspiration',
     ],
     available: true,
   };
@@ -36,7 +45,10 @@ export class PersonalModule implements DeckModulePort {
   private state: PersonalState;
   private readonly listeners = new Set<StateChangeCallback>();
 
-  constructor(private readonly hub: PersonalHubPort) {
+  constructor(
+    private readonly hub: PersonalHubPort,
+    private readonly socialHub?: SocialHubPort
+  ) {
     this.state = {
       ...INITIAL_PERSONAL_STATE,
       configured: hub.isConfigured(),
@@ -171,6 +183,7 @@ export class PersonalModule implements DeckModulePort {
           vacancies: [],
           outreachDrafts: [],
           outreachStats: { ...INITIAL_PERSONAL_STATE.outreachStats },
+          social: { ...INITIAL_PERSONAL_SOCIAL_STATE },
           lastError: '',
         });
         return { ok: true, message: 'Sesión cerrada' };
@@ -256,8 +269,120 @@ export class PersonalModule implements DeckModulePort {
         };
       }
 
+      case 'social_refresh':
+        return this.refreshSocial();
+
+      case 'social_select_profile': {
+        const profileId = typeof payload.profileId === 'string' ? payload.profileId.trim() : '';
+        this.patchState({ social: { ...this.state.social, activeProfileId: profileId } });
+        return this.refreshSocial(profileId);
+      }
+
+      case 'social_run_cycle': {
+        if (!this.socialHub) return { ok: false, error: 'social-harness no configurado' };
+        const profileId =
+          (typeof payload.profileId === 'string' ? payload.profileId.trim() : '') ||
+          this.state.social.activeProfileId;
+        if (!profileId) return { ok: false, error: 'Selecciona un perfil social primero' };
+        const res = await this.socialHub.runProfileCycle(profileId);
+        if (!res.ok) return { ok: false, error: res.error || 'No se pudo iniciar el ciclo' };
+        return { ok: true, message: 'Ciclo de tendencias encolado en social-harness' };
+      }
+
+      case 'social_request_draft': {
+        if (!this.socialHub) return { ok: false, error: 'social-harness no configurado' };
+        const ideaId = typeof payload.ideaId === 'string' ? payload.ideaId.trim() : '';
+        if (!ideaId) return { ok: false, error: 'Falta ideaId' };
+        const res = await this.socialHub.requestIdeaDraft(ideaId);
+        if (!res.ok) return { ok: false, error: res.error || 'No se pudo pedir el borrador' };
+        return { ok: true, message: 'Borrador encolado en social-harness' };
+      }
+
+      case 'social_update_idea_status': {
+        if (!this.socialHub) return { ok: false, error: 'social-harness no configurado' };
+        const ideaId = typeof payload.ideaId === 'string' ? payload.ideaId.trim() : '';
+        const status = typeof payload.status === 'string' ? payload.status.trim() : '';
+        if (!ideaId || !status) return { ok: false, error: 'Falta ideaId o status' };
+        const res = await this.socialHub.updateIdeaStatus(ideaId, status);
+        if (!res.ok) return { ok: false, error: res.error || 'No se pudo actualizar idea' };
+        await this.refreshSocial();
+        return { ok: true, message: 'Estado de idea actualizado' };
+      }
+
+      case 'social_mark_published': {
+        if (!this.socialHub) return { ok: false, error: 'social-harness no configurado' };
+        const ideaId = typeof payload.ideaId === 'string' ? payload.ideaId.trim() : '';
+        const url = typeof payload.url === 'string' ? payload.url.trim() : undefined;
+        if (!ideaId) return { ok: false, error: 'Falta ideaId' };
+        const res = await this.socialHub.markIdeaPublished(ideaId, url);
+        if (!res.ok) return { ok: false, error: res.error || 'No se pudo marcar como publicada' };
+        await this.refreshSocial();
+        return { ok: true, message: 'Marcada como publicada' };
+      }
+
+      case 'social_add_inspiration': {
+        if (!this.socialHub) return { ok: false, error: 'social-harness no configurado' };
+        const profileId =
+          (typeof payload.profileId === 'string' ? payload.profileId.trim() : '') ||
+          this.state.social.activeProfileId;
+        const text = typeof payload.text === 'string' ? payload.text.trim() : '';
+        const url = typeof payload.url === 'string' ? payload.url.trim() : undefined;
+        if (!profileId || (!text && !url)) {
+          return { ok: false, error: 'Indica perfil y texto o enlace' };
+        }
+        const res = await this.socialHub.addInspiration(profileId, text, url);
+        if (!res.ok) return { ok: false, error: res.error || 'No se pudo guardar inspiración' };
+        await this.refreshSocial(profileId);
+        return { ok: true, message: 'Inspiración enviada a social-harness' };
+      }
+
       default:
         return { ok: false, error: `Acción desconocida en personal: ${action}` };
+    }
+  }
+
+  async refreshSocial(preferredProfileId?: string): Promise<ActionResult> {
+    if (!this.socialHub) {
+      return { ok: false, error: 'social-harness no está conectado' };
+    }
+    if (!this.hub.isAuthenticated()) {
+      return { ok: false, error: 'Inicia sesión en atiende primero' };
+    }
+    try {
+      const profiles = await this.socialHub.fetchProfiles();
+      const activeProfileId =
+        preferredProfileId ||
+        (this.state.social.activeProfileId &&
+        profiles.some((p) => p.id === this.state.social.activeProfileId)
+          ? this.state.social.activeProfileId
+          : profiles[0]?.id || '');
+      const [growth, ideas, signals] = activeProfileId
+        ? await Promise.all([
+            this.socialHub.fetchGrowth(activeProfileId),
+            this.socialHub.fetchIdeas(activeProfileId),
+            this.socialHub.fetchSignals(activeProfileId),
+          ])
+        : [[], [], []];
+      this.patchState({
+        social: {
+          profiles,
+          activeProfileId,
+          growth,
+          ideas,
+          signals,
+          lastError: '',
+        },
+      });
+      return {
+        ok: true,
+        message: `${ideas.length} ideas · ${signals.length} tendencias cargadas`,
+      };
+    } catch (err) {
+      const message = (err as Error).message || 'Error consultando social-harness';
+      this.patchState({
+        social: { ...this.state.social, lastError: message },
+      });
+      return { ok: false, error: message };
     }
   }
 }

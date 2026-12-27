@@ -6,6 +6,7 @@ import {
 } from '@artag/contracts';
 import type { AppStore } from '../../../application/AppStore';
 import { ICONS } from '../../icons';
+import { renderPersonalSocialTab } from './PersonalSocialTab';
 import '../../styles/personal.css';
 
 function escapeHtml(text: string): string {
@@ -51,6 +52,11 @@ export class PersonalViewController {
       state.vacancies.length,
       state.outreachDrafts.length,
       state.outreachStats,
+      state.social.ideas.length,
+      state.social.signals.length,
+      state.social.growth.length,
+      state.social.activeProfileId,
+      state.social.lastError,
     ]);
     if (sig === this.lastSignature) return;
     // Do not wipe form inputs while the user is typing in Config tab
@@ -81,6 +87,11 @@ export class PersonalViewController {
       state.vacancies.length,
       state.outreachDrafts.length,
       state.outreachStats,
+      state.social.ideas.length,
+      state.social.signals.length,
+      state.social.growth.length,
+      state.social.activeProfileId,
+      state.social.lastError,
     ]);
 
     const pendingCount = state.outreachStats.pendingReview;
@@ -114,6 +125,9 @@ export class PersonalViewController {
           <button type="button" class="personal-tab${this.activeTab === 'outreach' ? ' active' : ''}" data-tab="outreach">
             En frío <span class="personal-badge">${pendingCount}</span>
           </button>
+          <button type="button" class="personal-tab${this.activeTab === 'social' ? ' active' : ''}" data-tab="social">
+            Redes <span class="personal-badge">${state.social.ideas.length}</span>
+          </button>
           <button type="button" class="personal-tab${this.activeTab === 'config' ? ' active' : ''}" data-tab="config">
             Conexión
           </button>
@@ -142,6 +156,8 @@ export class PersonalViewController {
       this.renderVacancies(body, store, state);
     } else if (this.activeTab === 'outreach') {
       this.renderOutreach(body, store, state);
+    } else if (this.activeTab === 'social') {
+      renderPersonalSocialTab(body, store, state);
     } else {
       this.renderConfig(body, store, state);
     }
@@ -352,6 +368,10 @@ export class PersonalViewController {
           <input type="url" id="personalCvUrl" value="${escapeHtml(cfg.cvHarnessUrl)}" required />
         </label>
         <label>
+          social-harness API URL
+          <input type="url" id="personalSocialUrl" value="${escapeHtml(cfg.socialHarnessUrl)}" required />
+        </label>
+        <label>
           Score mínimo vacantes (%)
           <input type="number" id="personalMinScore" min="0" max="100" value="${cfg.minScore}" />
         </label>
@@ -380,11 +400,13 @@ export class PersonalViewController {
       e.preventDefault();
       const atiendeUrl = (body.querySelector('#personalAtiendeUrl') as HTMLInputElement).value;
       const cvHarnessUrl = (body.querySelector('#personalCvUrl') as HTMLInputElement).value;
+      const socialHarnessUrl = (body.querySelector('#personalSocialUrl') as HTMLInputElement).value;
       const minScore = Number((body.querySelector('#personalMinScore') as HTMLInputElement).value || 65);
       const defaultProfileId = (body.querySelector('#personalProfileId') as HTMLInputElement).value;
       void store.triggerAction('personal', 'configure', {
         atiendeUrl,
         cvHarnessUrl,
+        socialHarnessUrl,
         minScore,
         defaultProfileId,
       });

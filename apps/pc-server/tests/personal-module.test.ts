@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { INITIAL_PERSONAL_STATE } from '@artag/contracts';
 import { PersonalModule } from '../src/application/modules/personal/PersonalModule.js';
 import type { PersonalHubPort } from '../src/domain/ports/out/PersonalHubPort.js';
+import type { SocialHubPort } from '../src/infrastructure/adapters/out/personal/SocialHarnessClient.js';
 import { requiredRoleForAction } from '../src/infrastructure/utils/authPolicy.js';
 
 function makeMockHub() {
@@ -153,6 +154,69 @@ test('PersonalModule routes vacancy and outreach actions safely', async () => {
   assert.ok(calls.includes('approve:d1'));
   assert.ok(calls.includes('sent:d1'));
   assert.ok(calls.includes('find_email:c1'));
+});
+
+test('PersonalModule loads and executes social-harness actions', async () => {
+  const { hub, calls } = makeMockHub();
+  const social: SocialHubPort = {
+    fetchProfiles: async () => [{ id: 'sp1', name: 'Artag Tech', niche: 'AI' }],
+    fetchGrowth: async () => [
+      { accountId: 'a1', platform: 'youtube', handle: '@artag', followers: 1200, deltaFollowers: 45, engagementRate: 4.2 },
+    ],
+    fetchIdeas: async () => [
+      {
+        id: 'i1',
+        profileId: 'sp1',
+        title: 'AI Agents in 60s',
+        hook: 'Stop polling APIs',
+        platform: 'tiktok',
+        format: 'short',
+        status: 'READY',
+        scheduledFor: '',
+        hasDraft: true,
+        draftPreview: 'Hook + CTA',
+      },
+    ],
+    fetchSignals: async () => [
+      { id: 's1', title: 'New LLM release', sourceName: 'YouTube', url: 'https://youtube.com', score: 91 },
+    ],
+    runProfileCycle: async (id) => {
+      calls.push(`social_run:${id}`);
+      return { ok: true };
+    },
+    requestIdeaDraft: async (id) => {
+      calls.push(`social_draft:${id}`);
+      return { ok: true };
+    },
+    updateIdeaStatus: async (id, status) => {
+      calls.push(`social_status:${id}:${status}`);
+      return { ok: true };
+    },
+    markIdeaPublished: async (id) => {
+      calls.push(`social_pub:${id}`);
+      return { ok: true };
+    },
+    addInspiration: async (profileId, text) => {
+      calls.push(`social_insp:${profileId}:${text}`);
+      return { ok: true };
+    },
+  };
+
+  const mod = new PersonalModule(hub, social);
+  await mod.executeAction('login', { email: 'chris@example.com', password: 'secret' });
+  const ref = await mod.executeAction('social_refresh');
+  assert.equal(ref.ok, true);
+  assert.equal(mod.getState().social.activeProfileId, 'sp1');
+  assert.equal(mod.getState().social.growth[0]?.followers, 1200);
+  assert.equal(mod.getState().social.ideas.length, 1);
+  assert.equal(mod.getState().social.signals.length, 1);
+
+  assert.equal((await mod.executeAction('social_run_cycle')).ok, true);
+  assert.equal((await mod.executeAction('social_request_draft', { ideaId: 'i1' })).ok, true);
+  assert.equal((await mod.executeAction('social_add_inspiration', { text: 'Video idea' })).ok, true);
+  assert.ok(calls.includes('social_run:sp1'));
+  assert.ok(calls.includes('social_draft:i1'));
+  assert.ok(calls.includes('social_insp:sp1:Video idea'));
 });
 
 test('authPolicy protects personal module credentials as admin and denies viewer', () => {

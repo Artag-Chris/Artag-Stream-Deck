@@ -39,6 +39,8 @@ import { WindowsDevicesAdapter } from './infrastructure/adapters/out/devices/Win
 import { LocalDeviceOverridesAdapter } from './infrastructure/adapters/out/devices/LocalDeviceOverridesAdapter.js';
 import { LocalDeviceProfilesAdapter } from './infrastructure/adapters/out/devices/LocalDeviceProfilesAdapter.js';
 import { CvHarnessClient } from './infrastructure/adapters/out/personal/CvHarnessClient.js';
+import { LocalPersonalConfigStore } from './infrastructure/adapters/out/personal/LocalPersonalConfigStore.js';
+import { SocialHarnessClient } from './infrastructure/adapters/out/personal/SocialHarnessClient.js';
 import { LocalStandbyConfigAdapter } from './infrastructure/adapters/out/standby/LocalStandbyConfigAdapter.js';
 import { notifyWindowsLowBattery } from './infrastructure/adapters/out/devices/WindowsBatteryNotifier.js';
 import { NodeTelemetryAdapter } from './infrastructure/adapters/out/telemetry/NodeTelemetryAdapter.js';
@@ -170,7 +172,13 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
       (title, message) => notifyWindowsLowBattery(title, message)
     );
     modules.push(devicesModule);
-    modules.push(new PersonalModule(new CvHarnessClient()));
+    const personalStore = new LocalPersonalConfigStore();
+    modules.push(
+      new PersonalModule(
+        new CvHarnessClient(personalStore),
+        new SocialHarnessClient(personalStore)
+      )
+    );
     modules.push(new StandbyModule(new LocalStandbyConfigAdapter()));
   }
 
