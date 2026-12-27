@@ -647,8 +647,14 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
       throw new Error(this.lastConnectError || 'OpenCode no conectado');
     }
     const limit = Math.max(1, Math.min(100, pageSize));
-    const res = await this.api<{ data?: Raw[] }>(`/api/session?limit=${limit}&order=desc`);
-    const rawList = Array.isArray(res?.data) ? res.data.filter((x) => x && x.id) : [];
+    let res: { data?: Raw[] } | Raw[];
+    try {
+      res = await this.api<{ data?: Raw[] } | Raw[]>(`/api/session?limit=${limit}&order=desc`);
+    } catch {
+      res = await this.api<{ data?: Raw[] } | Raw[]>(`/session?limit=${limit}`);
+    }
+    const rawItems = Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : [];
+    const rawList = rawItems.filter((x) => x && x.id);
 
     let activeIds = new Set<string>();
     let activeLookupOk = false;
@@ -674,9 +680,16 @@ export class LocalOpenCodeAdapter implements AgentHarnessPort {
     if (!conversationId) return [];
     if (!(await this.connect())) return [];
     const lim = Math.max(1, Math.min(100, limit));
-    const res = await this.api<{ data?: Raw[] } | Raw[]>(
-      `/api/session/${encodeURIComponent(conversationId)}/message?limit=${lim}&order=desc`
-    );
+    let res: { data?: Raw[] } | Raw[];
+    try {
+      res = await this.api<{ data?: Raw[] } | Raw[]>(
+        `/api/session/${encodeURIComponent(conversationId)}/message?limit=${lim}&order=desc`
+      );
+    } catch {
+      res = await this.api<{ data?: Raw[] } | Raw[]>(
+        `/session/${encodeURIComponent(conversationId)}/message?limit=${lim}`
+      );
+    }
     const rawList: Raw[] = Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : [];
     const messages: AgentMessage[] = [];
     for (const raw of rawList) {

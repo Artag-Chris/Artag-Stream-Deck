@@ -94,8 +94,12 @@ export async function fetchOpenCodeAgents(
   api: ApiFn,
   dialect: 'cli' | 'rune' | null = null
 ): Promise<string[]> {
-  const endpoint = dialect === 'cli' ? '/agent' : '/api/agent';
-  const res = await api<{ data?: Raw[] } | Raw[]>(endpoint);
+  let res: { data?: Raw[] } | Raw[];
+  try {
+    res = await api<{ data?: Raw[] } | Raw[]>(dialect === 'cli' ? '/agent' : '/api/agent');
+  } catch {
+    res = await api<{ data?: Raw[] } | Raw[]>(dialect === 'cli' ? '/api/agent' : '/agent');
+  }
   const rawList: Raw[] = Array.isArray(res)
     ? res
     : Array.isArray((res as { data?: Raw[] })?.data)
