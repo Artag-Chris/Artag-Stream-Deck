@@ -8,7 +8,7 @@ Lista viva de upgrades de hardware y red para el ecosistema (Proxmox VM104, PC P
 
 ## Prioridad 1 — Rendimiento y Red Base
 
-- [ ] **RAM para el servidor Proxmox**
+- [x] **RAM para el servidor Proxmox** *(pedida — llegada estimada: 12 de enero)*
   - *Por qué:* más margen para la **VM104** (`atiende`, `cv-harness`, `social-harness`, `doc-harness`) y futuros contenedores (**Home Assistant**, **Share Hub**, backups).
   - *Antes de comprar:* verificar tipo exacto (`DDR3` / `DDR4` / `DDR5`, `UDIMM` vs `SODIMM`), velocidad y slots libres en el nodo Proxmox.
 
