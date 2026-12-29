@@ -57,7 +57,10 @@ export class RecompModule implements DeckModulePort {
       );
     }
     if (enableAutoPoll) {
-      this.refreshState(true).catch(() => {});
+      // Defer heavy initial scan until after HTTP/WS gateway starts listening
+      setTimeout(() => {
+        this.refreshState(true).catch(() => {});
+      }, 150).unref?.();
       this.pollTimer = setInterval(() => {
         this.refreshState(false).catch(() => {});
       }, 6000);

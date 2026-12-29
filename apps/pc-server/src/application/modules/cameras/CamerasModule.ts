@@ -58,7 +58,9 @@ export class CamerasModule implements DeckModulePort {
     enableAutoPoll = true
   ) {
     if (enableAutoPoll) {
-      void this.refresh();
+      setTimeout(() => {
+        void this.refresh();
+      }, 150).unref?.();
       this.ensurePolling();
     }
   }

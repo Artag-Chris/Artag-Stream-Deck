@@ -93,7 +93,9 @@ export class DevicesModule implements DeckModulePort {
       };
     }
     if (enableAutoPoll) {
-      void this.refreshLocalHost();
+      setTimeout(() => {
+        void this.refreshLocalHost();
+      }, 150).unref?.();
       this.pollTimer = setInterval(() => {
         this.pruneStaleState();
         if (!this.shouldAutoPoll()) return;

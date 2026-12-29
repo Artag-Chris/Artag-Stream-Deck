@@ -67,8 +67,10 @@ export class SteamModule implements DeckModulePort {
       );
     }
     if (enableAutoPoll) {
-      // Carga inicial de biblioteca y estado en segundo plano
-      this.refreshState(true).catch(() => {});
+      // Defer initial library scan until after HTTP/WS gateway starts listening
+      setTimeout(() => {
+        this.refreshState(true).catch(() => {});
+      }, 150).unref?.();
       this.pollTimer = setInterval(() => {
         this.refreshState(false).catch(() => {});
       }, 6000);

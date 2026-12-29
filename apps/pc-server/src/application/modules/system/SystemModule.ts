@@ -90,7 +90,9 @@ export class SystemModule implements DeckModulePort {
     private readonly shouldAutoPoll: () => boolean = () => true
   ) {
     if (enableAutoPoll) {
-      this.refreshAll().catch(() => {});
+      setTimeout(() => {
+        this.refreshAll().catch(() => {});
+      }, 150).unref?.();
       this.pollTimer = setInterval(() => {
         if (!this.shouldAutoPoll()) return;
         this.sampleLive().catch(() => {});
