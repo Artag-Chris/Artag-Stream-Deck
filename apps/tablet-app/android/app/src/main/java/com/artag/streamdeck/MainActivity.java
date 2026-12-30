@@ -20,6 +20,7 @@ import org.json.JSONObject;
 public class MainActivity extends BridgeActivity {
     private static final int REQ_POST_NOTIF = 4201;
     private static final int REQ_VOICE_INPUT = 4202;
+    private static final int REQ_CAMERA = 4203;
 
     private ShareBridge shareBridge;
     private BluetoothBridge bluetoothBridge;
@@ -109,6 +110,18 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void notifyTaskDone(String title, String body) {
             DeckAlertService.showTaskNotification(MainActivity.this, title, body);
+        }
+
+        @JavascriptInterface
+        public void requestCameraPermission() {
+            if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED) {
+                runOnUiThread(() -> ActivityCompat.requestPermissions(
+                    MainActivity.this,
+                    new String[]{Manifest.permission.CAMERA},
+                    REQ_CAMERA
+                ));
+            }
         }
 
         @JavascriptInterface

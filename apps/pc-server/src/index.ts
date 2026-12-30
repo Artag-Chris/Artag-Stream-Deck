@@ -38,6 +38,40 @@ function requestBootModeHandoff(port: number): Promise<boolean> {
   });
 }
 
+function checkExistingDeckServer(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const req = http.request(
+      {
+        hostname: '127.0.0.1',
+        port,
+        path: '/api/ping',
+        method: 'GET',
+        timeout: 1500,
+      },
+      (res) => {
+        let data = '';
+        res.on('data', (chunk) => {
+          data += chunk;
+        });
+        res.on('end', () => {
+          try {
+            const parsed = JSON.parse(data) as { service?: string };
+            resolve(parsed.service === 'artag-stream-deck-server');
+          } catch {
+            resolve(false);
+          }
+        });
+      }
+    );
+    req.on('error', () => resolve(false));
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(false);
+    });
+    req.end();
+  });
+}
+
 let app: ReturnType<typeof createServerApp> | null = null;
 let shuttingDown = false;
 
@@ -75,7 +109,31 @@ async function main() {
     onHandoffRequest: () => shutdown(0),
   });
 
-  await app.start(PORT);
+  try {
+    await app.start(PORT);
+  } catch (err) {
+    const errno = err as NodeJS.ErrnoException;
+    try {
+      app.stop();
+    } catch {
+      // ignore cleanup errors
+    }
+    app = null;
+    if (errno?.code === 'EADDRINUSE') {
+      const isDeckAlreadyRunning = await checkExistingDeckServer(PORT);
+      if (isDeckAlreadyRunning) {
+        console.error(
+          `[Server] El puerto ${PORT} ya está en uso por otra instancia de Artag Stream Deck Server. Cerrando esta copia para evitar un proceso zombie.`
+        );
+      } else {
+        console.error(
+          `[Server] El puerto ${PORT} ya está ocupado por otro programa. Libera el puerto ${PORT} o inicia con la variable PORT=<otro_puerto>.`
+        );
+      }
+      process.exit(1);
+    }
+    throw err;
+  }
   const ip = app.getLocalIp();
   const pairing = app.getActivePairingCode();
   const deviceCount = app.getPairedDeviceCount();

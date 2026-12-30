@@ -3,6 +3,7 @@ import { buildWolRelayBaseUrl, type AppStore } from '../../../application/AppSto
 import { ICONS } from '../../icons';
 import '../../styles/cameras.css';
 import { CameraLivePlayer } from './cameras/cameraPlayer';
+import { ObsCamSender } from './cameras/ObsCamSender';
 import {
   escapeHtml,
   formatEventTime,
@@ -17,8 +18,10 @@ export class CamerasViewController {
   private editingCameraId: string | null = null;
   private lastEventsSignature = '';
   private readonly player = new CameraLivePlayer();
+  private readonly obsCamSender = new ObsCamSender();
 
   unmount(container?: HTMLElement | null): void {
+    this.obsCamSender.close();
     this.player.stop(container);
     this.currentEmbedKey = '';
   }
@@ -41,6 +44,10 @@ export class CamerasViewController {
             <span class="cam-relay-pill" id="camRelayPill">Local</span>
           </div>
           <div class="yt-subbar-actions cam-subbar-actions">
+            <button type="button" class="chip-btn" id="camOpenObsSenderBtn" title="Usar este dispositivo como cámara inalámbrica para OBS (sin marca de agua)">
+              <span class="btn-svg">${ICONS.camera}</span>
+              <span>Cámara OBS</span>
+            </button>
             <button type="button" class="chip-btn" id="camToggleAllArmBtn">
               <span class="btn-svg">${ICONS.shield}</span>
               <span id="camToggleAllArmLabel">Armar todas</span>
@@ -183,6 +190,9 @@ export class CamerasViewController {
     container.querySelector('#camBackBtn')?.addEventListener('click', () => {
       this.unmount(container);
       store.goHome();
+    });
+    container.querySelector('#camOpenObsSenderBtn')?.addEventListener('click', () => {
+      this.obsCamSender.open(container, store);
     });
     container.querySelector('#camOpenAddBtn')?.addEventListener('click', () => openCameraModal());
     container.querySelector('#camFormCloseBtn')?.addEventListener('click', () => {
@@ -331,6 +341,7 @@ export class CamerasViewController {
   }
 
   update(store: AppStore): void {
+    this.obsCamSender.syncTally(store);
     const camState = store.getCamerasState();
     const relayConfigured = Boolean(
       store.getState().wolRelay.url && store.getState().wolRelay.token

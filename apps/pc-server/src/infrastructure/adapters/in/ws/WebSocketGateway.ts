@@ -17,6 +17,7 @@ import {
 import type { ScreenshotPort } from '../../../../domain/ports/out/ScreenshotPort.js';
 import type { RemoteDesktopPort } from '../../../../domain/ports/out/RemoteDesktopPort.js';
 import type { BrowserBridgeAdapter } from '../../out/browser/BrowserBridgeAdapter.js';
+import { ObsCamRelay } from '../obs-cam/ObsCamRelay.js';
 
 const ALLOWED_ORIGINS = new Set([
   'http://localhost',
@@ -149,6 +150,7 @@ export class WebSocketGateway {
   private readonly tlsEnabled: boolean;
   private readonly clientWss: WebSocketServer;
   private readonly bridgeWss: WebSocketServer;
+  private readonly obsCamRelay = new ObsCamRelay();
   private readonly clients = new Set<WebSocket>();
   private readonly aliveClients = new WeakMap<WebSocket, boolean>();
   private readonly clientRoles = new WeakMap<WebSocket, DeviceRole>();
@@ -221,6 +223,29 @@ export class WebSocketGateway {
         this.clientWss.handleUpgrade(req, socket, head, (ws) => {
           this.clientWss.emit('connection', ws, req, authedDevice);
         });
+      } else if (urlPath === '/ws/obs-cam/push') {
+        if (!isAllowedOrigin(origin)) {
+          socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+          socket.destroy();
+          return;
+        }
+        let authedDevice: PairedDevice | null = null;
+        if (this.auth.isAuthRequired()) {
+          const token = extractBearerToken(req, parsedUrl);
+          authedDevice = this.auth.verifyToken(token);
+          if (!authedDevice) {
+            socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+            socket.destroy();
+            return;
+          }
+        }
+        this.obsCamRelay.handleUpgrade(
+          req,
+          socket,
+          head,
+          parsedUrl,
+          authedDevice?.name || 'Cámara Android'
+        );
       } else if (urlPath === '/ws/bridge') {
         if (
           !isLoopbackAddress(req.socket.remoteAddress) ||
@@ -266,12 +291,20 @@ export class WebSocketGateway {
   }
 
   start(port: number): Promise<void> {
-    return new Promise((resolve) => {
-      this.httpServer.listen(port, '0.0.0.0', () => {
+    return new Promise((resolve, reject) => {
+      const onError = (err: NodeJS.ErrnoException) => {
+        this.httpServer.removeListener('listening', onListening);
+        reject(err);
+      };
+      const onListening = () => {
+        this.httpServer.removeListener('error', onError);
         this.telemetryTimer = setInterval(() => this.broadcastTelemetry(), 2500);
         this.heartbeatTimer = setInterval(() => this.pruneDeadClients(), 30_000);
         resolve();
-      });
+      };
+      this.httpServer.once('error', onError);
+      this.httpServer.once('listening', onListening);
+      this.httpServer.listen(port, '0.0.0.0');
     });
   }
 
@@ -296,6 +329,7 @@ export class WebSocketGateway {
       }
     }
     this.clients.clear();
+    this.obsCamRelay.close();
     this.clientWss.close();
     this.bridgeWss.close();
     this.httpServer.close();
@@ -390,6 +424,17 @@ export class WebSocketGateway {
         bootMode: this.bootMode,
       });
       return;
+    }
+
+    // OBS Cam local viewer & MJPEG stream (solo loopback por privacidad)
+    if (urlPath.startsWith('/api/obs-cam/')) {
+      if (!isLoopbackAddress(req.socket.remoteAddress)) {
+        this.sendJson(res, 403, { ok: false, error: 'Solo accesible desde este PC (loopback)' });
+        return;
+      }
+      if (this.obsCamRelay.serveHttp(req, res, urlPath)) {
+        return;
+      }
     }
 
     // Handoff interno (solo loopback validado con Host/Origin)
