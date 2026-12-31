@@ -26,23 +26,60 @@ export class RemoteCamerasPanel {
     const myId = getLocalCameraNodeId();
     const myName = getLocalCameraNodeName();
     const myEnabled = isLocalCameraNodeEnabled();
+    const obs = store.getObsState();
+    const ipCamCount = store.getCamerasState().cameras.length;
+    const activeNodes = nodes.filter((n) => n.enabled).length;
+    const tallyClass = obs.streaming ? 'live' : obs.recording ? 'rec' : obs.connected ? 'ready' : '';
+    const tallyLabel = obs.streaming
+      ? `● EN VIVO${obs.currentScene ? ` • ${obs.currentScene}` : ''}`
+      : obs.recording
+        ? `● GRABANDO${obs.currentScene ? ` • ${obs.currentScene}` : ''}`
+        : obs.connected
+          ? `● OBS LISTO${obs.currentScene ? ` • ${obs.currentScene}` : ''}`
+          : 'OBS desconectado';
 
-    const sig = JSON.stringify([myId, myName, myEnabled, nodes]);
+    const sig = JSON.stringify([
+      myId,
+      myName,
+      myEnabled,
+      nodes,
+      ipCamCount,
+      obs.connected,
+      obs.streaming,
+      obs.recording,
+      obs.currentScene,
+      obs.scenes.map((s) => s.name),
+    ]);
     if (sig === this.lastSig) return;
     this.lastSig = sig;
-
-    const ep = store.getActiveHttpEndpoint();
-    const baseUrl = ep?.baseUrl || 'http://127.0.0.1:3030';
 
     container.innerHTML = `
       <div class="rcam-panel">
         <div class="rcam-head">
           <div>
-            <h3>Cámaras Remotas (OBS)</h3>
-            <span class="rcam-sub">Registra cualquier Android y enciéndelo o configúralo por separado.</span>
+            <h3>Director de Cámaras (OBS)</h3>
+            <span class="rcam-sub">Control unificado: ${nodes.length} Android (${activeNodes} activa${activeNodes === 1 ? '' : 's'}) + ${ipCamCount} IP/Proxmox.</span>
           </div>
-          <span class="rcam-count">${nodes.length} nodo${nodes.length === 1 ? '' : 's'}</span>
+          <span class="rcam-tally-pill ${tallyClass}">${escapeAttr(tallyLabel)}</span>
         </div>
+
+        <div class="rcam-director-bar">
+          <button type="button" class="chip-btn" id="rcamAllOnBtn" ${nodes.length === 0 ? 'disabled' : ''}>● Encender todas</button>
+          <button type="button" class="chip-btn" id="rcamAllOffBtn" ${activeNodes === 0 ? 'disabled' : ''}>⏹ Apagar todas</button>
+          ${obs.connected ? `<button type="button" class="chip-btn ${obs.recording ? 'active' : ''}" id="rcamObsRecBtn">${obs.recording ? '⏹ Detener grabación' : '● Grabar OBS'}</button>` : ''}
+          <button type="button" class="chip-btn" data-rcam-copy="http://127.0.0.1:3030/api/obs-cam/">Copiar Panel PC</button>
+        </div>
+
+        ${
+          obs.connected && obs.scenes.length > 0
+            ? `<div class="rcam-scenes-row">${obs.scenes
+                .map(
+                  (s) =>
+                    `<button type="button" class="chip-btn ${s.name === obs.currentScene ? 'active' : ''}" data-rcam-scene="${escapeAttr(s.name)}">${escapeAttr(s.name)}</button>`
+                )
+                .join('')}</div>`
+            : ''
+        }
 
         <div class="rcam-local-box">
           <label class="rcam-toggle">
@@ -60,11 +97,13 @@ export class RemoteCamerasPanel {
             nodes.length === 0
               ? `<div class="rcam-empty">No hay cámaras remotas registradas aún. En cada celular/tablet que quieras usar como cámara, activa la casilla de arriba.</div>`
               : nodes
-                  .map((n) => {
+                  .map((n, idx) => {
                     const isSelf = n.id === myId;
+                    const roleLabel = idx === 0 ? 'A-Cam' : idx === 1 ? 'B-Cam' : `Cam ${idx + 1}`;
+                    const cardTally = n.enabled && obs.streaming ? ' tally-live' : n.enabled && obs.recording ? ' tally-rec' : '';
                     const obsViewUrl = `http://127.0.0.1:3030/api/obs-cam/${encodeURIComponent(n.id)}/view`;
                     const obsMjpegUrl = `http://127.0.0.1:3030/api/obs-cam/${encodeURIComponent(n.id)}/stream.mjpg`;
-                    const obsH264Url = `http://127.0.0.1:3030/api/obs-cam/${encodeURIComponent(n.id)}/stream.h264`;
+                    const obsTsUrl = `http://127.0.0.1:3030/api/obs-cam/${encodeURIComponent(n.id)}/stream.ts`;
                     const isH264 = n.engine === 'h264';
                     const statusText = n.enabled
                       ? n.online
@@ -74,9 +113,10 @@ export class RemoteCamerasPanel {
                         ? 'Lista (apagada)'
                         : 'Offline';
                     return `
-                      <div class="rcam-card ${n.enabled ? 'active' : ''}" data-node-id="${escapeAttr(n.id)}">
+                      <div class="rcam-card ${n.enabled ? 'active' : ''}${cardTally}" data-node-id="${escapeAttr(n.id)}">
                         <div class="rcam-card-top">
                           <div>
+                            <span class="rcam-role">${roleLabel}</span>
                             <strong>${escapeAttr(n.name)}${isSelf ? ' <small>(este)</small>' : ''}</strong>
                             <div class="rcam-meta">
                               <span class="rcam-dot ${n.online ? 'online' : ''}"></span>
@@ -123,11 +163,11 @@ export class RemoteCamerasPanel {
                         </div>
 
                         <div class="rcam-url">
-                          ${isH264 ? `OBS H.264: <code>${escapeAttr(obsH264Url)}</code>` : `OBS Browser: <code>${escapeAttr(obsViewUrl)}</code>`}
+                          ${isH264 ? `OBS Media Source (.ts): <code>${escapeAttr(obsTsUrl)}</code>` : `OBS Browser: <code>${escapeAttr(obsViewUrl)}</code>`}
                         </div>
                         <div class="rcam-card-btns" style="flex-wrap:wrap;">
-                          ${isH264 ? `<button type="button" class="chip-btn" data-rcam-copy="${escapeAttr(obsH264Url)}">Copiar H.264 OBS</button>` : `<button type="button" class="chip-btn" data-rcam-copy="${escapeAttr(obsViewUrl)}">Copiar Browser OBS</button><button type="button" class="chip-btn" data-rcam-copy="${escapeAttr(obsMjpegUrl)}">Copiar MJPEG</button>`}
-                          <button type="button" class="chip-btn" data-rcam-copy="http://127.0.0.1:3030/api/obs-cam">Panel PC</button>
+                          ${isH264 ? `<button type="button" class="chip-btn" data-rcam-copy="${escapeAttr(obsTsUrl)}">Copiar OBS (.ts)</button>` : `<button type="button" class="chip-btn" data-rcam-copy="${escapeAttr(obsViewUrl)}">Copiar Browser OBS</button><button type="button" class="chip-btn" data-rcam-copy="${escapeAttr(obsMjpegUrl)}">Copiar MJPEG</button>`}
+                          <button type="button" class="chip-btn" data-rcam-copy="http://127.0.0.1:3030/api/obs-cam/">Panel PC</button>
                         </div>
                       </div>
                     `;
@@ -185,6 +225,26 @@ export class RemoteCamerasPanel {
         ...patch,
       });
     };
+
+    container.querySelector('#rcamAllOnBtn')?.addEventListener('click', () => {
+      nodes.forEach((n) => {
+        if (!n.enabled) sendNodePatch(n.id, { enabled: true });
+      });
+    });
+    container.querySelector('#rcamAllOffBtn')?.addEventListener('click', () => {
+      nodes.forEach((n) => {
+        if (n.enabled) sendNodePatch(n.id, { enabled: false });
+      });
+    });
+    container.querySelector('#rcamObsRecBtn')?.addEventListener('click', () => {
+      void store.triggerAction('obs', 'toggle_record');
+    });
+    container.querySelectorAll<HTMLButtonElement>('[data-rcam-scene]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sceneName = btn.dataset.rcamScene || '';
+        if (sceneName) void store.triggerAction('obs', 'set_scene', { sceneName });
+      });
+    });
 
     container.querySelectorAll<HTMLButtonElement>('[data-rcam-toggle]').forEach((btn) => {
       btn.addEventListener('click', () => {
