@@ -1,4 +1,7 @@
+import fs from 'fs';
 import http from 'http';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { createServerApp } from './bootstrap.js';
 
 const PORT = Number(process.env.PORT || 3030);
@@ -154,6 +157,28 @@ async function main() {
     console.log('  (Valido por 15 min - usalo en la app Android)');
   }
   console.log('============================================');
+
+  // Auto-restart when `npm run build -w @artag/pc-server` updates dist/*.js
+  if (!BOOT_MODE && process.env.ARTAG_NO_AUTO_RELOAD !== '1') {
+    const distDir = path.dirname(fileURLToPath(import.meta.url));
+    let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const watcher = fs.watch(distDir, { recursive: true }, (_event, filename) => {
+        if (!filename || !filename.endsWith('.js')) return;
+        if (reloadTimer) clearTimeout(reloadTimer);
+        reloadTimer = setTimeout(() => {
+          console.log(`[Server] Build actualizado (${filename}). Reiniciando automáticamente...`);
+          watcher.close();
+          shutdown(0);
+        }, 1500);
+        reloadTimer.unref?.();
+      });
+      watcher.unref?.();
+      console.log('  Auto-reload:  activo (observando dist/*.js)');
+    } catch {
+      // Ignore if recursive watch is unavailable on this OS
+    }
+  }
 }
 
 main().catch((err) => {

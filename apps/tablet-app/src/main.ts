@@ -635,6 +635,8 @@ let remoteCamInstance: {
       facing?: 'environment' | 'user';
       fps?: number;
       quality?: number;
+      engine?: 'jpeg' | 'h264';
+      torch?: boolean;
     }
   ) => Promise<void>;
   stopRemote: () => void;
@@ -670,6 +672,8 @@ function syncRemoteCameraNode(st: ReturnType<AppStore['getState']>): void {
         facing: 'environment' | 'user';
         fps: number;
         quality: number;
+        engine?: 'jpeg' | 'h264';
+        torch?: boolean;
       }>;
     } | undefined;
     const myNode = camState?.remoteNodes?.find((n) => n.id === camId);
@@ -681,6 +685,8 @@ function syncRemoteCameraNode(st: ReturnType<AppStore['getState']>): void {
       myNode.facing,
       myNode.fps,
       myNode.quality,
+      myNode.engine || 'jpeg',
+      Boolean(myNode.torch),
     ]);
     if (sig === lastRemoteCamSig) return;
     lastRemoteCamSig = sig;
@@ -696,6 +702,8 @@ function syncRemoteCameraNode(st: ReturnType<AppStore['getState']>): void {
             facing: myNode.facing,
             fps: myNode.fps,
             quality: myNode.quality,
+            engine: myNode.engine || 'jpeg',
+            torch: Boolean(myNode.torch),
           })
           .then(() => {
             if (!remoteCamInstance) lastRemoteCamSig = '';

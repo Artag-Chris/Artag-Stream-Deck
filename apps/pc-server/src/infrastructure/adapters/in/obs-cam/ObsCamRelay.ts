@@ -64,12 +64,16 @@ function createSlot(camId: string): StreamSlot {
   };
 }
 
+import type { ObsH264Status } from './ObsH264Relay.js';
+
 export class ObsCamRelay {
   private readonly pushWss: WebSocketServer;
   private readonly slots = new Map<string, StreamSlot>();
   private lastActiveCamId = 'default';
+  private getH264Streams: (() => ObsH264Status[]) | null = null;
 
-  constructor() {
+  constructor(getH264Streams?: () => ObsH264Status[]) {
+    this.getH264Streams = getH264Streams || null;
     this.pushWss = new WebSocketServer({
       noServer: true,
       maxPayload: MAX_FRAME_BYTES,
@@ -310,7 +314,12 @@ export class ObsCamRelay {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       const payload = camId
         ? { ok: true, ...this.getStatus(camId) }
-        : { ok: true, ...this.getStatus(), streams: this.getAllStatuses() };
+        : {
+            ok: true,
+            ...this.getStatus(),
+            streams: this.getAllStatuses(),
+            h264Streams: this.getH264Streams ? this.getH264Streams() : [],
+          };
       res.end(JSON.stringify(payload));
       return true;
     }
@@ -500,12 +509,13 @@ function buildObsDashboardHtml(): string {
       try {
         const res = await fetch('/api/obs-cam/status', { cache: 'no-store' });
         const data = await res.json();
-        const list = Array.isArray(data.streams) ? data.streams : [];
-        if (!list.length) {
+        const mjpegList = Array.isArray(data.streams) ? data.streams : [];
+        const h264List = Array.isArray(data.h264Streams) ? data.h264Streams : [];
+        if (!mjpegList.length && !h264List.length) {
           grid.innerHTML = '<div class="empty">Aún no hay cámaras transmitiendo. Enciende una desde <strong>Cámaras &amp; Sensor → Cámaras Remotas (OBS)</strong> en tu celular o tablet.</div>';
           return;
         }
-        grid.innerHTML = list.map((s) => {
+        const mjpegHtml = mjpegList.map((s) => {
           const viewUrl = origin + '/api/obs-cam/' + encodeURIComponent(s.camId) + '/view';
           const mjpegUrl = origin + '/api/obs-cam/' + encodeURIComponent(s.camId) + '/stream.mjpg';
           const snapUrl = '/api/obs-cam/' + encodeURIComponent(s.camId) + '/snapshot.jpg?t=' + Date.now();
@@ -513,13 +523,29 @@ function buildObsDashboardHtml(): string {
           return '<div class="card ' + (s.active ? 'active' : '') + '">'
             + '<div class="preview">' + (s.active ? '<img src="' + snapUrl + '" alt="" />' : 'Cámara apagada • esperando señal...') + '</div>'
             + '<div class="body">'
-            + '<div class="title"><strong>' + (s.deviceName || s.camId) + '</strong><span class="badge ' + (s.active ? 'on' : '') + '">' + (s.active ? '● EN VIVO' : 'Offline') + '</span></div>'
+            + '<div class="title"><strong>' + (s.deviceName || s.camId) + ' (MJPEG)</strong><span class="badge ' + (s.active ? 'on' : '') + '">' + (s.active ? '● EN VIVO' : 'Offline') + '</span></div>'
             + '<div style="font-size:12px;color:#94a3b8;">' + info + '</div>'
             + '<div class="url-row"><code>' + viewUrl + '</code><button class="primary" onclick="copy(\\'' + viewUrl + '\\')">Copiar Browser</button></div>'
             + '<div class="url-row"><code>' + mjpegUrl + '</code><button onclick="copy(\\'' + mjpegUrl + '\\')">Copiar MJPEG</button></div>'
             + '<div class="url-row"><a class="btn" href="' + viewUrl + '" target="_blank">Abrir en vivo ↗</a></div>'
             + '</div></div>';
         }).join('');
+        const h264Html = h264List.map((s) => {
+          const tsUrl = origin + '/api/obs-cam/' + encodeURIComponent(s.camId) + '/stream.ts';
+          const h264Url = origin + '/api/obs-cam/' + encodeURIComponent(s.camId) + '/stream.h264';
+          const previewUrl = '/api/obs-cam/' + encodeURIComponent(s.camId) + '/h264/preview.jpg?t=' + Date.now();
+          const mb = ((s.bytesReceived || 0) / (1024 * 1024)).toFixed(1);
+          const info = s.width && s.height ? (s.width + '×' + s.height + ' • ' + s.fps + ' fps • ' + s.bitrateKbps + ' kbps • ' + mb + ' MB') : 'Sin señal';
+          return '<div class="card ' + (s.active ? 'active' : '') + '">'
+            + '<div class="preview">' + (s.active ? '<img src="' + previewUrl + '" alt="" onerror="this.style.opacity=0.2" />' : 'H.264 apagada • esperando señal...') + '</div>'
+            + '<div class="body">'
+            + '<div class="title"><strong>' + (s.deviceName || s.camId) + ' (H.264 HW)</strong><span class="badge ' + (s.active ? 'on' : '') + '">' + (s.active ? '● H.264 VIVO' : 'Offline') + '</span></div>'
+            + '<div style="font-size:12px;color:#94a3b8;">' + info + '</div>'
+            + '<div class="url-row"><code>' + tsUrl + '</code><button class="primary" onclick="copy(\\'' + tsUrl + '\\')">Copiar OBS (.ts)</button></div>'
+            + '<div class="url-row"><code>' + h264Url + '</code><button onclick="copy(\\'' + h264Url + '\\')">Copiar Raw .h264</button></div>'
+            + '</div></div>';
+        }).join('');
+        grid.innerHTML = h264Html + mjpegHtml;
       } catch (e) {
         grid.innerHTML = '<div class="empty">No se pudo leer /api/obs-cam/status</div>';
       }

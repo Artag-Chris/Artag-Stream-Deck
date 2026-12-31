@@ -64,6 +64,8 @@ export class RemoteCamerasPanel {
                     const isSelf = n.id === myId;
                     const obsViewUrl = `http://127.0.0.1:3030/api/obs-cam/${encodeURIComponent(n.id)}/view`;
                     const obsMjpegUrl = `http://127.0.0.1:3030/api/obs-cam/${encodeURIComponent(n.id)}/stream.mjpg`;
+                    const obsH264Url = `http://127.0.0.1:3030/api/obs-cam/${encodeURIComponent(n.id)}/stream.h264`;
+                    const isH264 = n.engine === 'h264';
                     const statusText = n.enabled
                       ? n.online
                         ? 'Encendida'
@@ -94,6 +96,10 @@ export class RemoteCamerasPanel {
                         ${n.warning ? `<div class="rcam-warn">⚠️ ${escapeAttr(n.warning)}</div>` : ''}
 
                         <div class="rcam-controls">
+                          <select data-rcam-engine="${escapeAttr(n.id)}" title="Motor de video">
+                            <option value="jpeg" ${!isH264 ? 'selected' : ''}>WebView MJPEG</option>
+                            <option value="h264" ${isH264 ? 'selected' : ''}>H.264 Nativo (HW)</option>
+                          </select>
                           <select data-rcam-res="${escapeAttr(n.id)}" title="Resolución">
                             <option value="480p" ${n.resolution === '480p' ? 'selected' : ''}>480p (rápida)</option>
                             <option value="720p" ${n.resolution === '720p' ? 'selected' : ''}>720p</option>
@@ -109,6 +115,7 @@ export class RemoteCamerasPanel {
                             <option value="24" ${n.fps === 24 ? 'selected' : ''}>24 fps</option>
                             <option value="30" ${n.fps === 30 ? 'selected' : ''}>30 fps</option>
                           </select>
+                          ${isH264 && n.facing === 'environment' ? `<button type="button" class="chip-btn ${n.torch ? 'active' : ''}" data-rcam-torch="${escapeAttr(n.id)}">${n.torch ? '🔦 Luz ON' : '🔦 Luz'}</button>` : ''}
                           <label class="rcam-q">
                             <span>Q ${n.quality}%</span>
                             <input type="range" min="40" max="90" step="2" value="${n.quality}" data-rcam-quality="${escapeAttr(n.id)}" />
@@ -116,11 +123,10 @@ export class RemoteCamerasPanel {
                         </div>
 
                         <div class="rcam-url">
-                          OBS Browser: <code>${escapeAttr(obsViewUrl)}</code>
+                          ${isH264 ? `OBS H.264: <code>${escapeAttr(obsH264Url)}</code>` : `OBS Browser: <code>${escapeAttr(obsViewUrl)}</code>`}
                         </div>
                         <div class="rcam-card-btns" style="flex-wrap:wrap;">
-                          <button type="button" class="chip-btn" data-rcam-copy="${escapeAttr(obsViewUrl)}">Copiar Browser OBS</button>
-                          <button type="button" class="chip-btn" data-rcam-copy="${escapeAttr(obsMjpegUrl)}">Copiar MJPEG</button>
+                          ${isH264 ? `<button type="button" class="chip-btn" data-rcam-copy="${escapeAttr(obsH264Url)}">Copiar H.264 OBS</button>` : `<button type="button" class="chip-btn" data-rcam-copy="${escapeAttr(obsViewUrl)}">Copiar Browser OBS</button><button type="button" class="chip-btn" data-rcam-copy="${escapeAttr(obsMjpegUrl)}">Copiar MJPEG</button>`}
                           <button type="button" class="chip-btn" data-rcam-copy="http://127.0.0.1:3030/api/obs-cam">Panel PC</button>
                         </div>
                       </div>
@@ -174,6 +180,8 @@ export class RemoteCamerasPanel {
         facing: cur.facing,
         fps: cur.fps,
         quality: cur.quality,
+        engine: cur.engine || 'jpeg',
+        torch: Boolean(cur.torch),
         ...patch,
       });
     };
@@ -194,6 +202,17 @@ export class RemoteCamerasPanel {
       });
     });
 
+    container.querySelectorAll<HTMLSelectElement>('[data-rcam-engine]').forEach((sel) => {
+      sel.addEventListener('change', () => sendNodePatch(sel.dataset.rcamEngine!, { engine: sel.value }));
+    });
+    container.querySelectorAll<HTMLButtonElement>('[data-rcam-torch]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.rcamTorch!;
+        const cur = nodeById.get(id);
+        if (!cur) return;
+        sendNodePatch(id, { torch: !cur.torch });
+      });
+    });
     container.querySelectorAll<HTMLSelectElement>('[data-rcam-res]').forEach((sel) => {
       sel.addEventListener('change', () => sendNodePatch(sel.dataset.rcamRes!, { resolution: sel.value }));
     });

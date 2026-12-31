@@ -17,6 +17,8 @@ export type RemoteCameraResolution = '480p' | '720p' | '1080p' | '4k';
 
 export type RemoteCameraFacing = 'environment' | 'user';
 
+export type RemoteCameraEngine = 'jpeg' | 'h264';
+
 export interface RemoteCameraNode {
   id: string;
   name: string;
@@ -25,6 +27,8 @@ export interface RemoteCameraNode {
   facing: RemoteCameraFacing;
   fps: number;
   quality: number;
+  engine: RemoteCameraEngine;
+  torch: boolean;
   online: boolean;
   streaming: boolean;
   temperatureC: number | null;

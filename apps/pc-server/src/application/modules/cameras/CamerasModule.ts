@@ -6,6 +6,7 @@ import {
   type CamerasState,
   type CameraStreamMode,
   type ModuleDescriptor,
+  type RemoteCameraEngine,
   type RemoteCameraFacing,
   type RemoteCameraNode,
   type RemoteCameraResolution,
@@ -20,6 +21,7 @@ import type { RemoteCameraNodesStorePort } from '../../../infrastructure/adapter
 
 const VALID_REMOTE_RES = new Set<RemoteCameraResolution>(['480p', '720p', '1080p', '4k']);
 const VALID_REMOTE_FACING = new Set<RemoteCameraFacing>(['environment', 'user']);
+const VALID_REMOTE_ENGINE = new Set<RemoteCameraEngine>(['jpeg', 'h264']);
 
 function sanitizeNodeId(raw: unknown): string {
   return String(raw ?? '')
@@ -86,7 +88,13 @@ export class CamerasModule implements DeckModulePort {
   ) {
     if (this.remoteNodesStore) {
       for (const node of this.remoteNodesStore.load()) {
-        this.remoteNodes.set(node.id, { ...node, online: false, streaming: false });
+        this.remoteNodes.set(node.id, {
+          ...node,
+          engine: node.engine === 'h264' ? 'h264' : 'jpeg',
+          torch: Boolean(node.torch),
+          online: false,
+          streaming: false,
+        });
       }
       this.state = { ...this.state, remoteNodes: this.listRemoteNodes() };
     }
@@ -236,6 +244,8 @@ export class CamerasModule implements DeckModulePort {
                 facing: 'environment',
                 fps: 24,
                 quality: 66,
+                engine: 'jpeg',
+                torch: false,
                 online: true,
                 streaming: false,
                 temperatureC: null,
@@ -262,6 +272,10 @@ export class CamerasModule implements DeckModulePort {
               : existing.facing,
             fps: clampNum(payload?.fps, 10, 30, existing.fps),
             quality: clampNum(payload?.quality, 40, 92, existing.quality),
+            engine: VALID_REMOTE_ENGINE.has(payload?.engine as RemoteCameraEngine)
+              ? (payload!.engine as RemoteCameraEngine)
+              : existing.engine || 'jpeg',
+            torch: typeof payload?.torch === 'boolean' ? payload.torch : Boolean(existing.torch),
             warning: payload?.enabled ? '' : existing.warning,
           };
           this.remoteNodes.set(id, next);

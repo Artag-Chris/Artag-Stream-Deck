@@ -28,6 +28,14 @@ public class MainActivity extends BridgeActivity {
 
     private ShareBridge shareBridge;
     private BluetoothBridge bluetoothBridge;
+    private NativeObsCamBridge nativeObsCamBridge;
+
+    private NativeObsCamBridge getNativeObsCamBridge() {
+        if (nativeObsCamBridge == null) {
+            nativeObsCamBridge = new NativeObsCamBridge(this);
+        }
+        return nativeObsCamBridge;
+    }
 
     private ShareBridge getShareBridge() {
         if (shareBridge == null) {
@@ -165,6 +173,31 @@ public class MainActivity extends BridgeActivity {
                     REQ_CAMERA
                 ));
             }
+        }
+
+        @JavascriptInterface
+        public String getNativeCameraCapabilities() {
+            return getNativeObsCamBridge().getCapabilitiesJson();
+        }
+
+        @JavascriptInterface
+        public String startNativeH264Stream(String pushUrl, String facing, int width, int height, int fps, int bitrateBps) {
+            return getNativeObsCamBridge().startH264Stream(pushUrl, facing, width, height, fps, bitrateBps);
+        }
+
+        @JavascriptInterface
+        public void stopNativeH264Stream() {
+            getNativeObsCamBridge().stopH264Stream();
+        }
+
+        @JavascriptInterface
+        public String getNativeH264Status() {
+            return getNativeObsCamBridge().getH264StatusJson();
+        }
+
+        @JavascriptInterface
+        public void setNativeCameraTorch(boolean enabled) {
+            getNativeObsCamBridge().setTorch(enabled);
         }
 
         @JavascriptInterface
