@@ -37,6 +37,7 @@ function createMocks() {
     async getSnapshot(): Promise<CamerasState> {
       return {
         cameras: cameras.map((c) => ({ ...c })),
+        remoteNodes: [],
         events: [...events],
         lastMotionNotification: lastNotif,
         armedCount: cameras.filter((c) => c.motionArmed).length,

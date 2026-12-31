@@ -35,6 +35,7 @@ import { LocalGeminiCliAdapter } from './infrastructure/adapters/out/gemini/Loca
 import { LocalHarnessConfigAdapter } from './infrastructure/adapters/out/agents/LocalHarnessConfigAdapter.js';
 import { LocalAgentAnnotationsAdapter } from './infrastructure/adapters/out/agents/LocalAgentAnnotationsAdapter.js';
 import { LocalCamerasAdapter } from './infrastructure/adapters/out/cameras/LocalCamerasAdapter.js';
+import { LocalRemoteCameraNodesStore } from './infrastructure/adapters/out/cameras/LocalRemoteCameraNodesStore.js';
 import { LocalMacrosAdapter } from './infrastructure/adapters/out/macros/LocalMacrosAdapter.js';
 import { ObsWebSocketAdapter } from './infrastructure/adapters/out/obs/ObsWebSocketAdapter.js';
 import { HttpWsShareHubAdapter } from './infrastructure/adapters/out/share/HttpWsShareHubAdapter.js';
@@ -166,7 +167,8 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
       agentAnnotations
     );
     modules.push(agentsModule);
-    camerasModule = new CamerasModule(camerasAdapter, windowControl);
+    const remoteCamNodesStore = new LocalRemoteCameraNodesStore();
+    camerasModule = new CamerasModule(camerasAdapter, windowControl, true, remoteCamNodesStore);
     modules.push(camerasModule);
     macrosModule = new MacrosModule(macrosAdapter);
     modules.push(macrosModule);

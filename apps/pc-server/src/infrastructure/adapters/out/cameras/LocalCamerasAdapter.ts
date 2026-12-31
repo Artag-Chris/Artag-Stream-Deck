@@ -237,6 +237,7 @@ export class LocalCamerasAdapter implements CamerasPort {
 
     return {
       cameras: [...this.store.cameras],
+      remoteNodes: [],
       events: [...this.store.events],
       lastMotionNotification: this.store.lastMotionNotification,
       armedCount: this.store.cameras.filter((c) => c.motionArmed).length,

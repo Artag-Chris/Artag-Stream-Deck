@@ -427,7 +427,7 @@ export class WebSocketGateway {
     }
 
     // OBS Cam local viewer & MJPEG stream (solo loopback por privacidad)
-    if (urlPath.startsWith('/api/obs-cam/')) {
+    if (urlPath === '/api/obs-cam' || urlPath.startsWith('/api/obs-cam/')) {
       if (!isLoopbackAddress(req.socket.remoteAddress)) {
         this.sendJson(res, 403, { ok: false, error: 'Solo accesible desde este PC (loopback)' });
         return;

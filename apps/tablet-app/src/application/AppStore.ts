@@ -860,8 +860,13 @@ export class AppStore {
       this.state.activeAlert,
       (t, d) => this.triggerCompletionAlert(t, d)
     );
+    const prevCam = this.state.moduleStates.cameras as CamerasState | undefined;
+    const mergedCam: CamerasState = {
+      ...camSt,
+      remoteNodes: prevCam?.remoteNodes ?? [],
+    };
     this.patch({
-      moduleStates: { ...this.state.moduleStates, cameras: camSt },
+      moduleStates: { ...this.state.moduleStates, cameras: mergedCam },
       activeAlert: nextAlert,
     });
   }

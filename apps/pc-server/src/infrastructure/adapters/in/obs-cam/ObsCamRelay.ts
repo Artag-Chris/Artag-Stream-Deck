@@ -7,6 +7,7 @@ const STALE_AFTER_MS = 10_000;
 const MJPEG_BOUNDARY = 'artagobscam';
 
 export interface ObsCamStatus {
+  camId: string;
   active: boolean;
   deviceName: string;
   width: number;
@@ -18,29 +19,83 @@ export interface ObsCamStatus {
   viewers: number;
 }
 
+interface StreamSlot {
+  camId: string;
+  activeSocket: WebSocket | null;
+  latestFrame: Buffer | null;
+  deviceName: string;
+  width: number;
+  height: number;
+  lastFrameAt: number;
+  frameCount: number;
+  mjpegViewers: Set<http.ServerResponse>;
+  windowStart: number;
+  windowFrames: number;
+  windowBytes: number;
+  measuredFps: number;
+  measuredBitrateKbps: number;
+}
+
+function sanitizeCamId(raw: string | null | undefined): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '')
+    .slice(0, 48);
+  return cleaned || 'default';
+}
+
+function createSlot(camId: string): StreamSlot {
+  return {
+    camId,
+    activeSocket: null,
+    latestFrame: null,
+    deviceName: '',
+    width: 0,
+    height: 0,
+    lastFrameAt: 0,
+    frameCount: 0,
+    mjpegViewers: new Set<http.ServerResponse>(),
+    windowStart: Date.now(),
+    windowFrames: 0,
+    windowBytes: 0,
+    measuredFps: 0,
+    measuredBitrateKbps: 0,
+  };
+}
+
 export class ObsCamRelay {
   private readonly pushWss: WebSocketServer;
-  private activeSocket: WebSocket | null = null;
-  private latestFrame: Buffer | null = null;
-  private deviceName = '';
-  private width = 0;
-  private height = 0;
-  private lastFrameAt = 0;
-  private frameCount = 0;
-  private readonly mjpegViewers = new Set<http.ServerResponse>();
-
-  // Rolling 2s window for FPS and bitrate telemetry
-  private windowStart = Date.now();
-  private windowFrames = 0;
-  private windowBytes = 0;
-  private measuredFps = 0;
-  private measuredBitrateKbps = 0;
+  private readonly slots = new Map<string, StreamSlot>();
+  private lastActiveCamId = 'default';
 
   constructor() {
     this.pushWss = new WebSocketServer({
       noServer: true,
       maxPayload: MAX_FRAME_BYTES,
     });
+  }
+
+  private getOrCreateSlot(camId: string): StreamSlot {
+    const id = sanitizeCamId(camId);
+    let slot = this.slots.get(id);
+    if (!slot) {
+      slot = createSlot(id);
+      this.slots.set(id, slot);
+    }
+    return slot;
+  }
+
+  private resolveReadSlot(camId?: string): StreamSlot | null {
+    if (camId) {
+      return this.slots.get(sanitizeCamId(camId)) || null;
+    }
+    const last = this.slots.get(this.lastActiveCamId);
+    if (last && (last.activeSocket?.readyState === 1 || last.latestFrame)) return last;
+    for (const slot of this.slots.values()) {
+      if (slot.activeSocket?.readyState === 1 || slot.latestFrame) return slot;
+    }
+    return null;
   }
 
   handleUpgrade(
@@ -50,34 +105,49 @@ export class ObsCamRelay {
     parsedUrl: URL,
     deviceNameFallback: string
   ): void {
+    const camId = sanitizeCamId(parsedUrl.searchParams.get('camId') || 'default');
     const queryName = (parsedUrl.searchParams.get('device') || '').trim().slice(0, 64);
     const widthParam = Number(parsedUrl.searchParams.get('w') || 0);
     const heightParam = Number(parsedUrl.searchParams.get('h') || 0);
 
     this.pushWss.handleUpgrade(req, socket, head, (ws) => {
-      this.attachProducer(ws, queryName || deviceNameFallback || 'Cámara Android', widthParam, heightParam);
+      this.attachProducer(
+        camId,
+        ws,
+        queryName || deviceNameFallback || 'Cámara Android',
+        widthParam,
+        heightParam
+      );
     });
   }
 
-  private attachProducer(ws: WebSocket, name: string, width: number, height: number): void {
-    if (this.activeSocket && this.activeSocket !== ws) {
+  private attachProducer(
+    camId: string,
+    ws: WebSocket,
+    name: string,
+    width: number,
+    height: number
+  ): void {
+    const slot = this.getOrCreateSlot(camId);
+    if (slot.activeSocket && slot.activeSocket !== ws) {
       try {
-        this.activeSocket.close(1000, 'replaced_by_new_camera');
+        slot.activeSocket.close(1000, 'replaced_by_new_camera');
       } catch {
         // ignore
       }
     }
-    this.activeSocket = ws;
-    this.deviceName = name;
-    this.width = Number.isFinite(width) && width > 0 ? Math.round(width) : 0;
-    this.height = Number.isFinite(height) && height > 0 ? Math.round(height) : 0;
-    this.windowStart = Date.now();
-    this.windowFrames = 0;
-    this.windowBytes = 0;
+    slot.activeSocket = ws;
+    slot.deviceName = name;
+    slot.width = Number.isFinite(width) && width > 0 ? Math.round(width) : 0;
+    slot.height = Number.isFinite(height) && height > 0 ? Math.round(height) : 0;
+    slot.windowStart = Date.now();
+    slot.windowFrames = 0;
+    slot.windowBytes = 0;
+    this.lastActiveCamId = slot.camId;
 
     ws.on('message', (data: Buffer | ArrayBuffer | Buffer[], isBinary: boolean) => {
       if (!isBinary) {
-        this.handleMetaMessage(data);
+        this.handleMetaMessage(slot, data);
         return;
       }
       const frame = Array.isArray(data)
@@ -86,120 +156,184 @@ export class ObsCamRelay {
           ? data
           : Buffer.from(data);
       if (frame.length < 4 || frame.length > MAX_FRAME_BYTES) return;
-      // Basic JPEG SOI check (0xFF 0xD8)
       if (frame[0] !== 0xff || frame[1] !== 0xd8) return;
-      this.pushFrame(frame);
+      this.pushFrameToSlot(slot, frame);
     });
 
     const cleanup = () => {
-      if (this.activeSocket === ws) {
-        this.activeSocket = null;
-        this.measuredFps = 0;
-        this.measuredBitrateKbps = 0;
+      if (slot.activeSocket === ws) {
+        slot.activeSocket = null;
+        slot.latestFrame = null;
+        slot.measuredFps = 0;
+        slot.measuredBitrateKbps = 0;
       }
     };
     ws.on('close', cleanup);
     ws.on('error', cleanup);
   }
 
-  private handleMetaMessage(raw: Buffer | ArrayBuffer | Buffer[]): void {
+  private handleMetaMessage(slot: StreamSlot, raw: Buffer | ArrayBuffer | Buffer[]): void {
     try {
       const text = (Array.isArray(raw) ? Buffer.concat(raw) : Buffer.from(raw as ArrayBuffer))
         .toString('utf8')
         .trim();
       if (!text || text.length > 1024) return;
       const meta = JSON.parse(text) as { width?: number; height?: number; deviceName?: string };
-      if (typeof meta.width === 'number' && meta.width > 0) this.width = Math.round(meta.width);
-      if (typeof meta.height === 'number' && meta.height > 0) this.height = Math.round(meta.height);
+      if (typeof meta.width === 'number' && meta.width > 0) slot.width = Math.round(meta.width);
+      if (typeof meta.height === 'number' && meta.height > 0) slot.height = Math.round(meta.height);
       if (typeof meta.deviceName === 'string' && meta.deviceName.trim()) {
-        this.deviceName = meta.deviceName.trim().slice(0, 64);
+        slot.deviceName = meta.deviceName.trim().slice(0, 64);
       }
     } catch {
       // Ignore malformed metadata frames
     }
   }
 
-  pushFrame(frame: Buffer): void {
-    const now = Date.now();
-    this.latestFrame = frame;
-    this.lastFrameAt = now;
-    this.frameCount += 1;
-    this.windowFrames += 1;
-    this.windowBytes += frame.length;
+  pushFrame(frame: Buffer, camId = 'default'): void {
+    const slot = this.getOrCreateSlot(camId);
+    this.lastActiveCamId = slot.camId;
+    this.pushFrameToSlot(slot, frame);
+  }
 
-    const elapsedMs = now - this.windowStart;
+  private pushFrameToSlot(slot: StreamSlot, frame: Buffer): void {
+    const now = Date.now();
+    slot.latestFrame = frame;
+    slot.lastFrameAt = now;
+    slot.frameCount += 1;
+    slot.windowFrames += 1;
+    slot.windowBytes += frame.length;
+    this.lastActiveCamId = slot.camId;
+
+    const elapsedMs = now - slot.windowStart;
     if (elapsedMs >= 1000) {
-      this.measuredFps = Math.round((this.windowFrames * 1000) / elapsedMs);
-      this.measuredBitrateKbps = Math.round((this.windowBytes * 8) / elapsedMs);
-      this.windowStart = now;
-      this.windowFrames = 0;
-      this.windowBytes = 0;
+      slot.measuredFps = Math.round((slot.windowFrames * 1000) / elapsedMs);
+      slot.measuredBitrateKbps = Math.round((slot.windowBytes * 8) / elapsedMs);
+      slot.windowStart = now;
+      slot.windowFrames = 0;
+      slot.windowBytes = 0;
     }
 
-    if (this.mjpegViewers.size === 0) return;
+    if (slot.mjpegViewers.size === 0) return;
     const header = Buffer.from(
       `--${MJPEG_BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.length}\r\n\r\n`,
       'ascii'
     );
     const footer = Buffer.from('\r\n', 'ascii');
-    for (const res of this.mjpegViewers) {
+    for (const res of slot.mjpegViewers) {
       if (res.destroyed || res.writableEnded) {
-        this.mjpegViewers.delete(res);
+        slot.mjpegViewers.delete(res);
         continue;
       }
-      // Drop frames for slow consumers instead of accumulating unbounded latency
       if (res.writableLength > MAX_FRAME_BYTES) continue;
       try {
         res.write(header);
         res.write(frame);
         res.write(footer);
       } catch {
-        this.mjpegViewers.delete(res);
+        slot.mjpegViewers.delete(res);
       }
     }
   }
 
-  getStatus(): ObsCamStatus {
-    const isFresh = this.lastFrameAt > 0 && Date.now() - this.lastFrameAt < STALE_AFTER_MS;
-    const active = Boolean(this.activeSocket && this.activeSocket.readyState === 1) || isFresh;
+  private slotToStatus(slot: StreamSlot | null, fallbackCamId = 'default'): ObsCamStatus {
+    if (!slot) {
+      return {
+        camId: fallbackCamId,
+        active: false,
+        deviceName: '',
+        width: 0,
+        height: 0,
+        fps: 0,
+        bitrateKbps: 0,
+        lastFrameAt: 0,
+        frameCount: 0,
+        viewers: 0,
+      };
+    }
+    const isFresh = slot.lastFrameAt > 0 && Date.now() - slot.lastFrameAt < STALE_AFTER_MS;
+    const active = Boolean(slot.activeSocket && slot.activeSocket.readyState === 1) || isFresh;
     return {
+      camId: slot.camId,
       active,
-      deviceName: active ? this.deviceName : '',
-      width: this.width,
-      height: this.height,
-      fps: active ? this.measuredFps : 0,
-      bitrateKbps: active ? this.measuredBitrateKbps : 0,
-      lastFrameAt: this.lastFrameAt,
-      frameCount: this.frameCount,
-      viewers: this.mjpegViewers.size,
+      deviceName: slot.deviceName || slot.camId,
+      width: slot.width,
+      height: slot.height,
+      fps: active ? slot.measuredFps : 0,
+      bitrateKbps: active ? slot.measuredBitrateKbps : 0,
+      lastFrameAt: slot.lastFrameAt,
+      frameCount: slot.frameCount,
+      viewers: slot.mjpegViewers.size,
     };
+  }
+
+  getStatus(camId?: string): ObsCamStatus {
+    return this.slotToStatus(this.resolveReadSlot(camId), camId ? sanitizeCamId(camId) : 'default');
+  }
+
+  getAllStatuses(): ObsCamStatus[] {
+    return Array.from(this.slots.values()).map((s) => this.slotToStatus(s, s.camId));
   }
 
   serveHttp(req: http.IncomingMessage, res: http.ServerResponse, urlPath: string): boolean {
     if (req.method !== 'GET') return false;
 
-    if (urlPath === '/api/obs-cam/status') {
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify({ ok: true, ...this.getStatus() }));
+    const cleanPath = urlPath.replace(/\/+$/, '') || '/';
+    if (cleanPath === '/api/obs-cam') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(buildObsDashboardHtml());
       return true;
     }
 
-    if (urlPath === '/api/obs-cam/snapshot.jpg') {
-      if (!this.latestFrame) {
+    const bareCamMatch = cleanPath.match(/^\/api\/obs-cam\/([a-zA-Z0-9_-]+)$/);
+    const perCamMatch = cleanPath.match(/^\/api\/obs-cam\/([a-zA-Z0-9_-]+)\/(status|snapshot\.jpg|stream\.mjpg|view)$/);
+    const reserved = new Set(['status', 'snapshot.jpg', 'stream.mjpg', 'view']);
+    const bareCamId = bareCamMatch && !reserved.has(bareCamMatch[1]) ? sanitizeCamId(bareCamMatch[1]) : undefined;
+
+    const camId = perCamMatch ? sanitizeCamId(perCamMatch[1]) : bareCamId;
+    const action = perCamMatch
+      ? perCamMatch[2]
+      : bareCamId
+        ? 'view'
+        : cleanPath === '/api/obs-cam/status'
+          ? 'status'
+          : cleanPath === '/api/obs-cam/snapshot.jpg'
+            ? 'snapshot.jpg'
+            : cleanPath === '/api/obs-cam/stream.mjpg'
+              ? 'stream.mjpg'
+              : cleanPath === '/api/obs-cam/view'
+                ? 'view'
+                : null;
+
+    if (!action) return false;
+
+    if (action === 'status') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      const payload = camId
+        ? { ok: true, ...this.getStatus(camId) }
+        : { ok: true, ...this.getStatus(), streams: this.getAllStatuses() };
+      res.end(JSON.stringify(payload));
+      return true;
+    }
+
+    const slot = camId ? this.getOrCreateSlot(camId) : this.resolveReadSlot();
+
+    if (action === 'snapshot.jpg') {
+      if (!slot?.latestFrame) {
         res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
         res.end(JSON.stringify({ ok: false, error: 'Sin señal de cámara todavía' }));
         return true;
       }
       res.writeHead(200, {
         'Content-Type': 'image/jpeg',
-        'Content-Length': this.latestFrame.length,
+        'Content-Length': slot.latestFrame.length,
         'Cache-Control': 'no-store, no-cache, must-revalidate',
       });
-      res.end(this.latestFrame);
+      res.end(slot.latestFrame);
       return true;
     }
 
-    if (urlPath === '/api/obs-cam/stream.mjpg') {
+    if (action === 'stream.mjpg') {
+      const target = slot || this.getOrCreateSlot('default');
       res.writeHead(200, {
         'Content-Type': `multipart/x-mixed-replace; boundary=${MJPEG_BOUNDARY}`,
         'Cache-Control': 'no-store, no-cache, must-revalidate, pre-check=0, post-check=0, max-age=0',
@@ -208,18 +342,18 @@ export class ObsCamRelay {
         'X-Accel-Buffering': 'no',
       });
       res.flushHeaders?.();
-      this.mjpegViewers.add(res);
+      target.mjpegViewers.add(res);
 
-      if (this.latestFrame) {
+      if (target.latestFrame) {
         res.write(
-          `--${MJPEG_BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: ${this.latestFrame.length}\r\n\r\n`
+          `--${MJPEG_BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: ${target.latestFrame.length}\r\n\r\n`
         );
-        res.write(this.latestFrame);
+        res.write(target.latestFrame);
         res.write('\r\n');
       }
 
       const drop = () => {
-        this.mjpegViewers.delete(res);
+        target.mjpegViewers.delete(res);
       };
       req.on('close', drop);
       req.on('error', drop);
@@ -228,9 +362,10 @@ export class ObsCamRelay {
       return true;
     }
 
-    if (urlPath === '/api/obs-cam/view') {
+    if (action === 'view') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(OBS_VIEWER_HTML);
+      const base = camId ? `/api/obs-cam/${camId}` : '/api/obs-cam';
+      res.end(buildObsViewerHtml(base));
       return true;
     }
 
@@ -238,27 +373,31 @@ export class ObsCamRelay {
   }
 
   close(): void {
-    for (const res of this.mjpegViewers) {
-      try {
-        res.end();
-      } catch {
-        // ignore
+    for (const slot of this.slots.values()) {
+      for (const res of slot.mjpegViewers) {
+        try {
+          res.end();
+        } catch {
+          // ignore
+        }
+      }
+      slot.mjpegViewers.clear();
+      if (slot.activeSocket) {
+        try {
+          slot.activeSocket.terminate();
+        } catch {
+          // ignore
+        }
+        slot.activeSocket = null;
       }
     }
-    this.mjpegViewers.clear();
-    if (this.activeSocket) {
-      try {
-        this.activeSocket.terminate();
-      } catch {
-        // ignore
-      }
-      this.activeSocket = null;
-    }
+    this.slots.clear();
     this.pushWss.close();
   }
 }
 
-const OBS_VIEWER_HTML = `<!doctype html>
+function buildObsViewerHtml(basePath: string): string {
+  return `<!doctype html>
 <html lang="es">
 <head>
   <meta charset="utf-8" />
@@ -279,10 +418,10 @@ const OBS_VIEWER_HTML = `<!doctype html>
   </style>
 </head>
 <body>
-  <img id="feed" alt="" src="/api/obs-cam/stream.mjpg" />
+  <img id="feed" alt="" src="${basePath}/stream.mjpg" />
   <div id="waiting" class="waiting hidden">
     <span class="dot"></span>
-    <span>Esperando señal de Cámara OBS desde tu celular...</span>
+    <span>Esperando señal de Cámara OBS...</span>
   </div>
   <script>
     const feed = document.getElementById('feed');
@@ -293,19 +432,101 @@ const OBS_VIEWER_HTML = `<!doctype html>
       if (retryTimer) return;
       retryTimer = setTimeout(() => {
         retryTimer = null;
-        feed.src = '/api/obs-cam/stream.mjpg?t=' + Date.now();
+        feed.src = '${basePath}/stream.mjpg?t=' + Date.now();
       }, 1500);
     }
     feed.addEventListener('load', () => waiting.classList.add('hidden'));
     feed.addEventListener('error', scheduleReload);
     setInterval(async () => {
       try {
-        const res = await fetch('/api/obs-cam/status', { cache: 'no-store' });
+        const res = await fetch('${basePath}/status', { cache: 'no-store' });
         const st = await res.json();
         if (st.active) waiting.classList.add('hidden');
-        else if (!st.frameCount) waiting.classList.remove('hidden');
+        else waiting.classList.remove('hidden');
       } catch {}
-    }, 2500);
+    }, 2000);
   </script>
 </body>
 </html>`;
+}
+
+function buildObsDashboardHtml(): string {
+  return `<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Artag OBS Cams — URLs para OBS</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px; background: #090d16; color: #f8fafc; font-family: system-ui, sans-serif; }
+    h1 { margin: 0 0 6px; font-size: 22px; }
+    .sub { color: #94a3b8; font-size: 14px; margin-bottom: 20px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+    .card { background: #111827; border: 1px solid #1f2937; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; }
+    .card.active { border-color: #10b981; }
+    .preview { aspect-ratio: 16/9; background: #000; display: flex; align-items: center; justify-content: center; color: #64748b; font-size: 13px; }
+    .preview img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .body { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .title { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .badge { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: #1f2937; color: #cbd5e1; }
+    .badge.on { background: rgba(16,185,129,.2); color: #6ee7b7; }
+    .url-row { display: flex; gap: 6px; align-items: center; }
+    code { flex: 1; background: #020617; border: 1px solid #1e293b; border-radius: 8px; padding: 7px 9px; font-size: 12px; color: #e2e8f0; overflow-x: auto; white-space: nowrap; }
+    button, a.btn { background: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 8px; padding: 7px 10px; font-size: 12px; cursor: pointer; text-decoration: none; white-space: nowrap; }
+    button:hover, a.btn:hover { background: #334155; }
+    button.primary { background: #059669; border-color: #10b981; }
+    .empty { padding: 32px; text-align: center; background: #111827; border: 1px dashed #334155; border-radius: 14px; color: #94a3b8; }
+    .toast { position: fixed; bottom: 20px; right: 20px; background: #059669; color: #fff; padding: 10px 14px; border-radius: 10px; font-size: 13px; display: none; }
+  </style>
+</head>
+<body>
+  <h1>Artag Stream Deck — Cámaras para OBS</h1>
+  <div class="sub">Copia en 1 clic la URL para <strong>Browser Source</strong> (recomendada) o <strong>Media Source (MJPEG)</strong> en OBS Studio.</div>
+  <div id="grid" class="grid"></div>
+  <div id="toast" class="toast">URL copiada</div>
+  <script>
+    const origin = location.origin;
+    const grid = document.getElementById('grid');
+    const toast = document.getElementById('toast');
+    function copy(text) {
+      navigator.clipboard.writeText(text).then(() => {
+        toast.textContent = 'Copiada: ' + text;
+        toast.style.display = 'block';
+        setTimeout(() => toast.style.display = 'none', 2200);
+      });
+    }
+    async function refresh() {
+      try {
+        const res = await fetch('/api/obs-cam/status', { cache: 'no-store' });
+        const data = await res.json();
+        const list = Array.isArray(data.streams) ? data.streams : [];
+        if (!list.length) {
+          grid.innerHTML = '<div class="empty">Aún no hay cámaras transmitiendo. Enciende una desde <strong>Cámaras &amp; Sensor → Cámaras Remotas (OBS)</strong> en tu celular o tablet.</div>';
+          return;
+        }
+        grid.innerHTML = list.map((s) => {
+          const viewUrl = origin + '/api/obs-cam/' + encodeURIComponent(s.camId) + '/view';
+          const mjpegUrl = origin + '/api/obs-cam/' + encodeURIComponent(s.camId) + '/stream.mjpg';
+          const snapUrl = '/api/obs-cam/' + encodeURIComponent(s.camId) + '/snapshot.jpg?t=' + Date.now();
+          const info = s.width && s.height ? (s.width + '×' + s.height + ' • ' + s.fps + ' fps • ' + s.bitrateKbps + ' kbps') : 'Sin señal';
+          return '<div class="card ' + (s.active ? 'active' : '') + '">'
+            + '<div class="preview">' + (s.active ? '<img src="' + snapUrl + '" alt="" />' : 'Cámara apagada • esperando señal...') + '</div>'
+            + '<div class="body">'
+            + '<div class="title"><strong>' + (s.deviceName || s.camId) + '</strong><span class="badge ' + (s.active ? 'on' : '') + '">' + (s.active ? '● EN VIVO' : 'Offline') + '</span></div>'
+            + '<div style="font-size:12px;color:#94a3b8;">' + info + '</div>'
+            + '<div class="url-row"><code>' + viewUrl + '</code><button class="primary" onclick="copy(\\'' + viewUrl + '\\')">Copiar Browser</button></div>'
+            + '<div class="url-row"><code>' + mjpegUrl + '</code><button onclick="copy(\\'' + mjpegUrl + '\\')">Copiar MJPEG</button></div>'
+            + '<div class="url-row"><a class="btn" href="' + viewUrl + '" target="_blank">Abrir en vivo ↗</a></div>'
+            + '</div></div>';
+        }).join('');
+      } catch (e) {
+        grid.innerHTML = '<div class="empty">No se pudo leer /api/obs-cam/status</div>';
+      }
+    }
+    refresh();
+    setInterval(refresh, 3000);
+  </script>
+</body>
+</html>`;
+}

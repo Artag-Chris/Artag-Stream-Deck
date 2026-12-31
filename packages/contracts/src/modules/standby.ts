@@ -6,11 +6,16 @@ export type StandbyAmbientPreset = 'warm' | 'cyber' | 'night_red' | 'rainbow' | 
 
 export type StandbyAmbientEffect = 'solid' | 'breathe' | 'cycle';
 
+export type StandbyCameraResolution = '480p' | '720p' | '1080p' | '4k';
+
+export type StandbyCameraFacing = 'environment' | 'user';
+
 export type StandbyActionType =
   | 'refresh'
   | 'update_config'
   | 'set_mode'
   | 'set_ambient'
+  | 'set_camera'
   | 'trigger_alert_pulse'
   | 'clear_alert_pulse'
   | 'report_telemetry'
@@ -33,6 +38,10 @@ export interface StandbyConfig {
   reactToDeckAlerts: boolean;
   batteryAlertPercent: number;
   cameraEnabled: boolean;
+  cameraResolution: StandbyCameraResolution;
+  cameraFacing: StandbyCameraFacing;
+  cameraFps: number;
+  cameraQuality: number;
 }
 
 export interface StandbyTelemetry {
@@ -86,6 +95,10 @@ export const INITIAL_STANDBY_CONFIG: StandbyConfig = {
   reactToDeckAlerts: true,
   batteryAlertPercent: 80,
   cameraEnabled: false,
+  cameraResolution: '720p',
+  cameraFacing: 'environment',
+  cameraFps: 24,
+  cameraQuality: 66,
 };
 
 export const INITIAL_STANDBY_STATE: StandbyState = {

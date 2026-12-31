@@ -62,6 +62,7 @@ export async function fetchDirectRelayCameras(config: WolRelayConfig): Promise<C
 
     return {
       cameras: data.cameras,
+      remoteNodes: [],
       events: Array.isArray(data.events) ? data.events : [],
       lastMotionNotification: data.lastMotionNotification || null,
       armedCount: data.cameras.filter((c) => c.motionArmed).length,

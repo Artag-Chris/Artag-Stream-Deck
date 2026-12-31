@@ -7,6 +7,8 @@ import {
   type StandbyActionType,
   type StandbyAmbientEffect,
   type StandbyAmbientPreset,
+  type StandbyCameraFacing,
+  type StandbyCameraResolution,
   type StandbyClockStyle,
   type StandbyConfig,
   type StandbyMode,
@@ -20,6 +22,8 @@ const VALID_MODES = new Set<StandbyMode>(['clock', 'wallpaper', 'ambient']);
 const VALID_CLOCKS = new Set<StandbyClockStyle>(['minimal', 'flip', 'analog']);
 const VALID_PRESETS = new Set<StandbyAmbientPreset>(['warm', 'cyber', 'night_red', 'rainbow', 'custom']);
 const VALID_EFFECTS = new Set<StandbyAmbientEffect>(['solid', 'breathe', 'cycle']);
+const VALID_CAM_RES = new Set<StandbyCameraResolution>(['480p', '720p', '1080p', '4k']);
+const VALID_CAM_FACING = new Set<StandbyCameraFacing>(['environment', 'user']);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
@@ -54,6 +58,7 @@ export class StandbyModule implements DeckModulePort {
       'update_config',
       'set_mode',
       'set_ambient',
+      'set_camera',
       'trigger_alert_pulse',
       'clear_alert_pulse',
       'report_telemetry',
@@ -211,11 +216,46 @@ export class StandbyModule implements DeckModulePort {
           batteryAlertPercent: clampNum(payload.batteryAlertPercent, 60, 95, cur.batteryAlertPercent),
           cameraEnabled:
             typeof payload.cameraEnabled === 'boolean' ? payload.cameraEnabled : cur.cameraEnabled,
+          cameraResolution: VALID_CAM_RES.has(payload.cameraResolution as StandbyCameraResolution)
+            ? (payload.cameraResolution as StandbyCameraResolution)
+            : cur.cameraResolution,
+          cameraFacing: VALID_CAM_FACING.has(payload.cameraFacing as StandbyCameraFacing)
+            ? (payload.cameraFacing as StandbyCameraFacing)
+            : cur.cameraFacing,
+          cameraFps: clampNum(payload.cameraFps, 10, 30, cur.cameraFps),
+          cameraQuality: clampNum(payload.cameraQuality, 40, 92, cur.cameraQuality),
         };
         const warning = this.computeBatteryWarning(this.state.telemetry, next);
         this.configStore.save(next);
         this.patchState({ config: next, batteryWarning: warning });
         return { ok: true, message: 'Configuración de StandBy guardada' };
+      }
+
+      case 'set_camera': {
+        const next: StandbyConfig = {
+          ...cur,
+          cameraEnabled:
+            typeof payload.enabled === 'boolean' ? payload.enabled : cur.cameraEnabled,
+          cameraResolution: VALID_CAM_RES.has(payload.resolution as StandbyCameraResolution)
+            ? (payload.resolution as StandbyCameraResolution)
+            : cur.cameraResolution,
+          cameraFacing: VALID_CAM_FACING.has(payload.facing as StandbyCameraFacing)
+            ? (payload.facing as StandbyCameraFacing)
+            : cur.cameraFacing,
+          cameraFps: clampNum(payload.fps, 10, 30, cur.cameraFps),
+          cameraQuality: clampNum(payload.quality, 40, 92, cur.cameraQuality),
+        };
+        this.configStore.save(next);
+        this.patchState({
+          config: next,
+          batteryWarning: this.computeBatteryWarning(this.state.telemetry, next),
+        });
+        return {
+          ok: true,
+          message: next.cameraEnabled
+            ? `Cámara OBS remota activada (${next.cameraResolution} • ${next.cameraFps} fps)`
+            : 'Cámara OBS remota detenida',
+        };
       }
 
       case 'trigger_alert_pulse': {
@@ -256,6 +296,16 @@ export class StandbyModule implements DeckModulePort {
               : null,
           lastSeenAt: Date.now(),
         };
+        if (telemetry.temperatureC !== null && telemetry.temperatureC >= 44 && cur.cameraEnabled) {
+          const cooled: StandbyConfig = { ...cur, cameraEnabled: false };
+          this.configStore.save(cooled);
+          this.patchState({
+            config: cooled,
+            telemetry,
+            batteryWarning: `Cámara apagada automáticamente por temperatura (${telemetry.temperatureC}°C)`,
+          });
+          return { ok: true, message: 'Cámara apagada por protección térmica' };
+        }
         const warning = this.computeBatteryWarning(telemetry, cur);
         this.patchState({ telemetry, batteryWarning: warning });
         return { ok: true };

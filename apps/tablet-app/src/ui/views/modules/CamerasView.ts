@@ -4,6 +4,7 @@ import { ICONS } from '../../icons';
 import '../../styles/cameras.css';
 import { CameraLivePlayer } from './cameras/cameraPlayer';
 import { ObsCamSender } from './cameras/ObsCamSender';
+import { RemoteCamerasPanel } from './cameras/RemoteCamerasPanel';
 import {
   escapeHtml,
   formatEventTime,
@@ -19,6 +20,7 @@ export class CamerasViewController {
   private lastEventsSignature = '';
   private readonly player = new CameraLivePlayer();
   private readonly obsCamSender = new ObsCamSender();
+  private readonly remotePanel = new RemoteCamerasPanel();
 
   unmount(container?: HTMLElement | null): void {
     this.obsCamSender.close();
@@ -30,6 +32,7 @@ export class CamerasViewController {
     this.player.stop();
     this.currentEmbedKey = '';
     this.lastEventsSignature = '';
+    void store.triggerAction('cameras', 'refresh');
 
     container.innerHTML = `
       <div class="cam-view">
@@ -94,6 +97,8 @@ export class CamerasViewController {
             <div class="cam-events-list" id="camEventsList"></div>
           </aside>
         </div>
+
+        <section id="camRemoteNodesMount" class="rcam-section"></section>
 
         <div class="modal-backdrop" id="camFormModal">
           <div class="modal cam-form-modal">
@@ -517,5 +522,11 @@ export class CamerasViewController {
         }
       }
     }
+
+    this.remotePanel.render(
+      document.getElementById('camRemoteNodesMount'),
+      store,
+      camState.remoteNodes || []
+    );
   }
 }

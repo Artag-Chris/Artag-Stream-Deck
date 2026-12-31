@@ -1,13 +1,30 @@
 import { getNativeBridge, type AppStore } from '../../../../application/AppStore';
 import '../../../styles/obs-cam.css';
 
-type ResolutionPreset = '720p' | '1080p' | '4k';
+type ResolutionPreset = '480p' | '720p' | '1080p' | '4k';
 type FacingMode = 'environment' | 'user';
 
+export interface ObsCamRemoteOptions {
+  camId?: string;
+  deviceName?: string;
+  resolution?: ResolutionPreset;
+  facing?: FacingMode;
+  fps?: number;
+  quality?: number;
+}
+
 const RESOLUTION_MAP: Record<ResolutionPreset, { width: number; height: number; label: string }> = {
+  '480p': { width: 854, height: 480, label: '480p Rápida' },
   '720p': { width: 1280, height: 720, label: '720p HD' },
   '1080p': { width: 1920, height: 1080, label: '1080p FHD' },
   '4k': { width: 3840, height: 2160, label: '4K UHD' },
+};
+
+const MAX_WS_BUFFERED_BYTES = 1.5 * 1024 * 1024;
+
+type VideoWithRVFC = HTMLVideoElement & {
+  requestVideoFrameCallback?: (cb: () => void) => number;
+  cancelVideoFrameCallback?: (handle: number) => void;
 };
 
 export class ObsCamSender {
@@ -17,13 +34,19 @@ export class ObsCamSender {
   private stream: MediaStream | null = null;
   private ws: WebSocket | null = null;
   private timer: number | null = null;
+  private rvfcHandle: number | null = null;
+  private lastSendAt = 0;
   private sending = false;
   private isOpen = false;
+  private remoteMode = false;
+  private remoteCamId = 'default';
+  private remoteDeviceName = '';
+  private remoteHostEl: HTMLElement | null = null;
   private dimmed = false;
   private facing: FacingMode = 'environment';
-  private resolution: ResolutionPreset = '1080p';
+  private resolution: ResolutionPreset = '720p';
   private targetFps = 24;
-  private quality = 0.78;
+  private quality = 0.66;
   private mirror = false;
   private sentFrames = 0;
   private fpsWindowStart = 0;
@@ -33,6 +56,7 @@ export class ObsCamSender {
 
   open(parent: HTMLElement, store: AppStore): void {
     this.close();
+    this.remoteMode = false;
     this.storeRef = store;
     this.isOpen = true;
 
@@ -61,8 +85,9 @@ export class ObsCamSender {
               <option value="user">Frontal</option>
             </select>
             <select id="obscamResSel" class="obscam-select" title="Resolución">
-              <option value="720p">720p</option>
-              <option value="1080p" selected>1080p</option>
+              <option value="480p">480p (rápida)</option>
+              <option value="720p" selected>720p (equilibrada)</option>
+              <option value="1080p">1080p</option>
               <option value="4k">4K (24/30 fps)</option>
             </select>
             <select id="obscamFpsSel" class="obscam-select" title="FPS objetivo">
@@ -70,8 +95,8 @@ export class ObsCamSender {
               <option value="30">30 fps</option>
             </select>
             <label class="obscam-quality-wrap" title="Calidad JPEG">
-              <span>Q <strong id="obscamQualityVal">78%</strong></span>
-              <input type="range" id="obscamQualityInput" min="40" max="95" step="2" value="78" />
+              <span>Q <strong id="obscamQualityVal">66%</strong></span>
+              <input type="range" id="obscamQualityInput" min="40" max="92" step="2" value="66" />
             </label>
           </div>
 
@@ -125,15 +150,88 @@ export class ObsCamSender {
 
   close(): void {
     this.isOpen = false;
+    this.remoteMode = false;
     this.stopStreaming();
     this.stopPreview();
     if (this.overlay) {
       this.overlay.remove();
       this.overlay = null;
     }
+    if (this.remoteHostEl) {
+      this.remoteHostEl.remove();
+      this.remoteHostEl = null;
+    }
     this.videoEl = null;
     this.canvasEl = null;
     this.storeRef = null;
+  }
+
+  isRemoteActive(): boolean {
+    return this.isOpen && this.remoteMode;
+  }
+
+  async startRemote(store: AppStore, opts: ObsCamRemoteOptions = {}): Promise<void> {
+    const nextRes = opts.resolution && RESOLUTION_MAP[opts.resolution] ? opts.resolution : this.resolution;
+    const nextFacing: FacingMode = opts.facing === 'user' ? 'user' : 'environment';
+    const nextFps = typeof opts.fps === 'number' && Number.isFinite(opts.fps)
+      ? Math.max(10, Math.min(30, Math.round(opts.fps)))
+      : this.targetFps;
+    const nextQuality = typeof opts.quality === 'number' && Number.isFinite(opts.quality)
+      ? Math.max(0.4, Math.min(0.92, opts.quality > 1 ? opts.quality / 100 : opts.quality))
+      : this.quality;
+
+    if (this.isOpen && this.remoteMode) {
+      const needsRestartPreview = nextRes !== this.resolution || nextFacing !== this.facing;
+      this.remoteCamId = opts.camId || this.remoteCamId;
+      this.remoteDeviceName = opts.deviceName || this.remoteDeviceName;
+      this.resolution = nextRes;
+      this.facing = nextFacing;
+      this.targetFps = nextFps;
+      this.quality = nextQuality;
+      this.storeRef = store;
+      if (needsRestartPreview) {
+        await this.startPreview();
+      }
+      if (!this.ws) {
+        this.startStreaming(store);
+      } else {
+        this.restartFrameLoop();
+      }
+      return;
+    }
+
+    this.close();
+    this.storeRef = store;
+    this.remoteMode = true;
+    this.isOpen = true;
+    this.remoteCamId = opts.camId || 'default';
+    this.remoteDeviceName = opts.deviceName || '';
+    this.resolution = nextRes;
+    this.facing = nextFacing;
+    this.targetFps = nextFps;
+    this.quality = nextQuality;
+
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden;left:-2px;top:-2px;';
+    const video = document.createElement('video');
+    video.autoplay = true;
+    video.playsInline = true;
+    video.muted = true;
+    host.appendChild(video);
+    document.body.appendChild(host);
+
+    this.remoteHostEl = host;
+    this.videoEl = video;
+    this.canvasEl = document.createElement('canvas');
+
+    await this.startPreview();
+    if (!this.isOpen || !this.remoteMode || !this.stream) return;
+    this.startStreaming(store);
+  }
+
+  stopRemote(): void {
+    if (!this.remoteMode) return;
+    this.close();
   }
 
   private isStreaming(): boolean {
@@ -206,42 +304,73 @@ export class ObsCamSender {
     const native = getNativeBridge() as { requestCameraPermission?: () => void } | undefined;
     native?.requestCameraPermission?.();
 
+    // Give Android Camera HAL a moment to release any previous session
+    await new Promise((r) => setTimeout(r, 180));
+    if (!this.isOpen) return;
+
     const preset = RESOLUTION_MAP[this.resolution];
-    try {
-      this.stream = await navigator.mediaDevices.getUserMedia({
+    const attempts: MediaStreamConstraints[] = [
+      {
         audio: false,
         video: {
           facingMode: { ideal: this.facing },
           width: { ideal: preset.width },
           height: { ideal: preset.height },
-          frameRate: { ideal: this.targetFps, min: 15 },
+          frameRate: { ideal: this.targetFps },
         },
-      });
-      if (!this.isOpen) {
-        this.stopPreview();
-        return;
+      },
+      {
+        audio: false,
+        video: {
+          facingMode: { ideal: this.facing },
+        },
+      },
+      {
+        audio: false,
+        video: true,
+      },
+    ];
+
+    let lastErr: unknown = null;
+    let acquired: MediaStream | null = null;
+    for (const constraints of attempts) {
+      try {
+        acquired = await navigator.mediaDevices.getUserMedia(constraints);
+        break;
+      } catch (err) {
+        lastErr = err;
+        await new Promise((r) => setTimeout(r, 120));
       }
-      if (this.videoEl) {
-        this.videoEl.srcObject = this.stream;
-        await this.videoEl.play().catch(() => {});
-      }
-      const track = this.stream.getVideoTracks()[0];
-      const settings = track?.getSettings?.() || {};
-      this.setStatsText(
-        `${settings.width || preset.width}×${settings.height || preset.height} • Vista previa`
-      );
-      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-        this.ws.send(
-          JSON.stringify({
-            width: settings.width || preset.width,
-            height: settings.height || preset.height,
-          })
-        );
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Permiso de cámara denegado';
+    }
+
+    if (!acquired) {
+      const msg = lastErr instanceof Error ? lastErr.message : 'Permiso o sensor no disponible';
       this.setStatsText(`Error cámara: ${msg}`);
       this.storeRef?.showToast(`No se pudo abrir la cámara: ${msg}`, true);
+      return;
+    }
+
+    this.stream = acquired;
+    if (!this.isOpen) {
+      this.stopPreview();
+      return;
+    }
+    if (this.videoEl) {
+      this.videoEl.srcObject = this.stream;
+      await this.videoEl.play().catch(() => {});
+    }
+    const track = this.stream.getVideoTracks()[0];
+    const settings = track?.getSettings?.() || {};
+    this.setStatsText(
+      `${settings.width || preset.width}×${settings.height || preset.height} • Vista previa`
+    );
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(
+        JSON.stringify({
+          width: settings.width || preset.width,
+          height: settings.height || preset.height,
+        })
+      );
     }
   }
 
@@ -264,7 +393,8 @@ export class ObsCamSender {
     const wsBase = ep.baseUrl.replace(/^https:\/\//i, 'wss://').replace(/^http:\/\//i, 'ws://');
     const url = new URL(`${wsBase}/ws/obs-cam/push`);
     if (ep.token) url.searchParams.set('token', ep.token);
-    const label = store.getActiveProfile()?.name || 'Cámara Android';
+    const label = this.remoteDeviceName || store.getActiveProfile()?.name || 'Cámara Android';
+    url.searchParams.set('camId', this.remoteMode ? this.remoteCamId : 'default');
     url.searchParams.set('device', label);
     const vw = this.videoEl?.videoWidth || RESOLUTION_MAP[this.resolution].width;
     const vh = this.videoEl?.videoHeight || RESOLUTION_MAP[this.resolution].height;
@@ -305,31 +435,65 @@ export class ObsCamSender {
   }
 
   private restartFrameLoop(): void {
-    if (this.timer !== null) {
-      window.clearInterval(this.timer);
-      this.timer = null;
+    this.stopFrameLoop();
+    this.lastSendAt = 0;
+    const video = this.videoEl as VideoWithRVFC | null;
+    if (video && typeof video.requestVideoFrameCallback === 'function') {
+      const tick = () => {
+        if (!this.isOpen || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+          this.rvfcHandle = null;
+          return;
+        }
+        const minGap = 1000 / Math.max(10, this.targetFps);
+        const now = performance.now();
+        if (now - this.lastSendAt >= minGap * 0.9) {
+          this.captureAndSend();
+        }
+        this.rvfcHandle = video.requestVideoFrameCallback!(tick);
+      };
+      this.rvfcHandle = video.requestVideoFrameCallback(tick);
+      return;
     }
     const intervalMs = Math.max(20, Math.round(1000 / Math.max(10, this.targetFps)));
     this.timer = window.setInterval(() => this.captureAndSend(), intervalMs);
   }
 
+  private stopFrameLoop(): void {
+    if (this.timer !== null) {
+      window.clearInterval(this.timer);
+      this.timer = null;
+    }
+    if (this.rvfcHandle !== null) {
+      const video = this.videoEl as VideoWithRVFC | null;
+      video?.cancelVideoFrameCallback?.(this.rvfcHandle);
+      this.rvfcHandle = null;
+    }
+  }
+
   private captureAndSend(): void {
     if (this.sending) return;
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    if (this.ws.bufferedAmount > 4 * 1024 * 1024) return;
+    if (this.ws.bufferedAmount > MAX_WS_BUFFERED_BYTES) return;
     if (!this.videoEl || !this.canvasEl || this.videoEl.readyState < 2) return;
 
-    const vw = this.videoEl.videoWidth;
-    const vh = this.videoEl.videoHeight;
-    if (!vw || !vh) return;
+    const srcW = this.videoEl.videoWidth;
+    const srcH = this.videoEl.videoHeight;
+    if (!srcW || !srcH) return;
+
+    // Cap encoded dimensions to the selected preset to avoid heavy CPU JPEG encoding
+    const preset = RESOLUTION_MAP[this.resolution];
+    const scale = Math.min(1, preset.width / srcW, preset.height / srcH);
+    const vw = Math.max(2, Math.round((srcW * scale) / 2) * 2);
+    const vh = Math.max(2, Math.round((srcH * scale) / 2) * 2);
 
     if (this.canvasEl.width !== vw || this.canvasEl.height !== vh) {
       this.canvasEl.width = vw;
       this.canvasEl.height = vh;
     }
-    const ctx = this.canvasEl.getContext('2d');
+    const ctx = this.canvasEl.getContext('2d', { alpha: false });
     if (!ctx) return;
 
+    this.lastSendAt = performance.now();
     ctx.save();
     if (this.mirror) {
       ctx.translate(vw, 0);
@@ -373,10 +537,7 @@ export class ObsCamSender {
   }
 
   private stopStreaming(): void {
-    if (this.timer !== null) {
-      window.clearInterval(this.timer);
-      this.timer = null;
-    }
+    this.stopFrameLoop();
     this.sending = false;
     if (this.ws) {
       try {

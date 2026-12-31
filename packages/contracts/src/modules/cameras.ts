@@ -6,7 +6,32 @@ export type CamerasActionType =
   | 'set_all_armed'
   | 'clear_events'
   | 'open_in_pc_browser'
-  | 'configure_relay';
+  | 'configure_relay'
+  | 'register_remote_node'
+  | 'set_remote_node'
+  | 'rename_remote_node'
+  | 'delete_remote_node'
+  | 'report_remote_node_telemetry';
+
+export type RemoteCameraResolution = '480p' | '720p' | '1080p' | '4k';
+
+export type RemoteCameraFacing = 'environment' | 'user';
+
+export interface RemoteCameraNode {
+  id: string;
+  name: string;
+  enabled: boolean;
+  resolution: RemoteCameraResolution;
+  facing: RemoteCameraFacing;
+  fps: number;
+  quality: number;
+  online: boolean;
+  streaming: boolean;
+  temperatureC: number | null;
+  batteryPercent: number | null;
+  lastSeenAt: number;
+  warning: string;
+}
 
 export type CameraStreamMode = 'webrtc' | 'mjpeg';
 
@@ -46,6 +71,7 @@ export interface CameraMotionNotification {
 
 export interface CamerasState {
   cameras: CameraItem[];
+  remoteNodes: RemoteCameraNode[];
   events: CameraMotionEvent[];
   lastMotionNotification: CameraMotionNotification | null;
   armedCount: number;
@@ -56,6 +82,7 @@ export interface CamerasState {
 
 export const INITIAL_CAMERAS_STATE: CamerasState = {
   cameras: [],
+  remoteNodes: [],
   events: [],
   lastMotionNotification: null,
   armedCount: 0,
