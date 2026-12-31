@@ -1,4 +1,5 @@
 import type { StandbyState } from '@artag/contracts';
+import { getNativeBridge } from '../../../application/AppStore';
 
 function isWithinNightWindow(now: Date, start: string, end: string): boolean {
   const toMin = (hhmm: string) => {
@@ -16,13 +17,24 @@ function renderAnalogSvg(now: Date): string {
   const secAngle = now.getSeconds() * 6;
   const minAngle = now.getMinutes() * 6 + now.getSeconds() * 0.1;
   const hourAngle = ((now.getHours() % 12) + now.getMinutes() / 60) * 30;
+  const ticks = Array.from({ length: 12 }, (_, i) => {
+    const angle = i * 30;
+    const isMajor = i % 3 === 0;
+    const y1 = isMajor ? 16 : 19;
+    const y2 = isMajor ? 29 : 25;
+    const sw = isMajor ? 4 : 2;
+    const col = isMajor ? 'rgba(248,250,252,0.88)' : 'rgba(148,163,184,0.45)';
+    return `<line x1="100" y1="${y1}" x2="100" y2="${y2}" stroke="${col}" stroke-width="${sw}" stroke-linecap="round" transform="rotate(${angle} 100 100)" />`;
+  }).join('');
   return `
-    <svg viewBox="0 0 200 200" style="width:min(62dvw,58dvh);height:min(62dvw,58dvh);">
-      <circle cx="100" cy="100" r="92" fill="rgba(15,23,42,0.45)" stroke="rgba(248,250,252,0.28)" stroke-width="3" />
-      <line x1="100" y1="100" x2="100" y2="52" stroke="#f8fafc" stroke-width="6" stroke-linecap="round" transform="rotate(${hourAngle} 100 100)" />
-      <line x1="100" y1="100" x2="100" y2="30" stroke="#e2e8f0" stroke-width="4" stroke-linecap="round" transform="rotate(${minAngle} 100 100)" />
-      <line x1="100" y1="108" x2="100" y2="24" stroke="#f59e0b" stroke-width="2" stroke-linecap="round" transform="rotate(${secAngle} 100 100)" />
-      <circle cx="100" cy="100" r="5" fill="#f59e0b" />
+    <svg viewBox="0 0 200 200" class="standby-analog-svg">
+      <circle cx="100" cy="100" r="92" fill="rgba(9,13,24,0.72)" stroke="rgba(248,250,252,0.16)" stroke-width="2.5" />
+      ${ticks}
+      <line x1="100" y1="106" x2="100" y2="54" stroke="#f8fafc" stroke-width="7" stroke-linecap="round" transform="rotate(${hourAngle} 100 100)" />
+      <line x1="100" y1="108" x2="100" y2="33" stroke="#e2e8f0" stroke-width="4.5" stroke-linecap="round" transform="rotate(${minAngle} 100 100)" />
+      <line x1="100" y1="114" x2="100" y2="25" stroke="#f59e0b" stroke-width="2.2" stroke-linecap="round" transform="rotate(${secAngle} 100 100)" />
+      <circle cx="100" cy="100" r="6" fill="#f59e0b" />
+      <circle cx="100" cy="100" r="2.2" fill="#09090b" />
     </svg>
   `;
 }
@@ -34,6 +46,7 @@ export class StandbyClockScreen {
   private lastMinute = -1;
   private latestState: StandbyState | null = null;
   private onExit: (() => void) | null = null;
+  private wakeLock: { release: () => Promise<void> } | null = null;
 
   open(state: StandbyState, onExit: () => void): void {
     this.latestState = state;
@@ -59,10 +72,30 @@ export class StandbyClockScreen {
       });
       document.body.appendChild(el);
       this.overlay = el;
+      const hintEl = el.querySelector<HTMLElement>('.standby-kiosk-hint');
+      if (hintEl) {
+        setTimeout(() => hintEl.classList.add('fade-out'), 3500);
+      }
     }
+
+    document.documentElement.classList.add('standby-kiosk-active');
+    document.body.classList.add('standby-kiosk-active');
 
     if (document.documentElement.requestFullscreen) {
       document.documentElement.requestFullscreen().catch(() => {});
+    }
+    const native = getNativeBridge() as { setKeepScreenOn?: (keepOn: boolean) => void } | undefined;
+    native?.setKeepScreenOn?.(true);
+    const nav = navigator as Navigator & {
+      wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+    };
+    if (nav.wakeLock && !this.wakeLock) {
+      nav.wakeLock
+        .request('screen')
+        .then((sentinel) => {
+          this.wakeLock = sentinel;
+        })
+        .catch(() => {});
     }
 
     this.renderFrame();
@@ -88,6 +121,14 @@ export class StandbyClockScreen {
     if (document.fullscreenElement && document.exitFullscreen) {
       document.exitFullscreen().catch(() => {});
     }
+    const native = getNativeBridge() as { setKeepScreenOn?: (keepOn: boolean) => void } | undefined;
+    native?.setKeepScreenOn?.(false);
+    if (this.wakeLock) {
+      this.wakeLock.release().catch(() => {});
+      this.wakeLock = null;
+    }
+    document.documentElement.classList.remove('standby-kiosk-active');
+    document.body.classList.remove('standby-kiosk-active');
     this.overlay?.remove();
     this.overlay = null;
     const cb = this.onExit;
@@ -174,12 +215,12 @@ export class StandbyClockScreen {
       return;
     }
 
-    let timeHtml = `<div class="standby-time-minimal">${hh}:${mm}</div>`;
+    let timeHtml = `<div class="standby-time-minimal"><span>${hh}</span><span class="standby-colon">:</span><span>${mm}</span></div>`;
     if (config.clockStyle === 'flip') {
       timeHtml = `
         <div class="standby-time-flip">
           <div class="standby-flip-card">${hh}</div>
-          <span style="font-size:clamp(2.5rem,10dvw,6rem);opacity:0.65;">:</span>
+          <span class="standby-flip-colon">:</span>
           <div class="standby-flip-card">${mm}</div>
         </div>
       `;

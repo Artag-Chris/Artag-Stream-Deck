@@ -129,9 +129,20 @@
 }
 
 /* Fullscreen Kiosk Clock / Wallpaper / Ambient RGB */
+html.standby-kiosk-active,
+body.standby-kiosk-active {
+  background: #000000 !important;
+  overflow: hidden !important;
+}
+
 .standby-kiosk {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100vw;
+  height: 100vh;
   z-index: 9999;
   display: flex;
   flex-direction: column;
@@ -146,7 +157,7 @@
 
 .standby-kiosk-bg {
   position: absolute;
-  inset: 0;
+  inset: -4px;
   background-size: cover;
   background-position: center;
   transition: background-color 0.4s ease, opacity 0.4s ease;
@@ -163,7 +174,7 @@
 
 .standby-kiosk-dim {
   position: absolute;
-  inset: 0;
+  inset: -4px;
   background: #000000;
   pointer-events: none;
   transition: opacity 0.35s ease;
@@ -171,7 +182,7 @@
 
 .standby-kiosk-pulse {
   position: absolute;
-  inset: 0;
+  inset: -4px;
   pointer-events: none;
   opacity: 0;
   animation: standbyAlertPulse 1.4s ease-in-out infinite;
@@ -183,60 +194,114 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.5rem;
+  justify-content: center;
+  gap: clamp(0.45rem, 2dvh, 1rem);
   transition: transform 0.8s ease;
-  text-shadow: 0 4px 28px rgba(0, 0, 0, 0.75);
+  text-shadow: 0 8px 36px rgba(0, 0, 0, 0.72);
+}
+
+.standby-analog-svg {
+  width: min(68vw, 72vh);
+  height: min(68vw, 72vh);
+  filter: drop-shadow(0 12px 32px rgba(0, 0, 0, 0.65));
 }
 
 .standby-time-minimal {
-  font-size: clamp(3.6rem, 18dvw, 10rem);
-  font-weight: 700;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  font-size: clamp(4.8rem, min(26vw, 48vh), 15rem);
+  font-weight: 800;
   letter-spacing: -0.04em;
-  line-height: 1;
+  line-height: 0.92;
   font-variant-numeric: tabular-nums;
+}
+
+.standby-colon {
+  margin: 0 0.04em;
+  opacity: 0.62;
+  animation: standbyColonPulse 2s ease-in-out infinite;
 }
 
 .standby-time-flip {
   display: flex;
-  gap: 0.45rem;
+  gap: clamp(0.5rem, 2.2vw, 1.1rem);
   align-items: center;
 }
 
 .standby-flip-card {
-  padding: 0.5rem 0.9rem;
-  border-radius: 16px;
-  background: rgba(15, 23, 42, 0.85);
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  font-size: clamp(3rem, 14dvw, 8rem);
+  position: relative;
+  padding: clamp(0.75rem, 3.2vh, 1.5rem) clamp(0.95rem, 3.2vw, 2rem);
+  border-radius: clamp(14px, 2.6vw, 26px);
+  background: linear-gradient(180deg, #1b2230 0%, #0f141e 49.5%, #070a10 50.5%, #121826 100%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  font-size: clamp(4rem, min(22vw, 42vh), 13rem);
   font-weight: 800;
   font-variant-numeric: tabular-nums;
-  line-height: 1;
+  line-height: 0.95;
+  overflow: hidden;
+}
+
+.standby-flip-card::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 2px;
+  background: rgba(0, 0, 0, 0.78);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.standby-flip-colon {
+  font-size: clamp(2.8rem, min(12vw, 24vh), 7.5rem);
+  font-weight: 700;
+  opacity: 0.55;
+  animation: standbyColonPulse 2s ease-in-out infinite;
 }
 
 .standby-date {
-  font-size: clamp(0.95rem, 3dvw, 1.45rem);
-  opacity: 0.78;
+  padding: 0.32rem 0.95rem;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.36);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  font-size: clamp(0.88rem, min(3vw, 4.2vh), 1.35rem);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  opacity: 0.85;
   text-transform: capitalize;
 }
 
 .standby-alert-label {
-  margin-top: 0.4rem;
-  padding: 0.3rem 0.75rem;
+  margin-top: 0.35rem;
+  padding: 0.32rem 0.85rem;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.55);
-  font-size: 0.85rem;
+  background: rgba(0, 0, 0, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 0.88rem;
   font-weight: 600;
 }
 
 .standby-kiosk-hint {
   position: absolute;
-  bottom: 1rem;
+  bottom: max(0.85rem, env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
   z-index: 3;
   font-size: 0.72rem;
-  opacity: 0.45;
+  opacity: 0.48;
   pointer-events: none;
+  transition: opacity 0.9s ease;
+}
+
+.standby-kiosk-hint.fade-out {
+  opacity: 0;
+}
+
+@keyframes standbyColonPulse {
+  0%, 100% { opacity: 0.62; }
+  50% { opacity: 0.22; }
 }
 
 @keyframes standbyBreathe {

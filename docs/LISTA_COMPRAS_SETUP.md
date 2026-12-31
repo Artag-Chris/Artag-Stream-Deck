@@ -12,7 +12,7 @@ Lista viva de upgrades de hardware y red para el ecosistema (Proxmox VM104, PC P
   - *Por qué:* más margen para la **VM104** (`atiende`, `cv-harness`, `social-harness`, `doc-harness`) y futuros contenedores (**Home Assistant**, **Share Hub**, backups).
   - *Antes de comprar:* verificar tipo exacto (`DDR3` / `DDR4` / `DDR5`, `UDIMM` vs `SODIMM`), velocidad y slots libres en el nodo Proxmox.
 
-- [ ] **Switch Gigabit no administrado (5 u 8 puertos)**
+- [x] **Switch Gigabit no administrado (5 u 8 puertos)** *(pedido)*
   - *Por qué:* cablear **PC principal**, **Proxmox**, **Claro Box (Moonlight)** y futura **torre vieja** sin depender de Wi‑Fi.
   - *Spec mínima:* `10/100/1000 Mbps` (Gigabit real), carcasa metálica idealmente (ej. TP-Link LS105G/TL-SG108 o similar).
 
@@ -61,5 +61,5 @@ Lista viva de upgrades de hardware y red para el ecosistema (Proxmox VM104, PC P
 ## Antes de comprar: chequeos rápidos
 - [ ] Revisar modelo y RAM máxima del equipo donde corre **Proxmox**.
 - [ ] Revisar specs de la **torre vieja** al llegar a casa (CPU, RAM, GPU, discos, PSU) para definir su rol.
-- [ ] Verificar si la **Claro Box** tiene puerto Ethernet y permite instalar **Moonlight**.
-- [ ] Identificar marca/modelo de las **2 bocinas Bluetooth** (TWS / Auracast vs VoiceMeeter).
+- [x] **Verificar si la Claro Box tiene puerto Ethernet y permite instalar Moonlight** *(Moonlight ya instalado en el TV Box)*
+- [x] **Identificar marca/modelo de las 2 bocinas Bluetooth** *(2× `HF-634` funcionando en TWS estéreo + auto-switch en FxSound)*

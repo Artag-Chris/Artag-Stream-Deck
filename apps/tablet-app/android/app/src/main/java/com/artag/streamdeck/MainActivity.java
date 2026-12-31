@@ -7,11 +7,15 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.os.Build;
 import android.os.Bundle;
+import android.graphics.Color;
 import android.speech.RecognizerIntent;
+import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import java.util.ArrayList;
 import java.util.List;
@@ -110,6 +114,45 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void notifyTaskDone(String title, String body) {
             DeckAlertService.showTaskNotification(MainActivity.this, title, body);
+        }
+
+        @JavascriptInterface
+        public void setKeepScreenOn(boolean keepOn) {
+            runOnUiThread(() -> {
+                WindowInsetsControllerCompat insetsController =
+                    WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+                if (keepOn) {
+                    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+                    getWindow().setStatusBarColor(Color.BLACK);
+                    getWindow().setNavigationBarColor(Color.BLACK);
+                    getWindow().getDecorView().setBackgroundColor(Color.BLACK);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        WindowManager.LayoutParams lp = getWindow().getAttributes();
+                        lp.layoutInDisplayCutoutMode =
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                        getWindow().setAttributes(lp);
+                    }
+                    if (insetsController != null) {
+                        insetsController.setSystemBarsBehavior(
+                            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        );
+                        insetsController.hide(WindowInsetsCompat.Type.systemBars());
+                    }
+                } else {
+                    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        WindowManager.LayoutParams lp = getWindow().getAttributes();
+                        lp.layoutInDisplayCutoutMode =
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+                        getWindow().setAttributes(lp);
+                    }
+                    if (insetsController != null) {
+                        insetsController.show(WindowInsetsCompat.Type.systemBars());
+                    }
+                }
+            });
         }
 
         @JavascriptInterface
