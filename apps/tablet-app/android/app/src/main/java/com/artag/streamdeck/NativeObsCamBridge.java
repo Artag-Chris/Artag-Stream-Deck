@@ -2,6 +2,7 @@ package com.artag.streamdeck;
 
 import android.Manifest;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
@@ -21,30 +22,51 @@ import org.json.JSONObject;
  */
 public class NativeObsCamBridge {
     private final Context context;
-    private final H264HardwareEncoder encoder;
 
     public NativeObsCamBridge(Context context) {
         this.context = context.getApplicationContext();
-        this.encoder = new H264HardwareEncoder(this.context);
     }
 
     public String startH264Stream(String pushUrl, String facing, int width, int height, int fps, int bitrateBps) {
         if (!hasCameraPermission()) {
             return "{\"ok\":false,\"error\":\"Permiso CAMERA no concedido\"}";
         }
-        return encoder.start(pushUrl, facing, width, height, fps, bitrateBps);
+        try {
+            Intent intent = new Intent(context, ObsCamService.class);
+            intent.setAction(ObsCamService.ACTION_START);
+            intent.putExtra(ObsCamService.EXTRA_PUSH_URL, pushUrl);
+            intent.putExtra(ObsCamService.EXTRA_FACING, facing);
+            intent.putExtra(ObsCamService.EXTRA_WIDTH, width);
+            intent.putExtra(ObsCamService.EXTRA_HEIGHT, height);
+            intent.putExtra(ObsCamService.EXTRA_FPS, fps);
+            intent.putExtra(ObsCamService.EXTRA_BITRATE, bitrateBps);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent);
+            } else {
+                context.startService(intent);
+            }
+            return "{\"ok\":true,\"message\":\"ObsCamService iniciado\"}";
+        } catch (Exception e) {
+            return "{\"ok\":false,\"error\":\"" + String.valueOf(e.getMessage()).replace("\"", "'") + "\"}";
+        }
     }
 
     public void stopH264Stream() {
-        encoder.stop();
+        try {
+            Intent intent = new Intent(context, ObsCamService.class);
+            intent.setAction(ObsCamService.ACTION_STOP);
+            context.startService(intent);
+        } catch (Exception ignored) {
+            // ignore
+        }
     }
 
     public String getH264StatusJson() {
-        return encoder.getStatusJson();
+        return ObsCamService.getStatusJsonStatic();
     }
 
     public void setTorch(boolean enabled) {
-        encoder.setTorch(enabled);
+        ObsCamService.setTorchStatic(enabled);
     }
 
     public boolean hasCameraPermission() {
