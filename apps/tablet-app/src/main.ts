@@ -45,6 +45,7 @@ const VIEW_LOADERS: Record<string, () => Promise<ModuleViewController>> = {
   devices: async () => new (await import('./ui/views/modules/DevicesView')).DevicesViewController(),
   personal: async () => new (await import('./ui/views/modules/PersonalView')).PersonalViewController(),
   standby: async () => new (await import('./ui/views/modules/StandbyView')).StandbyViewController(),
+  alerts: async () => new (await import('./ui/views/modules/AlertsView')).AlertsViewController(),
 };
 
 const appRoot = document.getElementById('app')!;
@@ -603,6 +604,26 @@ directShare.subscribe(() => {
     loadedViews.get('share')?.update(store);
   }
 });
+
+// Play synthesized alert sounds when AlertsModule emits a new sound cue
+let lastAlertSoundId = '';
+let soundPrimed = false;
+store.subscribe((st) => {
+  const alerts = st.moduleStates.alerts as { lastSoundCue?: { id?: string; sound?: string } | null } | undefined;
+  const cue = alerts?.lastSoundCue;
+  if (!cue?.id) return;
+  if (!soundPrimed) {
+    soundPrimed = true;
+    lastAlertSoundId = cue.id;
+    return;
+  }
+  if (cue.id === lastAlertSoundId) return;
+  lastAlertSoundId = cue.id;
+  void import('./infrastructure/audio/alertSounds').then(({ playAlertSound }) => {
+    playAlertSound((cue.sound || 'none') as 'none' | 'chime' | 'double_beep' | 'soft_ping' | 'alert');
+  });
+});
+
 render();
 store.start();
 directShare.start();

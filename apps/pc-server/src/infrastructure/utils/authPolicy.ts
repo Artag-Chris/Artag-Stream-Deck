@@ -89,6 +89,7 @@ export const VIEWER_ALLOWED_ACTIONS = new Set([
   'macros:refresh',
   'obs:refresh',
   'standby:refresh',
+  'alerts:refresh',
 ]);
 
 export function requiredRoleForAction(moduleId: string, action: string): DeviceRole {

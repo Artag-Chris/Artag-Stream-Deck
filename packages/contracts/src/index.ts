@@ -14,3 +14,4 @@ export * from './modules/obs.js';
 export * from './modules/devices.js';
 export * from './modules/personal.js';
 export * from './modules/standby.js';
+export * from './modules/alerts.js';

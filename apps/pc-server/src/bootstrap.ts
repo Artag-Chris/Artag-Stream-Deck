@@ -15,6 +15,7 @@ import { ShareModule } from './application/modules/share/ShareModule.js';
 import { DevicesModule } from './application/modules/devices/DevicesModule.js';
 import { PersonalModule } from './application/modules/personal/PersonalModule.js';
 import { StandbyModule } from './application/modules/standby/StandbyModule.js';
+import { AlertsModule } from './application/modules/alerts/AlertsModule.js';
 import { WindowsNativeAdapter } from './infrastructure/adapters/out/windows/WindowsNativeAdapter.js';
 import { BrowserBridgeAdapter } from './infrastructure/adapters/out/browser/BrowserBridgeAdapter.js';
 import { YouTubeSearchAdapter } from './infrastructure/adapters/out/youtube/YouTubeSearchAdapter.js';
@@ -44,6 +45,7 @@ import { CvHarnessClient } from './infrastructure/adapters/out/personal/CvHarnes
 import { LocalPersonalConfigStore } from './infrastructure/adapters/out/personal/LocalPersonalConfigStore.js';
 import { SocialHarnessClient } from './infrastructure/adapters/out/personal/SocialHarnessClient.js';
 import { LocalStandbyConfigAdapter } from './infrastructure/adapters/out/standby/LocalStandbyConfigAdapter.js';
+import { LocalAlertsStore } from './infrastructure/adapters/out/alerts/LocalAlertsStore.js';
 import { notifyWindowsLowBattery } from './infrastructure/adapters/out/devices/WindowsBatteryNotifier.js';
 import { NodeTelemetryAdapter } from './infrastructure/adapters/out/telemetry/NodeTelemetryAdapter.js';
 import { LocalAuthAdapter } from './infrastructure/adapters/out/auth/LocalAuthAdapter.js';
@@ -193,7 +195,22 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
     const standbyModule = new StandbyModule(new LocalStandbyConfigAdapter());
     modules.push(standbyModule);
 
-    // Bridge agent notifications/pending prompts to StandBy ambient alert pulse
+    const alertsModule = new AlertsModule(new LocalAlertsStore(), {
+      onPulse: ({ color, label, durationMs }) => {
+        void standbyModule.executeAction('trigger_alert_pulse', { color, label, durationMs });
+      },
+      onWebhook: (url, body) => {
+        void fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(3000),
+        }).catch(() => {});
+      },
+    });
+    modules.push(alertsModule);
+
+    // Bridge agent notifications/pending prompts through AlertsModule
     let lastNotifId = agentsModule.getState().notifications[0]?.id || '';
     let lastPendingCount = agentsModule.getState().pendingRequests.length;
     agentsModule.subscribe((rawState) => {
@@ -201,23 +218,57 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
       const notif = ag.notifications[0];
       if (notif && notif.id !== lastNotifId) {
         lastNotifId = notif.id;
-        const isFail = notif.outcome === 'failed';
-        void standbyModule.executeAction('trigger_alert_pulse', {
-          color: isFail ? '#ef4444' : '#22c55e',
-          label: `${notif.harnessName || 'Agente'}: ${notif.title}`.slice(0, 60),
-          durationMs: 7000,
-        });
+        alertsModule.emitEvent(
+          notif.outcome === 'failed' ? 'agents:failed' : 'agents:done',
+          `${notif.harnessName || 'Agente'}: ${notif.title}`.slice(0, 60)
+        );
       }
       const pendingCount = ag.pendingRequests.length;
       if (pendingCount > lastPendingCount) {
         const latest = ag.pendingRequests[0];
-        void standbyModule.executeAction('trigger_alert_pulse', {
-          color: '#eab308',
-          label: `${latest?.harnessName || 'Agente'}: espera aprobación`.slice(0, 60),
-          durationMs: 10000,
-        });
+        alertsModule.emitEvent(
+          'agents:pending',
+          `${latest?.harnessName || 'Agente'}: espera aprobación`.slice(0, 60)
+        );
       }
       lastPendingCount = pendingCount;
+    });
+
+    // Bridge cameras motion events through AlertsModule
+    let lastMotionId = camerasModule.getState().lastMotionNotification?.id || '';
+    camerasModule.subscribe((rawState) => {
+      const cs = rawState as ReturnType<CamerasModule['getState']>;
+      const mot = cs.lastMotionNotification;
+      if (mot && mot.id !== lastMotionId) {
+        lastMotionId = mot.id;
+        alertsModule.emitEvent('cameras:motion', `Movimiento: ${mot.cameraName || 'Cámara'}`);
+      }
+    });
+
+    // Bridge OBS live state through AlertsModule
+    if (obsModule) {
+      let wasStreaming = obsModule.getState().streaming;
+      obsModule.subscribe((rawState) => {
+        const os = rawState as ReturnType<ObsModule['getState']>;
+        if (os.streaming && !wasStreaming) {
+          alertsModule.emitEvent('obs:live', 'OBS en vivo');
+        }
+        wasStreaming = os.streaming;
+      });
+    }
+
+    // Bridge standby battery/temperature thresholds through AlertsModule
+    standbyModule.subscribe((rawState) => {
+      const sb = rawState as ReturnType<StandbyModule['getState']>;
+      const t = sb.telemetry;
+      if (!t) return;
+      if (t.temperatureC !== null && t.temperatureC >= 42) {
+        alertsModule.emitEvent('standby:overheat', `Reloj caliente (${t.temperatureC}°C)`);
+      } else if (t.charging && t.batteryPercent !== null && t.batteryPercent >= sb.config.batteryAlertPercent) {
+        alertsModule.emitEvent('standby:battery_high', `Batería reloj al ${t.batteryPercent}%`);
+      } else if (!t.charging && t.batteryPercent !== null && t.batteryPercent <= 20) {
+        alertsModule.emitEvent('standby:battery_low', `Batería reloj baja (${t.batteryPercent}%)`);
+      }
     });
   }
 
