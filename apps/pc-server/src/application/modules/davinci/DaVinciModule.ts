@@ -1,0 +1,193 @@
+import {
+  INITIAL_DAVINCI_STATE,
+  type ActionResult,
+  type DaVinciActionType,
+  type DaVinciEditOp,
+  type DaVinciMarkerColor,
+  type DaVinciPage,
+  type DaVinciState,
+  type DaVinciTransportAction,
+  type ModuleDescriptor,
+} from '@artag/contracts';
+import type { DeckModulePort, StateChangeCallback } from '../../../domain/ports/out/DeckModulePort.js';
+import type { DaVinciPort } from '../../../domain/ports/out/DaVinciPort.js';
+
+const VALID_PAGES = new Set<DaVinciPage>([
+  'media',
+  'cut',
+  'edit',
+  'fusion',
+  'color',
+  'fairlight',
+  'deliver',
+]);
+const VALID_MARKERS = new Set<DaVinciMarkerColor>([
+  'Green',
+  'Yellow',
+  'Red',
+  'Blue',
+  'Purple',
+  'Cyan',
+]);
+const VALID_TRANSPORT = new Set<DaVinciTransportAction>([
+  'play_pause',
+  'stop',
+  'shuttle_back',
+  'shuttle_forward',
+  'prev_edit',
+  'next_edit',
+  'mark_in',
+  'mark_out',
+]);
+const VALID_EDIT_OPS = new Set<DaVinciEditOp>([
+  'razor',
+  'undo',
+  'redo',
+  'ripple_delete',
+  'zoom_fit',
+]);
+
+export class DaVinciModule implements DeckModulePort {
+  readonly descriptor: ModuleDescriptor = {
+    id: 'davinci',
+    name: 'DaVinci Resolve',
+    subtitle: 'Edición, páginas, marcadores y render',
+    icon: 'obs',
+    accentColor: '#f97316',
+    category: 'streaming',
+    capabilities: [
+      'refresh',
+      'launch',
+      'focus',
+      'switch_page',
+      'transport',
+      'add_marker',
+      'edit_op',
+      'start_render',
+      'capture_still',
+    ],
+    available: true,
+  };
+
+  private state: DaVinciState = { ...INITIAL_DAVINCI_STATE };
+  private readonly listeners = new Set<StateChangeCallback>();
+
+  constructor(private readonly port: DaVinciPort) {
+    this.state = {
+      ...INITIAL_DAVINCI_STATE,
+      installed: port.isInstalled(),
+      updatedAt: Date.now(),
+    };
+  }
+
+  getState(): DaVinciState {
+    return this.state;
+  }
+
+  subscribe(listener: StateChangeCallback): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private patch(partial: Partial<DaVinciState>): void {
+    this.state = { ...this.state, ...partial, updatedAt: Date.now() };
+    for (const listener of this.listeners) {
+      listener(this.state);
+    }
+  }
+
+  async onOpen(): Promise<ActionResult> {
+    await this.refresh();
+    return { ok: true, message: this.state.running ? 'DaVinci Resolve listo' : 'DaVinci Resolve cerrado' };
+  }
+
+  private async refresh(): Promise<void> {
+    const next = await this.port.getStatus();
+    this.patch({
+      installed: next.installed,
+      running: next.running,
+      connected: next.connected,
+      lastError: '',
+    });
+  }
+
+  async executeAction(
+    action: string,
+    payload: Record<string, unknown> = {}
+  ): Promise<ActionResult> {
+    const typed = action as DaVinciActionType;
+
+    switch (typed) {
+      case 'refresh':
+        await this.refresh();
+        return { ok: true };
+
+      case 'launch': {
+        const ok = await this.port.launch();
+        if (!ok) return { ok: false, error: 'DaVinci Resolve no encontrado en el PC' };
+        this.patch({ running: true, connected: true, lastError: '' });
+        return { ok: true, message: 'Abriendo DaVinci Resolve...' };
+      }
+
+      case 'focus': {
+        const ok = await this.port.focus();
+        return ok
+          ? { ok: true, message: 'Ventana de DaVinci al frente' }
+          : { ok: false, error: 'Abre DaVinci Resolve primero' };
+      }
+
+      case 'switch_page': {
+        const page = payload.page as DaVinciPage;
+        if (!VALID_PAGES.has(page)) return { ok: false, error: 'Página inválida' };
+        const ok = await this.port.switchPage(page);
+        if (!ok) return { ok: false, error: 'Abre DaVinci Resolve primero' };
+        this.patch({ currentPage: page });
+        return { ok: true, message: `Página: ${page}` };
+      }
+
+      case 'transport': {
+        const t = payload.action as DaVinciTransportAction;
+        if (!VALID_TRANSPORT.has(t)) return { ok: false, error: 'Acción de transporte inválida' };
+        const ok = await this.port.transport(t);
+        return ok ? { ok: true } : { ok: false, error: 'Abre DaVinci Resolve primero' };
+      }
+
+      case 'edit_op': {
+        const op = payload.op as DaVinciEditOp;
+        if (!VALID_EDIT_OPS.has(op)) return { ok: false, error: 'Operación inválida' };
+        const ok = await this.port.editOp(op);
+        return ok ? { ok: true } : { ok: false, error: 'Abre DaVinci Resolve primero' };
+      }
+
+      case 'add_marker': {
+        const color = VALID_MARKERS.has(payload.color as DaVinciMarkerColor)
+          ? (payload.color as DaVinciMarkerColor)
+          : 'Blue';
+        const note = typeof payload.note === 'string' ? payload.note.trim().slice(0, 60) : color;
+        const ok = await this.port.addMarker(color, note);
+        if (!ok) return { ok: false, error: 'Abre DaVinci Resolve primero' };
+        this.patch({ lastMarkerLabel: note, lastMarkerAt: Date.now() });
+        return { ok: true, message: `Marcador agregado: ${note}` };
+      }
+
+      case 'start_render': {
+        const ok = await this.port.startRender();
+        if (!ok) return { ok: false, error: 'Abre DaVinci Resolve primero' };
+        this.patch({ currentPage: 'deliver' });
+        return { ok: true, message: 'Abierta página Deliver para renderizar' };
+      }
+
+      case 'capture_still': {
+        const ok = await this.port.captureStill();
+        return ok
+          ? { ok: true, message: 'Still capturado (página Color)' }
+          : { ok: false, error: 'Abre DaVinci Resolve primero' };
+      }
+
+      default:
+        return { ok: false, error: `Acción desconocida en davinci: ${action}` };
+    }
+  }
+}

@@ -16,6 +16,7 @@ import { DevicesModule } from './application/modules/devices/DevicesModule.js';
 import { PersonalModule } from './application/modules/personal/PersonalModule.js';
 import { StandbyModule } from './application/modules/standby/StandbyModule.js';
 import { AlertsModule } from './application/modules/alerts/AlertsModule.js';
+import { DaVinciModule } from './application/modules/davinci/DaVinciModule.js';
 import { WindowsNativeAdapter } from './infrastructure/adapters/out/windows/WindowsNativeAdapter.js';
 import { BrowserBridgeAdapter } from './infrastructure/adapters/out/browser/BrowserBridgeAdapter.js';
 import { YouTubeSearchAdapter } from './infrastructure/adapters/out/youtube/YouTubeSearchAdapter.js';
@@ -48,6 +49,7 @@ import { SocialHarnessClient } from './infrastructure/adapters/out/personal/Soci
 import { LocalStandbyConfigAdapter } from './infrastructure/adapters/out/standby/LocalStandbyConfigAdapter.js';
 import { WallpaperBankService } from './infrastructure/adapters/out/standby/WallpaperBankService.js';
 import { LocalAlertsStore } from './infrastructure/adapters/out/alerts/LocalAlertsStore.js';
+import { LocalDaVinciAdapter } from './infrastructure/adapters/out/davinci/LocalDaVinciAdapter.js';
 import { notifyWindowsLowBattery } from './infrastructure/adapters/out/devices/WindowsBatteryNotifier.js';
 import { NodeTelemetryAdapter } from './infrastructure/adapters/out/telemetry/NodeTelemetryAdapter.js';
 import { LocalAuthAdapter } from './infrastructure/adapters/out/auth/LocalAuthAdapter.js';
@@ -177,6 +179,10 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
     if (obsAdapter.isInstalled()) {
       obsModule = new ObsModule(obsAdapter);
       modules.push(obsModule);
+    }
+    const davinciAdapter = new LocalDaVinciAdapter();
+    if (davinciAdapter.isInstalled()) {
+      modules.push(new DaVinciModule(davinciAdapter));
     }
     shareModule = new ShareModule(shareHubAdapter);
     modules.push(shareModule);

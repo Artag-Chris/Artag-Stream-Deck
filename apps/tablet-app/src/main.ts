@@ -47,6 +47,7 @@ const VIEW_LOADERS: Record<string, () => Promise<ModuleViewController>> = {
   personal: async () => new (await import('./ui/views/modules/PersonalView')).PersonalViewController(),
   standby: async () => new (await import('./ui/views/modules/StandbyView')).StandbyViewController(),
   alerts: async () => new (await import('./ui/views/modules/AlertsView')).AlertsViewController(),
+  davinci: async () => new (await import('./ui/views/modules/DaVinciView')).DaVinciViewController(),
 };
 
 const appRoot = document.getElementById('app')!;

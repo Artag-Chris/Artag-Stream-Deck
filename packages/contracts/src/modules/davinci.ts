@@ -1,0 +1,67 @@
+export type DaVinciPage =
+  | 'media'
+  | 'cut'
+  | 'edit'
+  | 'fusion'
+  | 'color'
+  | 'fairlight'
+  | 'deliver';
+
+export type DaVinciMarkerColor =
+  | 'Green'
+  | 'Yellow'
+  | 'Red'
+  | 'Blue'
+  | 'Purple'
+  | 'Cyan';
+
+export type DaVinciTransportAction =
+  | 'play_pause'
+  | 'stop'
+  | 'shuttle_back'
+  | 'shuttle_forward'
+  | 'prev_edit'
+  | 'next_edit'
+  | 'mark_in'
+  | 'mark_out';
+
+export type DaVinciEditOp = 'razor' | 'undo' | 'redo' | 'ripple_delete' | 'zoom_fit';
+
+export type DaVinciActionType =
+  | 'refresh'
+  | 'launch'
+  | 'focus'
+  | 'switch_page'
+  | 'transport'
+  | 'add_marker'
+  | 'edit_op'
+  | 'start_render'
+  | 'capture_still';
+
+export interface DaVinciState {
+  installed: boolean;
+  running: boolean;
+  connected: boolean;
+  currentPage: DaVinciPage;
+  currentProject: string;
+  currentTimeline: string;
+  renderActive: boolean;
+  lastError: string;
+  lastMarkerLabel: string;
+  lastMarkerAt: number;
+  updatedAt: number;
+}
+
+export const INITIAL_DAVINCI_STATE: DaVinciState = {
+  installed: false,
+  running: false,
+  connected: false,
+  currentPage: 'edit',
+  currentProject: '',
+  currentTimeline: '',
+  renderActive: false,
+  lastError: '',
+  lastMarkerLabel: '',
+  lastMarkerAt: 0,
+  updatedAt: 0,
+};

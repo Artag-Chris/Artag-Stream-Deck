@@ -1,0 +1,91 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { INITIAL_DAVINCI_STATE, type DaVinciState } from '@artag/contracts';
+import { DaVinciModule } from '../src/application/modules/davinci/DaVinciModule.js';
+import type { DaVinciPort } from '../src/domain/ports/out/DaVinciPort.js';
+
+function createFakeDaVinci(running = true): DaVinciPort & { calls: string[] } {
+  const calls: string[] = [];
+  return {
+    calls,
+    isInstalled: () => true,
+    async getStatus(): Promise<DaVinciState> {
+      return {
+        ...INITIAL_DAVINCI_STATE,
+        installed: true,
+        running,
+        connected: running,
+        updatedAt: Date.now(),
+      };
+    },
+    async launch() {
+      calls.push('launch');
+      return true;
+    },
+    async focus() {
+      calls.push('focus');
+      return running;
+    },
+    async switchPage(page) {
+      calls.push(`page:${page}`);
+      return running;
+    },
+    async transport(action) {
+      calls.push(`transport:${action}`);
+      return running;
+    },
+    async editOp(op) {
+      calls.push(`edit:${op}`);
+      return running;
+    },
+    async addMarker(color, note) {
+      calls.push(`marker:${color}:${note || ''}`);
+      return running;
+    },
+    async startRender() {
+      calls.push('render');
+      return running;
+    },
+    async captureStill() {
+      calls.push('still');
+      return running;
+    },
+  };
+}
+
+describe('DaVinciModule', () => {
+  it('switches pages, runs transport/edit ops, adds markers and routes render/still', async () => {
+    const port = createFakeDaVinci(true);
+    const mod = new DaVinciModule(port);
+
+    assert.equal((await mod.executeAction('switch_page', { page: 'color' })).ok, true);
+    assert.equal(mod.getState().currentPage, 'color');
+
+    assert.equal((await mod.executeAction('transport', { action: 'play_pause' })).ok, true);
+    assert.equal((await mod.executeAction('edit_op', { op: 'razor' })).ok, true);
+    assert.equal(
+      (await mod.executeAction('add_marker', { color: 'Blue', note: 'Capítulo YT' })).ok,
+      true
+    );
+    assert.equal(mod.getState().lastMarkerLabel, 'Capítulo YT');
+
+    assert.equal((await mod.executeAction('start_render')).ok, true);
+    assert.equal(mod.getState().currentPage, 'deliver');
+    assert.equal((await mod.executeAction('capture_still')).ok, true);
+
+    assert.deepEqual(port.calls, [
+      'page:color',
+      'transport:play_pause',
+      'edit:razor',
+      'marker:Blue:Capítulo YT',
+      'render',
+      'still',
+    ]);
+  });
+
+  it('rejects invalid page and unknown actions cleanly', async () => {
+    const mod = new DaVinciModule(createFakeDaVinci(true));
+    assert.equal((await mod.executeAction('switch_page', { page: 'invalid' })).ok, false);
+    assert.equal((await mod.executeAction('nope')).ok, false);
+  });
+});

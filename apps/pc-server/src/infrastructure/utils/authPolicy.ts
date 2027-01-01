@@ -90,6 +90,7 @@ export const VIEWER_ALLOWED_ACTIONS = new Set([
   'obs:refresh',
   'standby:refresh',
   'alerts:refresh',
+  'davinci:refresh',
 ]);
 
 export function requiredRoleForAction(moduleId: string, action: string): DeviceRole {
