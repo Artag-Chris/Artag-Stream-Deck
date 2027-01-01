@@ -7,14 +7,7 @@ import {
   setLocalCameraNodeEnabled,
   setLocalCameraNodeName,
 } from '../../../../infrastructure/cameraNodeIdentity';
-
-function escapeAttr(val: string): string {
-  return val
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
+import { escapeAttr } from '../../../utils/html';
 
 export class RemoteCamerasPanel {
   private lastSig = '';

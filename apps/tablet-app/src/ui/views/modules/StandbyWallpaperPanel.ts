@@ -1,14 +1,7 @@
 import type { StandbyState, StandbyWallpaperItem } from '@artag/contracts';
 import type { AppStore } from '../../../application/AppStore';
 import { extractDominantHexColor } from '../../../infrastructure/color/extractDominantColor';
-
-function escapeAttr(val: string): string {
-  return val
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
+import { escapeAttr } from '../../utils/html';
 
 function resolvePreviewUrl(url: string, baseUrl: string): string {
   if (!url) return '';
