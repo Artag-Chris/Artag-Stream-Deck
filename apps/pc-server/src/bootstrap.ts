@@ -113,6 +113,7 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
   let shareModule: ShareModule | null = null;
   let devicesModule: DevicesModule | null = null;
   let gatewayRef: WebSocketGateway | null = null;
+  const sharedWallpaperBank = new WallpaperBankService();
 
   if (!bootMode) {
     modules.push(new YouTubeModule(windowControl, browserBridge, youtubeSearch));
@@ -195,8 +196,7 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
         new SocialHarnessClient(personalStore)
       )
     );
-    const wallpaperBank = new WallpaperBankService();
-    const standbyModule = new StandbyModule(new LocalStandbyConfigAdapter(), wallpaperBank);
+    const standbyModule = new StandbyModule(new LocalStandbyConfigAdapter(), sharedWallpaperBank);
     modules.push(standbyModule);
 
     const alertsModule = new AlertsModule(new LocalAlertsStore(), {
@@ -289,7 +289,8 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
     bootMode,
     options.onHandoffRequest,
     screenshotPort,
-    remoteDesktopPort
+    remoteDesktopPort,
+    sharedWallpaperBank
   );
   gatewayRef = gateway;
 

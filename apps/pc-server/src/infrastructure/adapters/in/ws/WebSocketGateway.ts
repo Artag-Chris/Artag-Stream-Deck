@@ -19,7 +19,11 @@ import type { RemoteDesktopPort } from '../../../../domain/ports/out/RemoteDeskt
 import type { BrowserBridgeAdapter } from '../../out/browser/BrowserBridgeAdapter.js';
 import { ObsCamRelay } from '../obs-cam/ObsCamRelay.js';
 import { ObsH264Relay } from '../obs-cam/ObsH264Relay.js';
-import { WallpaperBankService, mimeForWallpaperFile } from '../../out/standby/WallpaperBankService.js';
+import {
+  WallpaperBankService,
+  type WallpaperBankPort,
+} from '../../out/standby/WallpaperBankService.js';
+import { handleHttpMediaRoutes } from './httpMediaRoutes.js';
 
 const ALLOWED_ORIGINS = new Set([
   'http://localhost',
@@ -154,7 +158,7 @@ export class WebSocketGateway {
   private readonly bridgeWss: WebSocketServer;
   private readonly obsH264Relay = new ObsH264Relay();
   private readonly obsCamRelay = new ObsCamRelay(() => this.obsH264Relay.getAllStatuses());
-  private readonly wallpaperBank = new WallpaperBankService();
+  private readonly wallpaperBank: WallpaperBankPort;
   private readonly clients = new Set<WebSocket>();
   private readonly aliveClients = new WeakMap<WebSocket, boolean>();
   private readonly clientRoles = new WeakMap<WebSocket, DeviceRole>();
@@ -173,8 +177,10 @@ export class WebSocketGateway {
     private readonly bootMode = false,
     private readonly onHandoffRequest?: () => void,
     private readonly screenshotPort?: ScreenshotPort,
-    private readonly remoteDesktopPort?: RemoteDesktopPort
+    private readonly remoteDesktopPort?: RemoteDesktopPort,
+    wallpaperBank?: WallpaperBankPort
   ) {
+    this.wallpaperBank = wallpaperBank || new WallpaperBankService();
     const certPath = (process.env.ARTAG_TLS_CERT || '').trim();
     const keyPath = (process.env.ARTAG_TLS_KEY || '').trim();
     if (certPath && keyPath && fs.existsSync(certPath) && fs.existsSync(keyPath)) {
@@ -431,52 +437,18 @@ export class WebSocketGateway {
       return;
     }
 
-    // Cached Standby wallpapers served locally over LAN (no external traffic from clock device)
-    const wpMatch = urlPath.match(/^\/api\/standby\/wallpapers\/([^/]+)$/);
-    if (wpMatch && req.method === 'GET') {
-      const fileName = decodeURIComponent(wpMatch[1]);
-      const fullPath = this.wallpaperBank.resolveLocalPath(fileName);
-      if (!fullPath) {
-        this.sendJson(res, 404, { ok: false, error: 'Wallpaper not found' });
-        return;
-      }
-      const data = fs.readFileSync(fullPath);
-      res.writeHead(200, {
-        'Content-Type': mimeForWallpaperFile(fileName),
-        'Content-Length': data.length,
-        'Cache-Control': 'public, max-age=86400',
-      });
-      res.end(data);
+    if (
+      handleHttpMediaRoutes(req, res, urlPath, parsedUrl, {
+        auth: this.auth,
+        wallpaperBank: this.wallpaperBank,
+        obsCamRelay: this.obsCamRelay,
+        obsH264Relay: this.obsH264Relay,
+        isLoopback: isLoopbackAddress,
+        extractToken: extractBearerToken,
+        sendJson: (r, status, body) => this.sendJson(r, status, body),
+      })
+    ) {
       return;
-    }
-
-    // Authenticated native Android H.264 chunked HTTP push
-    const h264PushMatch = urlPath.match(/^\/api\/obs-cam\/([a-zA-Z0-9_-]+)\/h264\/push$/);
-    if (h264PushMatch && req.method === 'POST') {
-      if (this.auth.isAuthRequired()) {
-        const token = extractBearerToken(req, parsedUrl);
-        const authedDevice = this.auth.verifyToken(token);
-        if (!authedDevice) {
-          this.sendJson(res, 401, { ok: false, error: 'Unauthorized' });
-          return;
-        }
-      }
-      this.obsH264Relay.handlePush(req, res, h264PushMatch[1], parsedUrl);
-      return;
-    }
-
-    // OBS Cam local viewer & MJPEG / H.264 stream (solo loopback por privacidad)
-    if (urlPath === '/api/obs-cam' || urlPath.startsWith('/api/obs-cam/')) {
-      if (!isLoopbackAddress(req.socket.remoteAddress)) {
-        this.sendJson(res, 403, { ok: false, error: 'Solo accesible desde este PC (loopback)' });
-        return;
-      }
-      if (this.obsH264Relay.serveHttp(req, res, urlPath)) {
-        return;
-      }
-      if (this.obsCamRelay.serveHttp(req, res, urlPath)) {
-        return;
-      }
     }
 
     // Handoff interno (solo loopback validado con Host/Origin)

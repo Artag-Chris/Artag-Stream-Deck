@@ -1,5 +1,10 @@
 import { getNativeBridge, type AppStore } from '../../../../application/AppStore';
 import { clampResolutionToLens } from '../../../../infrastructure/cameraCapabilities';
+import {
+  getNativeObsCamApi,
+  startNativeH264,
+  stopNativeH264,
+} from './nativeH264Client';
 import '../../../styles/obs-cam.css';
 
 type ResolutionPreset = '480p' | '720p' | '1080p' | '4k';
@@ -14,20 +19,6 @@ export interface ObsCamRemoteOptions {
   quality?: number;
   engine?: 'jpeg' | 'h264';
   torch?: boolean;
-}
-
-interface NativeObsCamApi {
-  requestCameraPermission?: () => void;
-  startNativeH264Stream?: (
-    pushUrl: string,
-    facing: string,
-    width: number,
-    height: number,
-    fps: number,
-    bitrateBps: number
-  ) => string;
-  stopNativeH264Stream?: () => void;
-  setNativeCameraTorch?: (enabled: boolean) => void;
 }
 
 const RESOLUTION_MAP: Record<ResolutionPreset, { width: number; height: number; label: string }> = {
@@ -211,13 +202,8 @@ export class ObsCamSender {
     const nextTorch = Boolean(opts.torch);
 
     if (nextEngine === 'h264') {
-      const native = getNativeBridge() as NativeObsCamApi | undefined;
+      const native = getNativeObsCamApi();
       if (native?.startNativeH264Stream) {
-        const ep = store.getActiveHttpEndpoint();
-        if (!ep) {
-          store.showToast('Conecta primero el dispositivo al PC Server', true);
-          return;
-        }
         const sameStream =
           this.isOpen &&
           this.remoteMode &&
@@ -246,36 +232,19 @@ export class ObsCamSender {
         this.targetFps = nextFps;
         this.quality = nextQuality;
 
-        native.requestCameraPermission?.();
         const preset = RESOLUTION_MAP[nextRes];
-        const pushUrl = new URL(`${ep.baseUrl}/api/obs-cam/${encodeURIComponent(this.remoteCamId)}/h264/push`);
-        if (ep.token) pushUrl.searchParams.set('token', ep.token);
-        pushUrl.searchParams.set('device', this.remoteDeviceName || store.getActiveProfile()?.name || 'Cámara Android');
-        pushUrl.searchParams.set('w', String(preset.width));
-        pushUrl.searchParams.set('h', String(preset.height));
-        pushUrl.searchParams.set('fps', String(nextFps));
-        const bitrateBase = nextRes === '4k' ? 16_000_000 : nextRes === '1080p' ? 8_000_000 : nextRes === '720p' ? 4_000_000 : 2_000_000;
-        const bitrateBps = Math.round(bitrateBase * Math.max(0.5, nextQuality / 0.7));
-        const raw = native.startNativeH264Stream(
-          pushUrl.toString(),
-          nextFacing,
-          preset.width,
-          preset.height,
-          nextFps,
-          bitrateBps
-        );
-        try {
-          const parsed = JSON.parse(raw) as { ok?: boolean; error?: string };
-          if (!parsed.ok) {
-            store.showToast(`H.264 nativo error: ${parsed.error || 'no disponible'}`, true);
-            this.close();
-          } else {
-            native.setNativeCameraTorch?.(nextTorch);
-            store.showToast(`H.264 nativo activo (${nextRes} @ ${nextFps} fps)`);
-          }
-        } catch {
-          // ignore
-        }
+        const ok = startNativeH264(store, {
+          camId: this.remoteCamId,
+          deviceName: this.remoteDeviceName,
+          resPreset: nextRes,
+          width: preset.width,
+          height: preset.height,
+          facing: nextFacing,
+          fps: nextFps,
+          quality: nextQuality,
+          torch: nextTorch,
+        });
+        if (!ok) this.close();
         return;
       }
       store.showToast('H.264 nativo no disponible en este dispositivo; usando MJPEG');
@@ -478,13 +447,7 @@ export class ObsCamSender {
 
   private stopNativeH264(): void {
     if (this.remoteEngine !== 'h264') return;
-    const native = getNativeBridge() as NativeObsCamApi | undefined;
-    try {
-      native?.setNativeCameraTorch?.(false);
-      native?.stopNativeH264Stream?.();
-    } catch {
-      // ignore
-    }
+    stopNativeH264();
     this.remoteEngine = 'jpeg';
     this.remoteTorch = false;
   }
