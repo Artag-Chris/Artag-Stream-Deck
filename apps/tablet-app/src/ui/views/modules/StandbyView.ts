@@ -9,6 +9,7 @@ import {
 import type { AppStore } from '../../../application/AppStore';
 import { ICONS } from '../../icons';
 import { StandbyClockScreen } from './StandbyClockScreen';
+import { renderStandbyWallpaperPanel } from './StandbyWallpaperPanel';
 import '../../styles/standby.css';
 
 function getStandbyState(store: AppStore): StandbyState {
@@ -28,10 +29,19 @@ export class StandbyViewController {
 
   update(store: AppStore): void {
     const state = getStandbyState(store);
-    this.kiosk.update(state);
+    const baseUrl = store.getActiveHttpEndpoint()?.baseUrl || '';
+    this.kiosk.update(state, baseUrl);
     if (!this.root) return;
     if (this.root.querySelector('input:focus, select:focus')) return;
-    const sig = JSON.stringify([state.config, state.batteryWarning, state.telemetry?.batteryPercent]);
+    const sig = JSON.stringify([
+      state.config,
+      state.batteryWarning,
+      state.telemetry?.batteryPercent,
+      state.wallpapers.length,
+      state.wallpaperSearchResults.length,
+      state.wallpaperLoading,
+      state.wallpaperError,
+    ]);
     if (sig === this.lastSignature) return;
     this.render(store);
   }
@@ -46,7 +56,15 @@ export class StandbyViewController {
     if (!this.root) return;
     const state = getStandbyState(store);
     const cfg = state.config;
-    this.lastSignature = JSON.stringify([cfg, state.batteryWarning, state.telemetry?.batteryPercent]);
+    this.lastSignature = JSON.stringify([
+      cfg,
+      state.batteryWarning,
+      state.telemetry?.batteryPercent,
+      state.wallpapers.length,
+      state.wallpaperSearchResults.length,
+      state.wallpaperLoading,
+      state.wallpaperError,
+    ]);
 
     const modes: Array<{ id: StandbyMode; label: string }> = [
       { id: 'clock', label: 'Reloj OLED' },
@@ -69,7 +87,10 @@ export class StandbyViewController {
               <p class="standby-sub">Modo StandBy listo para tu celular dedicado (cámara bajo demanda en Fase 2)</p>
             </div>
           </div>
-          <button type="button" class="modal-btn primary" id="standbyLaunchKioskBtn">Abrir modo Reloj aquí</button>
+          <div class="standby-row">
+            ${cfg.wallpaperUrl ? `<button type="button" class="modal-btn" id="standbyLaunchWpBtn">Ver wallpaper aquí</button>` : ''}
+            <button type="button" class="modal-btn primary" id="standbyLaunchKioskBtn">Abrir modo Reloj aquí</button>
+          </div>
         </div>
 
         ${state.batteryWarning ? `<div class="standby-warning">⚠️ ${state.batteryWarning}</div>` : ''}
@@ -142,12 +163,22 @@ export class StandbyViewController {
             <button type="button" class="modal-btn primary" id="standbySaveEnergyBtn">Guardar ajustes</button>
           </div>
         </div>
+        <div id="standbyWallpaperPanelMount"></div>
       </div>
     `;
 
     this.root.querySelector('#standbyBackBtn')?.addEventListener('click', () => store.goHome());
     this.root.querySelector('#standbyLaunchKioskBtn')?.addEventListener('click', () => {
-      this.kiosk.open(getStandbyState(store), () => {});
+      const baseUrl = store.getActiveHttpEndpoint()?.baseUrl || '';
+      this.kiosk.open(getStandbyState(store), () => {}, baseUrl);
+    });
+    this.root.querySelector('#standbyLaunchWpBtn')?.addEventListener('click', () => {
+      const baseUrl = store.getActiveHttpEndpoint()?.baseUrl || '';
+      const cur = getStandbyState(store);
+      this.kiosk.open(cur, () => {}, baseUrl, {
+        modeOverride: 'wallpaper',
+        wallpaperUrlOverride: cur.config.wallpaperUrl,
+      });
     });
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((btn) => {
@@ -204,5 +235,19 @@ export class StandbyViewController {
         reactToDeckAlerts,
       });
     });
+
+    renderStandbyWallpaperPanel(
+      this.root.querySelector('#standbyWallpaperPanelMount'),
+      store,
+      state,
+      (overrideUrl) => {
+        const baseUrl = store.getActiveHttpEndpoint()?.baseUrl || '';
+        const cur = getStandbyState(store);
+        this.kiosk.open(cur, () => {}, baseUrl, {
+          modeOverride: 'wallpaper',
+          wallpaperUrlOverride: overrideUrl || cur.config.wallpaperUrl,
+        });
+      }
+    );
   }
 }

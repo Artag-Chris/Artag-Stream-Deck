@@ -19,6 +19,7 @@ import type { RemoteDesktopPort } from '../../../../domain/ports/out/RemoteDeskt
 import type { BrowserBridgeAdapter } from '../../out/browser/BrowserBridgeAdapter.js';
 import { ObsCamRelay } from '../obs-cam/ObsCamRelay.js';
 import { ObsH264Relay } from '../obs-cam/ObsH264Relay.js';
+import { WallpaperBankService, mimeForWallpaperFile } from '../../out/standby/WallpaperBankService.js';
 
 const ALLOWED_ORIGINS = new Set([
   'http://localhost',
@@ -153,6 +154,7 @@ export class WebSocketGateway {
   private readonly bridgeWss: WebSocketServer;
   private readonly obsH264Relay = new ObsH264Relay();
   private readonly obsCamRelay = new ObsCamRelay(() => this.obsH264Relay.getAllStatuses());
+  private readonly wallpaperBank = new WallpaperBankService();
   private readonly clients = new Set<WebSocket>();
   private readonly aliveClients = new WeakMap<WebSocket, boolean>();
   private readonly clientRoles = new WeakMap<WebSocket, DeviceRole>();
@@ -426,6 +428,25 @@ export class WebSocketGateway {
         tlsEnabled: this.tlsEnabled,
         bootMode: this.bootMode,
       });
+      return;
+    }
+
+    // Cached Standby wallpapers served locally over LAN (no external traffic from clock device)
+    const wpMatch = urlPath.match(/^\/api\/standby\/wallpapers\/([^/]+)$/);
+    if (wpMatch && req.method === 'GET') {
+      const fileName = decodeURIComponent(wpMatch[1]);
+      const fullPath = this.wallpaperBank.resolveLocalPath(fileName);
+      if (!fullPath) {
+        this.sendJson(res, 404, { ok: false, error: 'Wallpaper not found' });
+        return;
+      }
+      const data = fs.readFileSync(fullPath);
+      res.writeHead(200, {
+        'Content-Type': mimeForWallpaperFile(fileName),
+        'Content-Length': data.length,
+        'Cache-Control': 'public, max-age=86400',
+      });
+      res.end(data);
       return;
     }
 

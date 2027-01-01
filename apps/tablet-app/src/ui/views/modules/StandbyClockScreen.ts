@@ -45,11 +45,22 @@ export class StandbyClockScreen {
   private shiftIndex = 0;
   private lastMinute = -1;
   private latestState: StandbyState | null = null;
+  private apiBaseUrl = '';
+  private modeOverride: StandbyState['config']['mode'] | null = null;
+  private wallpaperUrlOverride: string | null = null;
   private onExit: (() => void) | null = null;
   private wakeLock: { release: () => Promise<void> } | null = null;
 
-  open(state: StandbyState, onExit: () => void): void {
+  open(
+    state: StandbyState,
+    onExit: () => void,
+    apiBaseUrl = '',
+    options?: { modeOverride?: StandbyState['config']['mode']; wallpaperUrlOverride?: string }
+  ): void {
     this.latestState = state;
+    this.apiBaseUrl = apiBaseUrl;
+    this.modeOverride = options?.modeOverride ?? null;
+    this.wallpaperUrlOverride = options?.wallpaperUrlOverride ?? null;
     this.onExit = onExit;
     if (!this.overlay) {
       const el = document.createElement('div');
@@ -104,8 +115,9 @@ export class StandbyClockScreen {
     }
   }
 
-  update(state: StandbyState): void {
+  update(state: StandbyState, apiBaseUrl = ''): void {
     this.latestState = state;
+    if (apiBaseUrl) this.apiBaseUrl = apiBaseUrl;
     if (this.overlay) this.renderFrame();
   }
 
@@ -129,6 +141,8 @@ export class StandbyClockScreen {
     }
     document.documentElement.classList.remove('standby-kiosk-active');
     document.body.classList.remove('standby-kiosk-active');
+    this.modeOverride = null;
+    this.wallpaperUrlOverride = null;
     this.overlay?.remove();
     this.overlay = null;
     const cb = this.onExit;
@@ -146,9 +160,11 @@ export class StandbyClockScreen {
     const clockEl = this.overlay.querySelector<HTMLElement>('#skClock');
     if (!bgEl || !dimEl || !pulseEl || !clockEl) return;
 
-    // Background / Wallpaper / Ambient RGB
+    // Background / Wallpaper / Ambient RGB (respect local preview override)
+    const activeMode = this.modeOverride ?? config.mode;
+    const activeWallpaperUrl = this.wallpaperUrlOverride ?? config.wallpaperUrl;
     bgEl.className = 'standby-kiosk-bg';
-    if (config.mode === 'ambient') {
+    if (activeMode === 'ambient') {
       if (config.ambientEffect === 'cycle') {
         bgEl.style.backgroundImage = '';
         bgEl.style.backgroundColor = '';
@@ -158,19 +174,28 @@ export class StandbyClockScreen {
         bgEl.style.backgroundColor = config.ambientColor;
         if (config.ambientEffect === 'breathe') bgEl.classList.add('breathe');
       }
-    } else if (config.mode === 'wallpaper' && config.wallpaperUrl) {
+      bgEl.style.filter = '';
+    } else if (activeMode === 'wallpaper' && activeWallpaperUrl) {
+      const resolvedUrl =
+        activeWallpaperUrl.startsWith('/api/') && this.apiBaseUrl
+          ? `${this.apiBaseUrl}${activeWallpaperUrl}`
+          : activeWallpaperUrl;
       bgEl.style.backgroundColor = '#000000';
-      bgEl.style.backgroundImage = `url("${config.wallpaperUrl.replace(/"/g, '')}")`;
+      bgEl.style.backgroundImage = `url("${resolvedUrl.replace(/"/g, '')}")`;
+      bgEl.style.filter = config.wallpaperBlur > 0 ? `blur(${config.wallpaperBlur}px)` : '';
     } else {
       bgEl.style.backgroundImage = '';
       bgEl.style.backgroundColor = '#000000';
+      bgEl.style.filter = '';
     }
 
-    // Dimmer based on configured brightness / night schedule
+    // Dimmer based on configured brightness / night schedule / wallpaperDim
     const inNight =
       config.nightModeEnabled && isWithinNightWindow(now, config.nightStart, config.nightEnd);
     const effectiveBrightness = inNight ? config.nightBrightness : config.brightness;
-    dimEl.style.opacity = String(Math.max(0, Math.min(0.92, 1 - effectiveBrightness / 100)));
+    const baseDim = Math.max(0, Math.min(0.92, 1 - effectiveBrightness / 100));
+    const wpDim = activeMode === 'wallpaper' ? Math.max(0, Math.min(0.85, (config.wallpaperDim || 0) / 100)) : 0;
+    dimEl.style.opacity = String(Math.max(baseDim, wpDim));
 
     // Deck alert pulse overlay
     const pulseActive =
@@ -208,7 +233,7 @@ export class StandbyClockScreen {
       month: 'long',
     });
 
-    if (config.mode === 'ambient') {
+    if (activeMode === 'ambient') {
       clockEl.innerHTML = pulseActive && activeAlertPulse
         ? `<div class="standby-alert-label">${activeAlertPulse.label}</div>`
         : '';

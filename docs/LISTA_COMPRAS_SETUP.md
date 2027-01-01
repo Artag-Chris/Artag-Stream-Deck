@@ -61,5 +61,5 @@ Lista viva de upgrades de hardware y red para el ecosistema (Proxmox VM104, PC P
 ## Antes de comprar: chequeos rápidos
 - [ ] Revisar modelo y RAM máxima del equipo donde corre **Proxmox**.
 - [ ] Revisar specs de la **torre vieja** al llegar a casa (CPU, RAM, GPU, discos, PSU) para definir su rol.
-- [x] **Verificar si la Claro Box tiene puerto Ethernet y permite instalar Moonlight** *(Moonlight ya instalado en el TV Box)*
+- [x] **Verificar si la Claro Box tiene puerto Ethernet y permite instalar Moonlight** *(Moonlight probado; caso **cerrado/en pausa** porque se mueve muy lento y no se priorizará por ahora)*
 - [x] **Identificar marca/modelo de las 2 bocinas Bluetooth** *(2× `HF-634` funcionando en TWS estéreo + auto-switch en FxSound)*

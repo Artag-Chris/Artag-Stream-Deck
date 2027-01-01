@@ -16,15 +16,34 @@ export type StandbyActionType =
   | 'set_mode'
   | 'set_ambient'
   | 'set_camera'
+  | 'search_wallpapers'
+  | 'apply_wallpaper'
+  | 'fetch_bing_daily'
+  | 'random_wallpaper'
+  | 'delete_wallpaper'
   | 'trigger_alert_pulse'
   | 'clear_alert_pulse'
   | 'report_telemetry'
   | 'wake';
 
+export type StandbyWallpaperSource = 'wallhaven' | 'bing' | 'local';
+
+export interface StandbyWallpaperItem {
+  id: string;
+  source: StandbyWallpaperSource;
+  title: string;
+  thumbUrl: string;
+  imageUrl: string;
+  localFile?: string;
+}
+
 export interface StandbyConfig {
   mode: StandbyMode;
   clockStyle: StandbyClockStyle;
   wallpaperUrl: string;
+  wallpaperDim: number;
+  wallpaperBlur: number;
+  wallpaperRotateMinutes: number;
   ambientPreset: StandbyAmbientPreset;
   ambientColor: string;
   ambientEffect: StandbyAmbientEffect;
@@ -64,6 +83,10 @@ export interface StandbyState {
   telemetry: StandbyTelemetry | null;
   activeAlertPulse: StandbyAlertPulse | null;
   batteryWarning: string;
+  wallpapers: StandbyWallpaperItem[];
+  wallpaperSearchResults: StandbyWallpaperItem[];
+  wallpaperLoading: boolean;
+  wallpaperError: string;
   wakeNonce: number;
   updatedAt: number;
 }
@@ -82,6 +105,9 @@ export const INITIAL_STANDBY_CONFIG: StandbyConfig = {
   mode: 'clock',
   clockStyle: 'minimal',
   wallpaperUrl: '',
+  wallpaperDim: 40,
+  wallpaperBlur: 0,
+  wallpaperRotateMinutes: 0,
   ambientPreset: 'warm',
   ambientColor: '#ff9e44',
   ambientEffect: 'solid',
@@ -106,6 +132,10 @@ export const INITIAL_STANDBY_STATE: StandbyState = {
   telemetry: null,
   activeAlertPulse: null,
   batteryWarning: '',
+  wallpapers: [],
+  wallpaperSearchResults: [],
+  wallpaperLoading: false,
+  wallpaperError: '',
   wakeNonce: 0,
   updatedAt: 0,
 };

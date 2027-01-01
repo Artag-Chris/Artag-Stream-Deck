@@ -46,6 +46,7 @@ import { CvHarnessClient } from './infrastructure/adapters/out/personal/CvHarnes
 import { LocalPersonalConfigStore } from './infrastructure/adapters/out/personal/LocalPersonalConfigStore.js';
 import { SocialHarnessClient } from './infrastructure/adapters/out/personal/SocialHarnessClient.js';
 import { LocalStandbyConfigAdapter } from './infrastructure/adapters/out/standby/LocalStandbyConfigAdapter.js';
+import { WallpaperBankService } from './infrastructure/adapters/out/standby/WallpaperBankService.js';
 import { LocalAlertsStore } from './infrastructure/adapters/out/alerts/LocalAlertsStore.js';
 import { notifyWindowsLowBattery } from './infrastructure/adapters/out/devices/WindowsBatteryNotifier.js';
 import { NodeTelemetryAdapter } from './infrastructure/adapters/out/telemetry/NodeTelemetryAdapter.js';
@@ -194,7 +195,8 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
         new SocialHarnessClient(personalStore)
       )
     );
-    const standbyModule = new StandbyModule(new LocalStandbyConfigAdapter());
+    const wallpaperBank = new WallpaperBankService();
+    const standbyModule = new StandbyModule(new LocalStandbyConfigAdapter(), wallpaperBank);
     modules.push(standbyModule);
 
     const alertsModule = new AlertsModule(new LocalAlertsStore(), {
