@@ -25,7 +25,18 @@ export type DaVinciTransportAction =
   | 'mark_in'
   | 'mark_out';
 
-export type DaVinciEditOp = 'razor' | 'undo' | 'redo' | 'ripple_delete' | 'zoom_fit';
+export type DaVinciEditOp =
+  | 'razor'
+  | 'undo'
+  | 'redo'
+  | 'ripple_delete'
+  | 'zoom_fit'
+  | 'tool_select'
+  | 'tool_blade'
+  | 'toggle_snap'
+  | 'bypass_color'
+  | 'fullscreen'
+  | 'save_project';
 
 export type DaVinciActionType =
   | 'refresh'
@@ -34,9 +45,18 @@ export type DaVinciActionType =
   | 'switch_page'
   | 'transport'
   | 'add_marker'
+  | 'clear_markers_log'
   | 'edit_op'
   | 'start_render'
-  | 'capture_still';
+  | 'capture_still'
+  | 'open_videos_folder';
+
+export interface DaVinciMarkerEntry {
+  id: string;
+  color: DaVinciMarkerColor;
+  label: string;
+  createdAt: number;
+}
 
 export interface DaVinciState {
   installed: boolean;
@@ -49,6 +69,7 @@ export interface DaVinciState {
   lastError: string;
   lastMarkerLabel: string;
   lastMarkerAt: number;
+  markersLog: DaVinciMarkerEntry[];
   updatedAt: number;
 }
 
@@ -63,5 +84,6 @@ export const INITIAL_DAVINCI_STATE: DaVinciState = {
   lastError: '',
   lastMarkerLabel: '',
   lastMarkerAt: 0,
+  markersLog: [],
   updatedAt: 0,
 };

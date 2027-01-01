@@ -50,6 +50,10 @@ function createFakeDaVinci(running = true): DaVinciPort & { calls: string[] } {
       calls.push('still');
       return running;
     },
+    async openVideosFolder() {
+      calls.push('videos');
+      return true;
+    },
   };
 }
 
@@ -72,6 +76,10 @@ describe('DaVinciModule', () => {
     assert.equal((await mod.executeAction('start_render')).ok, true);
     assert.equal(mod.getState().currentPage, 'deliver');
     assert.equal((await mod.executeAction('capture_still')).ok, true);
+    assert.equal(mod.getState().markersLog.length, 1);
+    assert.equal((await mod.executeAction('open_videos_folder')).ok, true);
+    assert.equal((await mod.executeAction('clear_markers_log')).ok, true);
+    assert.equal(mod.getState().markersLog.length, 0);
 
     assert.deepEqual(port.calls, [
       'page:color',
@@ -80,6 +88,7 @@ describe('DaVinciModule', () => {
       'marker:Blue:Capítulo YT',
       'render',
       'still',
+      'videos',
     ]);
   });
 

@@ -45,6 +45,12 @@ const VALID_EDIT_OPS = new Set<DaVinciEditOp>([
   'redo',
   'ripple_delete',
   'zoom_fit',
+  'tool_select',
+  'tool_blade',
+  'toggle_snap',
+  'bypass_color',
+  'fullscreen',
+  'save_project',
 ]);
 
 export class DaVinciModule implements DeckModulePort {
@@ -62,9 +68,11 @@ export class DaVinciModule implements DeckModulePort {
       'switch_page',
       'transport',
       'add_marker',
+      'clear_markers_log',
       'edit_op',
       'start_render',
       'capture_still',
+      'open_videos_folder',
     ],
     available: true,
   };
@@ -168,9 +176,20 @@ export class DaVinciModule implements DeckModulePort {
         const note = typeof payload.note === 'string' ? payload.note.trim().slice(0, 60) : color;
         const ok = await this.port.addMarker(color, note);
         if (!ok) return { ok: false, error: 'Abre DaVinci Resolve primero' };
-        this.patch({ lastMarkerLabel: note, lastMarkerAt: Date.now() });
+        const entry = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          color,
+          label: note,
+          createdAt: Date.now(),
+        };
+        const markersLog = [entry, ...this.state.markersLog].slice(0, 40);
+        this.patch({ lastMarkerLabel: note, lastMarkerAt: entry.createdAt, markersLog });
         return { ok: true, message: `Marcador agregado: ${note}` };
       }
+
+      case 'clear_markers_log':
+        this.patch({ markersLog: [], lastMarkerLabel: '', lastMarkerAt: 0 });
+        return { ok: true, message: 'Historial de marcadores limpiado' };
 
       case 'start_render': {
         const ok = await this.port.startRender();
@@ -184,6 +203,13 @@ export class DaVinciModule implements DeckModulePort {
         return ok
           ? { ok: true, message: 'Still capturado (página Color)' }
           : { ok: false, error: 'Abre DaVinci Resolve primero' };
+      }
+
+      case 'open_videos_folder': {
+        const ok = await this.port.openVideosFolder();
+        return ok
+          ? { ok: true, message: 'Abriendo carpeta Videos / OBS' }
+          : { ok: false, error: 'No se pudo abrir la carpeta Videos' };
       }
 
       default:

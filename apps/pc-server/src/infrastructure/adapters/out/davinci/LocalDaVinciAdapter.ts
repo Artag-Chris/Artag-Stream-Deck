@@ -1,5 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   INITIAL_DAVINCI_STATE,
   type DaVinciEditOp,
@@ -15,33 +17,76 @@ const RESOLVE_CANDIDATE_PATHS = [
   'C:\\Program Files (x86)\\Blackmagic Design\\DaVinci Resolve\\Resolve.exe',
 ];
 
-const PAGE_SHORTCUTS: Record<DaVinciPage, string> = {
-  media: '+2',     // Shift+2
-  cut: '+3',       // Shift+3
-  edit: '+4',      // Shift+4
-  fusion: '+5',    // Shift+5
-  color: '+6',     // Shift+6
-  fairlight: '+7', // Shift+7
-  deliver: '+8',   // Shift+8
+// Win32 Virtual-Key codes (layout-independent, never leaves Shift/Caps stuck)
+const VK = {
+  BACK: 0x08,
+  SHIFT: 0x10,
+  CONTROL: 0x11,
+  MENU: 0x12, // Alt
+  SPACE: 0x20,
+  UP: 0x26,
+  DOWN: 0x28,
+  D2: 0x32,
+  D3: 0x33,
+  D4: 0x34,
+  D5: 0x35,
+  D6: 0x36,
+  D7: 0x37,
+  D8: 0x38,
+  A: 0x41,
+  B: 0x42,
+  D: 0x44,
+  F: 0x46,
+  G: 0x47,
+  I: 0x49,
+  J: 0x4a,
+  K: 0x4b,
+  L: 0x4c,
+  M: 0x4d,
+  N: 0x4e,
+  O: 0x4f,
+  S: 0x53,
+  Z: 0x5a,
+} as const;
+
+interface KeyChord {
+  mods?: number[];
+  key: number;
+}
+
+const PAGE_CHORDS: Record<DaVinciPage, KeyChord> = {
+  media: { mods: [VK.SHIFT], key: VK.D2 },
+  cut: { mods: [VK.SHIFT], key: VK.D3 },
+  edit: { mods: [VK.SHIFT], key: VK.D4 },
+  fusion: { mods: [VK.SHIFT], key: VK.D5 },
+  color: { mods: [VK.SHIFT], key: VK.D6 },
+  fairlight: { mods: [VK.SHIFT], key: VK.D7 },
+  deliver: { mods: [VK.SHIFT], key: VK.D8 },
 };
 
-const TRANSPORT_SHORTCUTS: Record<DaVinciTransportAction, string> = {
-  play_pause: ' ',
-  stop: 'k',
-  shuttle_back: 'j',
-  shuttle_forward: 'l',
-  prev_edit: '{UP}',
-  next_edit: '{DOWN}',
-  mark_in: 'i',
-  mark_out: 'o',
+const TRANSPORT_CHORDS: Record<DaVinciTransportAction, KeyChord> = {
+  play_pause: { key: VK.SPACE },
+  stop: { key: VK.K },
+  shuttle_back: { key: VK.J },
+  shuttle_forward: { key: VK.L },
+  prev_edit: { key: VK.UP },
+  next_edit: { key: VK.DOWN },
+  mark_in: { key: VK.I },
+  mark_out: { key: VK.O },
 };
 
-const EDIT_SHORTCUTS: Record<DaVinciEditOp, string> = {
-  razor: '^b',         // Ctrl+B
-  undo: '^z',          // Ctrl+Z
-  redo: '^+z',         // Ctrl+Shift+Z
-  ripple_delete: '{BACKSPACE}',
-  zoom_fit: '+z',      // Shift+Z
+const EDIT_CHORDS: Record<DaVinciEditOp, KeyChord> = {
+  razor: { mods: [VK.CONTROL], key: VK.B },
+  undo: { mods: [VK.CONTROL], key: VK.Z },
+  redo: { mods: [VK.CONTROL, VK.SHIFT], key: VK.Z },
+  ripple_delete: { key: VK.BACK },
+  zoom_fit: { mods: [VK.SHIFT], key: VK.Z },
+  tool_select: { key: VK.A },
+  tool_blade: { key: VK.B },
+  toggle_snap: { key: VK.N },
+  bypass_color: { mods: [VK.SHIFT], key: VK.D },
+  fullscreen: { mods: [VK.CONTROL], key: VK.F },
+  save_project: { mods: [VK.CONTROL], key: VK.S },
 };
 
 function findResolveExe(): string | null {
@@ -68,25 +113,56 @@ function isResolveRunning(): Promise<boolean> {
   });
 }
 
-function sendResolveKeys(keys: string): Promise<boolean> {
-  // Whitelist-only SendKeys strings are passed via env var to avoid injection
+/**
+ * Focuses DaVinci Resolve and sends an exact Win32 Virtual-Key chord.
+ * Guarantees modifier KEYUP in finally{} so Shift/Ctrl/Alt/CapsLock never get stuck.
+ */
+function sendResolveChord(chord: KeyChord | null): Promise<boolean> {
+  const modsCsv = (chord?.mods || []).join(',');
+  const mainKey = chord ? String(chord.key) : '0';
+
   const script = `
-    $ws = New-Object -ComObject WScript.Shell
-    $p = Get-Process -Name "Resolve" -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $p) { exit 2 }
-    $null = $ws.AppActivate($p.Id)
-    Start-Sleep -Milliseconds 120
-    $ws.SendKeys($env:ARTAG_DV_KEYS)
-    exit 0
-  `;
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class ArtagDvInput {
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+  public const uint KEYEVENTF_KEYUP = 0x0002;
+}
+"@
+$p = Get-Process -Name "Resolve" -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+if (-not $p) { exit 2 }
+[void][ArtagDvInput]::ShowWindow($p.MainWindowHandle, 9)
+[void][ArtagDvInput]::SetForegroundWindow($p.MainWindowHandle)
+Start-Sleep -Milliseconds 120
+$key = [int]$env:ARTAG_DV_KEY
+if ($key -gt 0) {
+  $mods = @()
+  if ($env:ARTAG_DV_MODS) {
+    $mods = $env:ARTAG_DV_MODS -split ',' | Where-Object { $_ -ne '' } | ForEach-Object { [byte][int]$_ }
+  }
+  try {
+    foreach ($m in $mods) { [ArtagDvInput]::keybd_event($m, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 15 }
+    [ArtagDvInput]::keybd_event([byte]$key, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 25
+    [ArtagDvInput]::keybd_event([byte]$key, 0, [ArtagDvInput]::KEYEVENTF_KEYUP, [UIntPtr]::Zero)
+  } finally {
+    [Array]::Reverse($mods)
+    foreach ($m in $mods) { [ArtagDvInput]::keybd_event($m, 0, [ArtagDvInput]::KEYEVENTF_KEYUP, [UIntPtr]::Zero) }
+  }
+}
+exit 0
+`;
   return new Promise((resolve) => {
     execFile(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', script],
       {
         windowsHide: true,
-        timeout: 5000,
-        env: { ...process.env, ARTAG_DV_KEYS: keys },
+        timeout: 6000,
+        env: { ...process.env, ARTAG_DV_MODS: modsCsv, ARTAG_DV_KEY: mainKey },
       },
       (err) => resolve(!err)
     );
@@ -95,7 +171,7 @@ function sendResolveKeys(keys: string): Promise<boolean> {
 
 /**
  * Local Windows adapter for DaVinci Resolve Free.
- * Uses process detection + focused SendKeys shortcuts so it works without Studio-only external scripting.
+ * Uses process detection + layout-independent Win32 keybd_event chords.
  */
 export class LocalDaVinciAdapter implements DaVinciPort {
   private readonly exePath: string | null;
@@ -136,39 +212,47 @@ export class LocalDaVinciAdapter implements DaVinciPort {
   }
 
   async focus(): Promise<boolean> {
-    return sendResolveKeys('');
+    return sendResolveChord(null);
   }
 
   async switchPage(page: DaVinciPage): Promise<boolean> {
-    const keys = PAGE_SHORTCUTS[page];
-    if (!keys) return false;
-    return sendResolveKeys(keys);
+    const chord = PAGE_CHORDS[page];
+    if (!chord) return false;
+    return sendResolveChord(chord);
   }
 
   async transport(action: DaVinciTransportAction): Promise<boolean> {
-    const keys = TRANSPORT_SHORTCUTS[action];
-    if (!keys) return false;
-    return sendResolveKeys(keys);
+    const chord = TRANSPORT_CHORDS[action];
+    if (!chord) return false;
+    return sendResolveChord(chord);
   }
 
   async editOp(op: DaVinciEditOp): Promise<boolean> {
-    const keys = EDIT_SHORTCUTS[op];
-    if (!keys) return false;
-    return sendResolveKeys(keys);
+    const chord = EDIT_CHORDS[op];
+    if (!chord) return false;
+    return sendResolveChord(chord);
   }
 
   async addMarker(_color: DaVinciMarkerColor, _note?: string): Promise<boolean> {
-    // 'm' places a marker at the current playhead in DaVinci Resolve
-    return sendResolveKeys('m');
+    return sendResolveChord({ key: VK.M });
   }
 
   async startRender(): Promise<boolean> {
-    // Switches to Deliver page (Shift+8) where the user can confirm/start render
-    return sendResolveKeys('+8');
+    return sendResolveChord(PAGE_CHORDS.deliver);
   }
 
   async captureStill(): Promise<boolean> {
-    // Grab Still shortcut in Color page: Ctrl+Alt+G
-    return sendResolveKeys('^%g');
+    return sendResolveChord({ mods: [VK.CONTROL, VK.MENU], key: VK.G });
+  }
+
+  async openVideosFolder(): Promise<boolean> {
+    try {
+      const dir = path.join(os.homedir(), 'Videos');
+      const child = spawn('explorer.exe', [dir], { detached: true, stdio: 'ignore' });
+      child.unref();
+      return true;
+    } catch {
+      return false;
+    }
   }
 }

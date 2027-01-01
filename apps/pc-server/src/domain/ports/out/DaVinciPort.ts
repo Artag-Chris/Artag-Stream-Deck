@@ -17,4 +17,5 @@ export interface DaVinciPort {
   addMarker(color: DaVinciMarkerColor, note?: string): Promise<boolean>;
   startRender(): Promise<boolean>;
   captureStill(): Promise<boolean>;
+  openVideosFolder(): Promise<boolean>;
 }

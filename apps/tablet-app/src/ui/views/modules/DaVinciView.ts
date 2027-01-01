@@ -46,7 +46,7 @@ export class DaVinciViewController {
   update(store: AppStore): void {
     if (!this.root) return;
     const st = getState(store);
-    const sig = JSON.stringify([st.running, st.currentPage, st.lastMarkerLabel, st.lastMarkerAt]);
+    const sig = JSON.stringify([st.running, st.currentPage, st.lastMarkerLabel, st.lastMarkerAt, st.markersLog.length]);
     if (sig === this.lastSig) return;
     this.render(store);
   }
@@ -59,7 +59,7 @@ export class DaVinciViewController {
   private render(store: AppStore): void {
     if (!this.root) return;
     const st = getState(store);
-    this.lastSig = JSON.stringify([st.running, st.currentPage, st.lastMarkerLabel, st.lastMarkerAt]);
+    this.lastSig = JSON.stringify([st.running, st.currentPage, st.lastMarkerLabel, st.lastMarkerAt, st.markersLog.length]);
 
     this.root.innerHTML = `
       <div class="dv-view">
@@ -109,23 +109,34 @@ export class DaVinciViewController {
             <h3>Edición rápida</h3>
             <div class="dv-edit-ops">
               <button type="button" class="dv-btn dv-btn-accent" data-dv-op="razor">✂️ Cortar (Ctrl+B)</button>
+              <button type="button" class="dv-btn" data-dv-op="tool_select">🖱 Selección (A)</button>
+              <button type="button" class="dv-btn" data-dv-op="tool_blade">🔪 Blade (B)</button>
+              <button type="button" class="dv-btn" data-dv-op="toggle_snap">🧲 Snap (N)</button>
               <button type="button" class="dv-btn" data-dv-op="undo">↩️ Deshacer</button>
               <button type="button" class="dv-btn" data-dv-op="redo">↪️ Rehacer</button>
               <button type="button" class="dv-btn" data-dv-op="ripple_delete">🗑 Ripple Del</button>
-              <button type="button" class="dv-btn" data-dv-op="zoom_fit">🔍 Ajustar Timeline</button>
+              <button type="button" class="dv-btn" data-dv-op="zoom_fit">🔍 Ajustar</button>
             </div>
           </div>
         </section>
 
         <section class="dv-grid">
           <div class="dv-card">
-            <h3>Marcadores YouTube</h3>
+            <h3>Marcadores YouTube (${st.markersLog.length})</h3>
             <div class="dv-markers">
               ${MARKERS.map(
                 (m) =>
                   `<button type="button" class="dv-marker-btn" data-dv-marker="${m.color}" data-dv-note="${m.label}"><span class="dv-dot" style="background:${m.hex};"></span>${m.label}</button>`
               ).join('')}
             </div>
+            ${
+              st.markersLog.length > 0
+                ? `<div class="dv-edit-ops">
+                    <button type="button" class="dv-btn" id="dvCopyMarkersBtn">📋 Copiar lista</button>
+                    <button type="button" class="dv-btn" id="dvClearMarkersBtn">Limpiar</button>
+                  </div>`
+                : ''
+            }
           </div>
 
           <div class="dv-card">
@@ -133,6 +144,10 @@ export class DaVinciViewController {
             <div class="dv-edit-ops">
               <button type="button" class="dv-btn dv-btn-primary" id="dvRenderBtn">🚀 Ir a Deliver / Render</button>
               <button type="button" class="dv-btn" id="dvStillBtn">📸 Capturar Still (Color)</button>
+              <button type="button" class="dv-btn" data-dv-op="bypass_color">🎨 Comparar Color</button>
+              <button type="button" class="dv-btn" data-dv-op="fullscreen">🖥 Pantalla Completa</button>
+              <button type="button" class="dv-btn" data-dv-op="save_project">💾 Guardar (Ctrl+S)</button>
+              <button type="button" class="dv-btn" id="dvVideosBtn">📁 Abrir Videos / OBS</button>
             </div>
           </div>
         </section>
@@ -151,6 +166,23 @@ export class DaVinciViewController {
     });
     this.root.querySelector('#dvStillBtn')?.addEventListener('click', () => {
       void store.triggerAction('davinci', 'capture_still');
+    });
+    this.root.querySelector('#dvVideosBtn')?.addEventListener('click', () => {
+      void store.triggerAction('davinci', 'open_videos_folder');
+    });
+    this.root.querySelector('#dvClearMarkersBtn')?.addEventListener('click', () => {
+      void store.triggerAction('davinci', 'clear_markers_log');
+    });
+    this.root.querySelector('#dvCopyMarkersBtn')?.addEventListener('click', () => {
+      const lines = st.markersLog
+        .slice()
+        .reverse()
+        .map((m) => `• [${m.color}] ${m.label}`)
+        .join('\n');
+      navigator.clipboard
+        ?.writeText(lines)
+        .then(() => store.showToast('Lista de marcadores copiada'))
+        .catch(() => store.showToast('No se pudo copiar', true));
     });
     this.root.querySelectorAll<HTMLButtonElement>('[data-dv-page]').forEach((btn) => {
       btn.addEventListener('click', () => {
