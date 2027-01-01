@@ -1,5 +1,6 @@
 import type { StandbyState, StandbyWallpaperItem } from '@artag/contracts';
 import type { AppStore } from '../../../application/AppStore';
+import { extractDominantHexColor } from '../../../infrastructure/color/extractDominantColor';
 
 function escapeAttr(val: string): string {
   return val
@@ -134,6 +135,7 @@ export function renderStandbyWallpaperPanel(
             </div>
             <div class="wp-preview-actions">
               <button type="button" class="modal-btn" id="wpPreviewCancel">Volver</button>
+              <button type="button" class="modal-btn" id="wpPreviewSyncRgb" title="Copiar color dominante a Luz RGB">🎨 Color RGB</button>
               <button type="button" class="modal-btn" id="wpPreviewOpenHere">Abrir aquí</button>
               <button type="button" class="modal-btn primary" id="wpPreviewApply">Descargar y aplicar</button>
             </div>
@@ -157,6 +159,20 @@ export function renderStandbyWallpaperPanel(
   };
   container.querySelector('#wpPreviewClose')?.addEventListener('click', closePreview);
   container.querySelector('#wpPreviewCancel')?.addEventListener('click', closePreview);
+  container.querySelector('#wpPreviewSyncRgb')?.addEventListener('click', () => {
+    if (!previewImg) return;
+    const color = extractDominantHexColor(previewImg);
+    if (!color) {
+      store.showToast('Descarga primero el wallpaper para leer su color dominante', true);
+      return;
+    }
+    void store.triggerAction('standby', 'set_ambient', {
+      preset: 'custom',
+      color,
+      effect: 'breathe',
+    });
+    store.showToast(`Luz RGB sincronizada con ${color}`);
+  });
   container.querySelector('#wpPreviewOpenHere')?.addEventListener('click', () => {
     if (!selectedItem?.imageUrl) return;
     const url = selectedItem.imageUrl;

@@ -1,4 +1,5 @@
 import { getNativeBridge, type AppStore } from '../../../../application/AppStore';
+import { clampResolutionToLens } from '../../../../infrastructure/cameraCapabilities';
 import '../../../styles/obs-cam.css';
 
 type ResolutionPreset = '480p' | '720p' | '1080p' | '4k';
@@ -190,8 +191,15 @@ export class ObsCamSender {
   }
 
   async startRemote(store: AppStore, opts: ObsCamRemoteOptions = {}): Promise<void> {
-    const nextRes = opts.resolution && RESOLUTION_MAP[opts.resolution] ? opts.resolution : this.resolution;
+    const rawRes = opts.resolution && RESOLUTION_MAP[opts.resolution] ? opts.resolution : this.resolution;
     const nextFacing: FacingMode = opts.facing === 'user' ? 'user' : 'environment';
+    const lensCheck = clampResolutionToLens(rawRes, nextFacing);
+    const nextRes = lensCheck.resolution;
+    if (lensCheck.clampedFrom) {
+      store.showToast(
+        `Lente ${nextFacing === 'user' ? 'frontal' : 'trasera'} limitada a ${nextRes} (se ajustó desde ${lensCheck.clampedFrom})`
+      );
+    }
     const nextFps = typeof opts.fps === 'number' && Number.isFinite(opts.fps)
       ? Math.max(10, Math.min(30, Math.round(opts.fps)))
       : this.targetFps;

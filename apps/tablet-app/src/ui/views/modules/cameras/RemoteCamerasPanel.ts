@@ -71,6 +71,16 @@ export class RemoteCamerasPanel {
         </div>
 
         ${
+          nodes.length > 0
+            ? `<div class="rcam-director-bar">
+                <button type="button" class="chip-btn" id="rcamPresetYtBtn" title="Todas en H.264 720p @ 24 fps">🎬 YouTube (720p HW)</button>
+                <button type="button" class="chip-btn" id="rcamPresetStudioBtn" title="Traseras 1080p @ 30, frontales 720p @ 24">⚡ Estudio FHD</button>
+                <button type="button" class="chip-btn" id="rcamPresetSleepBtn" title="Apagar todas y linternas">🌙 Reposo</button>
+              </div>`
+            : ''
+        }
+
+        ${
           obs.connected && obs.scenes.length > 0
             ? `<div class="rcam-scenes-row">${obs.scenes
                 .map(
@@ -226,6 +236,30 @@ export class RemoteCamerasPanel {
       });
     };
 
+    container.querySelector('#rcamPresetYtBtn')?.addEventListener('click', () => {
+      nodes.forEach((n) => {
+        sendNodePatch(n.id, { enabled: true, engine: 'h264', resolution: '720p', fps: 24, torch: false });
+      });
+      store.showToast('Preset aplicado: YouTube (720p H.264)');
+    });
+    container.querySelector('#rcamPresetStudioBtn')?.addEventListener('click', () => {
+      nodes.forEach((n) => {
+        const isFront = n.facing === 'user';
+        sendNodePatch(n.id, {
+          enabled: true,
+          engine: 'h264',
+          resolution: isFront ? '720p' : '1080p',
+          fps: isFront ? 24 : 30,
+        });
+      });
+      store.showToast('Preset aplicado: Estudio FHD (frontales seguras en 720p)');
+    });
+    container.querySelector('#rcamPresetSleepBtn')?.addEventListener('click', () => {
+      nodes.forEach((n) => {
+        sendNodePatch(n.id, { enabled: false, torch: false });
+      });
+      store.showToast('Preset aplicado: Reposo (cámaras apagadas)');
+    });
     container.querySelector('#rcamAllOnBtn')?.addEventListener('click', () => {
       nodes.forEach((n) => {
         if (!n.enabled) sendNodePatch(n.id, { enabled: true });
