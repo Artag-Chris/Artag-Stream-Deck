@@ -97,4 +97,23 @@ describe('DaVinciModule', () => {
     assert.equal((await mod.executeAction('switch_page', { page: 'invalid' })).ok, false);
     assert.equal((await mod.executeAction('nope')).ok, false);
   });
+
+  it('generates structured video briefs for YouTube long and Short vertical formats', async () => {
+    const mod = new DaVinciModule(createFakeDaVinci(true));
+    const longRes = await mod.executeAction('generate_video_brief', {
+      topic: 'Stream Deck casero con Android',
+      format: 'youtube_long',
+    });
+    assert.equal(longRes.ok, true);
+    assert.equal(mod.getState().lastVideoBrief?.scenes.length, 6);
+    assert.ok(mod.getState().lastVideoBrief?.chaptersText.includes('00:00'));
+
+    const shortRes = await mod.executeAction('generate_video_brief', {
+      topic: 'Cámara H.264 gratis para OBS',
+      format: 'short_vertical',
+    });
+    assert.equal(shortRes.ok, true);
+    assert.equal(mod.getState().lastVideoBrief?.scenes.length, 4);
+    assert.ok(mod.getState().lastVideoBrief?.invideoPrompt.includes('vertical'));
+  });
 });

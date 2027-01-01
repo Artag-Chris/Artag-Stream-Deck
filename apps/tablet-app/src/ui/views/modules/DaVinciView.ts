@@ -8,6 +8,7 @@ import {
 } from '@artag/contracts';
 import type { AppStore } from '../../../application/AppStore';
 import { ICONS } from '../../icons';
+import { renderDaVinciVideoFactory } from './DaVinciVideoFactoryPanel';
 import '../../styles/davinci.css';
 
 function getState(store: AppStore): DaVinciState {
@@ -46,7 +47,14 @@ export class DaVinciViewController {
   update(store: AppStore): void {
     if (!this.root) return;
     const st = getState(store);
-    const sig = JSON.stringify([st.running, st.currentPage, st.lastMarkerLabel, st.lastMarkerAt, st.markersLog.length]);
+    const sig = JSON.stringify([
+      st.running,
+      st.currentPage,
+      st.lastMarkerLabel,
+      st.lastMarkerAt,
+      st.markersLog.length,
+      st.lastVideoBrief?.createdAt || 0,
+    ]);
     if (sig === this.lastSig) return;
     this.render(store);
   }
@@ -59,7 +67,14 @@ export class DaVinciViewController {
   private render(store: AppStore): void {
     if (!this.root) return;
     const st = getState(store);
-    this.lastSig = JSON.stringify([st.running, st.currentPage, st.lastMarkerLabel, st.lastMarkerAt, st.markersLog.length]);
+    this.lastSig = JSON.stringify([
+      st.running,
+      st.currentPage,
+      st.lastMarkerLabel,
+      st.lastMarkerAt,
+      st.markersLog.length,
+      st.lastVideoBrief?.createdAt || 0,
+    ]);
 
     this.root.innerHTML = `
       <div class="dv-view">
@@ -151,6 +166,7 @@ export class DaVinciViewController {
             </div>
           </div>
         </section>
+        <div id="dvFactoryMount"></div>
       </div>
     `;
 
@@ -207,5 +223,11 @@ export class DaVinciViewController {
         });
       });
     });
+
+    renderDaVinciVideoFactory(
+      this.root.querySelector('#dvFactoryMount'),
+      store,
+      st
+    );
   }
 }

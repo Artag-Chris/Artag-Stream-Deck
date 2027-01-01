@@ -49,7 +49,29 @@ export type DaVinciActionType =
   | 'edit_op'
   | 'start_render'
   | 'capture_still'
-  | 'open_videos_folder';
+  | 'open_videos_folder'
+  | 'generate_video_brief';
+
+export type DaVinciVideoFormat = 'youtube_long' | 'short_vertical';
+
+export interface DaVinciVideoScene {
+  timecode: string;
+  label: string;
+  source: 'A-Cam' | 'B-Cam' | 'Pantalla PC' | 'B-Roll IA';
+  notes: string;
+}
+
+export interface DaVinciVideoBrief {
+  topic: string;
+  format: DaVinciVideoFormat;
+  title: string;
+  hook: string;
+  thumbnailPrompt: string;
+  invideoPrompt: string;
+  chaptersText: string;
+  scenes: DaVinciVideoScene[];
+  createdAt: number;
+}
 
 export interface DaVinciMarkerEntry {
   id: string;
@@ -70,6 +92,7 @@ export interface DaVinciState {
   lastMarkerLabel: string;
   lastMarkerAt: number;
   markersLog: DaVinciMarkerEntry[];
+  lastVideoBrief: DaVinciVideoBrief | null;
   updatedAt: number;
 }
 
@@ -85,5 +108,6 @@ export const INITIAL_DAVINCI_STATE: DaVinciState = {
   lastMarkerLabel: '',
   lastMarkerAt: 0,
   markersLog: [],
+  lastVideoBrief: null,
   updatedAt: 0,
 };

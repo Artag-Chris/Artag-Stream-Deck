@@ -128,15 +128,27 @@ using System.Runtime.InteropServices;
 public static class ArtagDvInput {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint uCode, uint uMapType);
   [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
   public const uint KEYEVENTF_KEYUP = 0x0002;
+  public const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
+  public static void SendDown(byte vk) {
+    byte scan = (byte)MapVirtualKey(vk, 0);
+    uint ext = (vk == 0x26 || vk == 0x28) ? KEYEVENTF_EXTENDEDKEY : 0;
+    keybd_event(vk, scan, ext, UIntPtr.Zero);
+  }
+  public static void SendUp(byte vk) {
+    byte scan = (byte)MapVirtualKey(vk, 0);
+    uint ext = (vk == 0x26 || vk == 0x28) ? KEYEVENTF_EXTENDEDKEY : 0;
+    keybd_event(vk, scan, ext | KEYEVENTF_KEYUP, UIntPtr.Zero);
+  }
 }
 "@
 $p = Get-Process -Name "Resolve" -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
 if (-not $p) { exit 2 }
 [void][ArtagDvInput]::ShowWindow($p.MainWindowHandle, 9)
 [void][ArtagDvInput]::SetForegroundWindow($p.MainWindowHandle)
-Start-Sleep -Milliseconds 120
+Start-Sleep -Milliseconds 140
 $key = [int]$env:ARTAG_DV_KEY
 if ($key -gt 0) {
   $mods = @()
@@ -144,13 +156,13 @@ if ($key -gt 0) {
     $mods = $env:ARTAG_DV_MODS -split ',' | Where-Object { $_ -ne '' } | ForEach-Object { [byte][int]$_ }
   }
   try {
-    foreach ($m in $mods) { [ArtagDvInput]::keybd_event($m, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 15 }
-    [ArtagDvInput]::keybd_event([byte]$key, 0, 0, [UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 25
-    [ArtagDvInput]::keybd_event([byte]$key, 0, [ArtagDvInput]::KEYEVENTF_KEYUP, [UIntPtr]::Zero)
+    foreach ($m in $mods) { [ArtagDvInput]::SendDown($m); Start-Sleep -Milliseconds 20 }
+    [ArtagDvInput]::SendDown([byte]$key)
+    Start-Sleep -Milliseconds 40
+    [ArtagDvInput]::SendUp([byte]$key)
   } finally {
     [Array]::Reverse($mods)
-    foreach ($m in $mods) { [ArtagDvInput]::keybd_event($m, 0, [ArtagDvInput]::KEYEVENTF_KEYUP, [UIntPtr]::Zero) }
+    foreach ($m in $mods) { [ArtagDvInput]::SendUp($m) }
   }
 }
 exit 0

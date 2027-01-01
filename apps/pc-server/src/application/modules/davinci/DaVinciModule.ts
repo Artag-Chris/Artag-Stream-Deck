@@ -7,10 +7,12 @@ import {
   type DaVinciPage,
   type DaVinciState,
   type DaVinciTransportAction,
+  type DaVinciVideoFormat,
   type ModuleDescriptor,
 } from '@artag/contracts';
 import type { DeckModulePort, StateChangeCallback } from '../../../domain/ports/out/DeckModulePort.js';
 import type { DaVinciPort } from '../../../domain/ports/out/DaVinciPort.js';
+import { buildVideoBrief } from './videoBriefBuilder.js';
 
 const VALID_PAGES = new Set<DaVinciPage>([
   'media',
@@ -73,6 +75,7 @@ export class DaVinciModule implements DeckModulePort {
       'start_render',
       'capture_still',
       'open_videos_folder',
+      'generate_video_brief',
     ],
     available: true,
   };
@@ -210,6 +213,20 @@ export class DaVinciModule implements DeckModulePort {
         return ok
           ? { ok: true, message: 'Abriendo carpeta Videos / OBS' }
           : { ok: false, error: 'No se pudo abrir la carpeta Videos' };
+      }
+
+      case 'generate_video_brief': {
+        const topic = typeof payload.topic === 'string' ? payload.topic.trim() : '';
+        if (!topic) return { ok: false, error: 'Escribe la idea o tema del video' };
+        const format: DaVinciVideoFormat =
+          payload.format === 'short_vertical' ? 'short_vertical' : 'youtube_long';
+        const brief = buildVideoBrief(topic, format);
+        this.patch({ lastVideoBrief: brief });
+        return {
+          ok: true,
+          message: `Plan creado (${brief.scenes.length} escenas)`,
+          data: brief,
+        };
       }
 
       default:
