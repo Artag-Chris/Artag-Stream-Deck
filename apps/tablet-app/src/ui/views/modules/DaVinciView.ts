@@ -44,17 +44,23 @@ export class DaVinciViewController {
     this.render(store);
   }
 
-  update(store: AppStore): void {
-    if (!this.root) return;
-    const st = getState(store);
-    const sig = JSON.stringify([
+  private buildSig(st: DaVinciState): string {
+    return JSON.stringify([
       st.running,
       st.currentPage,
       st.lastMarkerLabel,
       st.lastMarkerAt,
       st.markersLog.length,
       st.lastVideoBrief?.createdAt || 0,
+      st.factoryProfiles?.length || 0,
+      st.activeFactoryJob?.id || '',
+      st.activeFactoryJob?.updatedAt || 0,
     ]);
+  }
+
+  update(store: AppStore): void {
+    if (!this.root) return;
+    const sig = this.buildSig(getState(store));
     if (sig === this.lastSig) return;
     this.render(store);
   }
@@ -67,14 +73,7 @@ export class DaVinciViewController {
   private render(store: AppStore): void {
     if (!this.root) return;
     const st = getState(store);
-    this.lastSig = JSON.stringify([
-      st.running,
-      st.currentPage,
-      st.lastMarkerLabel,
-      st.lastMarkerAt,
-      st.markersLog.length,
-      st.lastVideoBrief?.createdAt || 0,
-    ]);
+    this.lastSig = this.buildSig(st);
 
     this.root.innerHTML = `
       <div class="dv-view">

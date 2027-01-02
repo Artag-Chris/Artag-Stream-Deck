@@ -1,3 +1,5 @@
+import type { ChannelProfile, VideoFactoryJob } from './videoFactory.js';
+
 export type DaVinciPage =
   | 'media'
   | 'cut'
@@ -50,7 +52,10 @@ export type DaVinciActionType =
   | 'start_render'
   | 'capture_still'
   | 'open_videos_folder'
-  | 'generate_video_brief';
+  | 'generate_video_brief'
+  | 'refresh_factory'
+  | 'run_video_factory'
+  | 'retry_factory_phase';
 
 export type DaVinciVideoFormat = 'youtube_long' | 'short_vertical';
 
@@ -93,6 +98,9 @@ export interface DaVinciState {
   lastMarkerAt: number;
   markersLog: DaVinciMarkerEntry[];
   lastVideoBrief: DaVinciVideoBrief | null;
+  factoryProfiles: ChannelProfile[];
+  factoryJobs: VideoFactoryJob[];
+  activeFactoryJob: VideoFactoryJob | null;
   updatedAt: number;
 }
 
@@ -109,5 +117,8 @@ export const INITIAL_DAVINCI_STATE: DaVinciState = {
   lastMarkerAt: 0,
   markersLog: [],
   lastVideoBrief: null,
+  factoryProfiles: [],
+  factoryJobs: [],
+  activeFactoryJob: null,
   updatedAt: 0,
 };

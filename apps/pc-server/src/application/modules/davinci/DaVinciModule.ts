@@ -9,9 +9,11 @@ import {
   type DaVinciTransportAction,
   type DaVinciVideoFormat,
   type ModuleDescriptor,
+  type VideoFactoryPhaseId,
 } from '@artag/contracts';
 import type { DeckModulePort, StateChangeCallback } from '../../../domain/ports/out/DeckModulePort.js';
 import type { DaVinciPort } from '../../../domain/ports/out/DaVinciPort.js';
+import type { VideoFactoryService } from '../videoFactory/VideoFactoryService.js';
 import { buildVideoBrief } from './videoBriefBuilder.js';
 
 const VALID_PAGES = new Set<DaVinciPage>([
@@ -76,6 +78,9 @@ export class DaVinciModule implements DeckModulePort {
       'capture_still',
       'open_videos_folder',
       'generate_video_brief',
+      'refresh_factory',
+      'run_video_factory',
+      'retry_factory_phase',
     ],
     available: true,
   };
@@ -83,12 +88,24 @@ export class DaVinciModule implements DeckModulePort {
   private state: DaVinciState = { ...INITIAL_DAVINCI_STATE };
   private readonly listeners = new Set<StateChangeCallback>();
 
-  constructor(private readonly port: DaVinciPort) {
+  constructor(
+    private readonly port: DaVinciPort,
+    private readonly factory?: VideoFactoryService
+  ) {
     this.state = {
       ...INITIAL_DAVINCI_STATE,
       installed: port.isInstalled(),
       updatedAt: Date.now(),
     };
+    if (this.factory) {
+      this.factory.subscribe((job) => {
+        const jobs = this.state.factoryJobs.filter((j) => j.id !== job.id);
+        this.patch({
+          activeFactoryJob: job,
+          factoryJobs: [job, ...jobs].slice(0, 15),
+        });
+      });
+    }
   }
 
   getState(): DaVinciState {
@@ -114,6 +131,21 @@ export class DaVinciModule implements DeckModulePort {
     return { ok: true, message: this.state.running ? 'DaVinci Resolve listo' : 'DaVinci Resolve cerrado' };
   }
 
+  private async refreshFactory(): Promise<void> {
+    if (!this.factory) return;
+    const [profiles, jobs] = await Promise.all([
+      this.factory.listProfiles(),
+      this.factory.listJobs(),
+    ]);
+    this.patch({
+      factoryProfiles: profiles,
+      factoryJobs: jobs.slice(0, 15),
+      activeFactoryJob: this.state.activeFactoryJob
+        ? jobs.find((j) => j.id === this.state.activeFactoryJob?.id) ?? jobs[0] ?? null
+        : jobs[0] ?? null,
+    });
+  }
+
   private async refresh(): Promise<void> {
     const next = await this.port.getStatus();
     this.patch({
@@ -122,6 +154,7 @@ export class DaVinciModule implements DeckModulePort {
       connected: next.connected,
       lastError: '',
     });
+    await this.refreshFactory();
   }
 
   async executeAction(
@@ -227,6 +260,64 @@ export class DaVinciModule implements DeckModulePort {
           message: `Plan creado (${brief.scenes.length} escenas)`,
           data: brief,
         };
+      }
+
+      case 'refresh_factory':
+        await this.refreshFactory();
+        return { ok: true };
+
+      case 'run_video_factory': {
+        if (!this.factory) {
+          return { ok: false, error: 'Fábrica de Videos no habilitada en este servidor' };
+        }
+        const topic = typeof payload.topic === 'string' ? payload.topic.trim() : '';
+        if (!topic) return { ok: false, error: 'Escribe la idea o tema del video' };
+        const format: DaVinciVideoFormat =
+          payload.format === 'short_vertical' ? 'short_vertical' : 'youtube_long';
+        const profiles =
+          this.state.factoryProfiles.length > 0
+            ? this.state.factoryProfiles
+            : await this.factory.listProfiles();
+        const channelId =
+          typeof payload.channelId === 'string' && payload.channelId.trim()
+            ? payload.channelId.trim()
+            : profiles[0]?.id ?? 'artag-test-es';
+        try {
+          const job = await this.factory.startJob({ channelId, topic, format });
+          await this.refreshFactory();
+          return {
+            ok: true,
+            message:
+              job.status === 'completed'
+                ? '7/7 fases aprobadas'
+                : `Revisión requerida en ${job.currentPhase}`,
+            data: job,
+          };
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : 'No se pudo ejecutar la fábrica',
+          };
+        }
+      }
+
+      case 'retry_factory_phase': {
+        if (!this.factory) {
+          return { ok: false, error: 'Fábrica de Videos no habilitada en este servidor' };
+        }
+        const jobId = typeof payload.jobId === 'string' ? payload.jobId.trim() : '';
+        const phase = payload.phase as VideoFactoryPhaseId;
+        if (!jobId || !phase) return { ok: false, error: 'Falta jobId o phase' };
+        try {
+          const job = await this.factory.retryPhase(jobId, phase);
+          await this.refreshFactory();
+          return { ok: true, message: `Fase ${phase} reintentada`, data: job };
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : 'No se pudo reintentar la fase',
+          };
+        }
       }
 
       default:

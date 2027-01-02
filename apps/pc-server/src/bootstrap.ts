@@ -17,6 +17,7 @@ import { PersonalModule } from './application/modules/personal/PersonalModule.js
 import { StandbyModule } from './application/modules/standby/StandbyModule.js';
 import { AlertsModule } from './application/modules/alerts/AlertsModule.js';
 import { DaVinciModule } from './application/modules/davinci/DaVinciModule.js';
+import { VideoFactoryService } from './application/modules/videoFactory/VideoFactoryService.js';
 import { WindowsNativeAdapter } from './infrastructure/adapters/out/windows/WindowsNativeAdapter.js';
 import { BrowserBridgeAdapter } from './infrastructure/adapters/out/browser/BrowserBridgeAdapter.js';
 import { YouTubeSearchAdapter } from './infrastructure/adapters/out/youtube/YouTubeSearchAdapter.js';
@@ -182,7 +183,7 @@ export function createServerApp(options: ServerAppOptions = {}): ServerApp {
     }
     const davinciAdapter = new LocalDaVinciAdapter();
     if (davinciAdapter.isInstalled()) {
-      modules.push(new DaVinciModule(davinciAdapter));
+      modules.push(new DaVinciModule(davinciAdapter, new VideoFactoryService()));
     }
     shareModule = new ShareModule(shareHubAdapter);
     modules.push(shareModule);
