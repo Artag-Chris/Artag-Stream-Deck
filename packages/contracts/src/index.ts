@@ -16,3 +16,4 @@ export * from './modules/personal.js';
 export * from './modules/standby.js';
 export * from './modules/alerts.js';
 export * from './modules/davinci.js';
+export * from './modules/videoFactory.js';
