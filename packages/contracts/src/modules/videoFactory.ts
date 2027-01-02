@@ -118,6 +118,8 @@ export interface VideoFactoryJob {
   status: VideoFactoryJobStatus;
   currentPhase: VideoFactoryPhaseId;
   phases: VideoFactoryPhaseRun[];
+  totalDurationMs?: number;
+  totalRetries?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -137,6 +139,8 @@ export interface AssetAuditItem {
   integratedLufs?: number;
   truePeakDb?: number;
   blackFramesCount?: number;
+  deadAirSegments?: number;
+  contactSheetPath?: string;
   issues: string[];
 }
 

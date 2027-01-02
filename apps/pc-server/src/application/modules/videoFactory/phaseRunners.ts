@@ -37,6 +37,20 @@ export interface ScriptScene {
   sfxCue: string;
 }
 
+export interface ThumbnailVariant {
+  id: 'A' | 'B' | 'C';
+  concept: 'contraste' | 'curiosidad' | 'resultado';
+  text: string;
+  prompt: string;
+}
+
+export interface VariationStyle {
+  transitionStyle: string;
+  subtitlePreset: string;
+  hookAngle: string;
+  colorMood: string;
+}
+
 export interface DesignDeliverable {
   usedFonts: string[];
   displayFont: string;
@@ -44,6 +58,8 @@ export interface DesignDeliverable {
   primaryColor: string;
   secondaryColor: string;
   thumbnailPrompt: string;
+  thumbnailVariants: ThumbnailVariant[];
+  variationStyle: VariationStyle;
   subtitleStyle: string;
   contrastChecked: boolean;
 }
@@ -54,6 +70,25 @@ export interface PhaseRunnerDependencies {
 }
 
 const CLICKBAIT_WORDS = /\b(impactante|no vas a creer|increible secreto|100% real)\b/i;
+const FILLER_INTRO_PATTERN = /\b(hola[\s,]+bienvenidos|en el video de hoy|sin m[aá]s pre[aá]mbulos|antes de empezar dale like)\b/i;
+
+const TRANSITION_POOL = ['whip-pan sutil', 'zoom-cut rítmico', 'j-cut limpio', 'match-cut rápido'] as const;
+const SUBTITLE_POOL = ['karaoke highlight', 'pill translúcida + pop', 'display grande 2 líneas', 'barra acento inferior'] as const;
+const HOOK_POOL = ['resultado primero', 'error común', 'comparativa antes/después', 'dato sorprendente'] as const;
+const COLOR_MOOD_POOL = ['alto contraste teal/naranja', 'dark estudio neón sutil', 'limpio editorial frío', 'cálido cinematográfico'] as const;
+
+export function pickVariationStyle(seed: string): VariationStyle {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return {
+    transitionStyle: TRANSITION_POOL[hash % TRANSITION_POOL.length],
+    subtitlePreset: SUBTITLE_POOL[(hash >>> 3) % SUBTITLE_POOL.length],
+    hookAngle: HOOK_POOL[(hash >>> 6) % HOOK_POOL.length],
+    colorMood: COLOR_MOOD_POOL[(hash >>> 9) % COLOR_MOOD_POOL.length],
+  };
+}
 
 function scoreTitleCandidate(title: string, thumbnailText: string): number {
   let score = 7.2;
@@ -163,6 +198,12 @@ export function createDefaultPhaseRunners(
           criticalFailures.push('El texto de miniatura repite el título.');
           actionableFeedback.push('Usa 2–3 palabras complementarias que no estén en el título.');
         }
+        if (FILLER_INTRO_PATTERN.test(data.hook)) {
+          criticalFailures.push('El hook usa una intro genérica de relleno.');
+          actionableFeedback.push(
+            'Elimina "hola bienvenidos / en el video de hoy" y abre directo con resultado o tensión.'
+          );
+        }
 
         const score = Math.round(avgTop3 * 10) / 10;
         const ok = criticalFailures.length === 0 && score >= 8.5;
@@ -249,32 +290,56 @@ export function createDefaultPhaseRunners(
       async produce(ctx): Promise<DesignDeliverable> {
         const titles = ctx.approvedOutputs.titles_hook as TitlesDeliverable | undefined;
         const { typography } = ctx.channel;
+        const variationStyle = pickVariationStyle(`${ctx.channel.id}:${ctx.job.topic}:${ctx.job.format}`);
+        const baseText = titles?.thumbnailText ?? 'GUÍA PRO';
+        const thumbnailVariants: ThumbnailVariant[] = [
+          {
+            id: 'A',
+            concept: 'contraste',
+            text: baseText,
+            prompt: `Miniatura YouTube A (Contraste directo) para "${ctx.job.topic}". Texto: "${baseText}". Tipografía ${typography.displayFont} ExtraBold, paleta ${typography.primaryColor}/${typography.secondaryColor} sobre ${typography.backgroundColor}, look ${variationStyle.colorMood}.`,
+          },
+          {
+            id: 'B',
+            concept: 'curiosidad',
+            text: 'EL SECRETO',
+            prompt: `Miniatura YouTube B (Curiosidad visual) para "${ctx.job.topic}". Texto corto: "EL SECRETO" con flecha/detalle focal limpio. Tipografía ${typography.displayFont} ExtraBold, contraste >= ${typography.minThumbnailContrast}:1, cero elementos saturados.`,
+          },
+          {
+            id: 'C',
+            concept: 'resultado',
+            text: 'ANTES → HOY',
+            prompt: `Miniatura YouTube C (Antes y Después) para "${ctx.job.topic}". Split limpio izquierda/derecha, texto "ANTES → HOY" en ${typography.displayFont} ExtraBold legible a 168px en móvil.`,
+          },
+        ];
         return {
           usedFonts: [typography.displayFont, typography.bodyFont],
           displayFont: typography.displayFont,
           bodyFont: typography.bodyFont,
           primaryColor: typography.primaryColor,
           secondaryColor: typography.secondaryColor,
-          thumbnailPrompt: `Miniatura YouTube de alto contraste para "${
-            ctx.job.topic
-          }". Texto corto: "${
-            titles?.thumbnailText ?? 'GUÍA PRO'
-          }". Tipografía ${typography.displayFont} ExtraBold, paleta ${
-            typography.primaryColor
-          } y ${typography.secondaryColor} sobre fondo ${typography.backgroundColor}.`,
-          subtitleStyle: `${typography.bodyFont} Bold, sombra suave, contraste >= ${typography.minSubtitleContrast}:1`,
+          thumbnailPrompt: thumbnailVariants[0].prompt,
+          thumbnailVariants,
+          variationStyle,
+          subtitleStyle: `${typography.bodyFont} Bold (${variationStyle.subtitlePreset}), sombra suave, contraste >= ${typography.minSubtitleContrast}:1`,
           contrastChecked: true,
         };
       },
       async critique(ctx) {
         const data = ctx.output as DesignDeliverable;
         const audit = auditTypography(ctx.channel.typography, data.usedFonts);
-        const score = audit.ok ? 9.1 : 6.2;
+        const criticalFailures = [...audit.criticalFailures];
+        const actionableFeedback = [...audit.actionableFeedback];
+        if (!data.thumbnailVariants || data.thumbnailVariants.length < 3) {
+          criticalFailures.push('Faltan variantes A/B/C de miniatura.');
+          actionableFeedback.push('Genera 3 conceptos distintos (contraste, curiosidad, resultado).');
+        }
+        const ok = criticalFailures.length === 0;
         return {
-          verdict: audit.ok ? 'APPROVE' : 'REJECT',
-          score,
-          criticalFailures: audit.criticalFailures,
-          actionableFeedback: audit.actionableFeedback,
+          verdict: ok ? 'APPROVE' : 'REJECT',
+          score: ok ? 9.1 : 6.2,
+          criticalFailures,
+          actionableFeedback,
           targetRetryPhase: 'design_thumbnail',
         };
       },

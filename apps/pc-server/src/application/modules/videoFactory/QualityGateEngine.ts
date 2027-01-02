@@ -84,6 +84,11 @@ export class QualityGateEngine {
 
   private async emit(job: VideoFactoryJob): Promise<void> {
     job.updatedAt = Date.now();
+    job.totalDurationMs = Math.max(0, job.updatedAt - job.createdAt);
+    job.totalRetries = job.phases.reduce(
+      (acc, p) => acc + Math.max(0, p.iterations - 1),
+      0
+    );
     if (this.store) {
       await this.store.save(job);
     }

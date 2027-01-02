@@ -11,7 +11,10 @@ import {
   auditTypography,
   wcagContrastRatio,
 } from '../src/application/modules/videoFactory/typographyGuard.js';
-import { evaluateMediaProbe } from '../src/infrastructure/adapters/out/media/MediaAssetAuditor.js';
+import {
+  evaluateMediaProbe,
+  parseSilenceSegments,
+} from '../src/infrastructure/adapters/out/media/MediaAssetAuditor.js';
 
 describe('VideoFactory QualityGateEngine & Guards', () => {
   it('approves a full 7-phase run and retries a rejected phase with critic feedback', async () => {
@@ -212,9 +215,35 @@ describe('VideoFactory QualityGateEngine & Guards', () => {
         integratedLufs: -14.2,
         truePeakDb: -1.4,
         blackFramesCount: 0,
+        deadAirSegments: 0,
       },
       { format: 'short_vertical', targetLoudnessLufs: -14 }
     );
     assert.equal(goodShort.ok, true);
+  });
+
+  it('parses ffmpeg silencedetect segments and flags dead air', () => {
+    const sampleStderr = [
+      '[silencedetect @ 0x1] silence_start: 2.5',
+      '[silencedetect @ 0x1] silence_end: 4.1 | silence_duration: 1.6',
+      '[silencedetect @ 0x1] silence_start: 10.0',
+      '[silencedetect @ 0x1] silence_end: 10.5 | silence_duration: 0.5',
+    ].join('\n');
+    const segs = parseSilenceSegments(sampleStderr, 1.2);
+    assert.equal(segs.length, 1);
+    assert.equal(segs[0].durationSec, 1.6);
+
+    const badAudio = evaluateMediaProbe(
+      {
+        path: 'voz.mp3',
+        kind: 'audio',
+        integratedLufs: -14.0,
+        truePeakDb: -1.5,
+        deadAirSegments: segs.length,
+      },
+      { format: 'short_vertical' }
+    );
+    assert.equal(badAudio.ok, false);
+    assert.ok(badAudio.issues.some((i) => i.includes('aire muerto')));
   });
 });

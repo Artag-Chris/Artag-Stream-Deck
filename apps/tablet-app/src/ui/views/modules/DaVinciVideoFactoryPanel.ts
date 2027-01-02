@@ -32,6 +32,13 @@ interface TitlesOutputShape {
 
 interface DesignOutputShape {
   thumbnailPrompt?: string;
+  thumbnailVariants?: Array<{ id: string; concept: string; text: string; prompt: string }>;
+  variationStyle?: {
+    transitionStyle: string;
+    subtitlePreset: string;
+    hookAngle: string;
+    colorMood: string;
+  };
   displayFont?: string;
   bodyFont?: string;
 }
@@ -87,7 +94,7 @@ export function renderDaVinciVideoFactory(
             <div style="display:flex;flex-direction:column;gap:0.4rem;margin-top:0.35rem;">
               <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.35rem;font-size:0.8rem;">
                 <span><strong>Estado:</strong> ${activeJob.status === 'completed' ? '✅ 7/7 Aprobadas' : activeJob.status === 'needs_human_review' ? '⚠️ Revisión humana' : '⚙️ En curso'}</span>
-                <span style="opacity:0.7;">Canal: ${escapeHtml(activeJob.channelId)} • ${escapeHtml(activeJob.format === 'short_vertical' ? 'Short 9:16' : 'YouTube 16:9')}</span>
+                <span style="opacity:0.7;">Canal: ${escapeHtml(activeJob.channelId)} • ${escapeHtml(activeJob.format === 'short_vertical' ? 'Short 9:16' : 'YouTube 16:9')} • ${activeJob.totalDurationMs ? `${(activeJob.totalDurationMs / 1000).toFixed(1)}s` : '—'} • ${activeJob.totalRetries ?? 0} reintentos</span>
               </div>
 
               <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:0.35rem;">
@@ -136,13 +143,30 @@ export function renderDaVinciVideoFactory(
               }
 
               ${
-                designOut?.thumbnailPrompt
+                designOut?.variationStyle
+                  ? `<div style="font-size:0.72rem;opacity:0.8;padding:0.35rem 0.55rem;border-radius:8px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.22);">🎲 <strong>Variation Pool:</strong> ${escapeHtml(designOut.variationStyle.transitionStyle)} • ${escapeHtml(designOut.variationStyle.subtitlePreset)} • ${escapeHtml(designOut.variationStyle.colorMood)}</div>`
+                  : ''
+              }
+
+              ${
+                designOut?.thumbnailVariants && designOut.thumbnailVariants.length > 0
                   ? `
                     <div class="dv-edit-ops">
-                      <button type="button" class="dv-btn" id="dvCopyFactoryThumbBtn">🎨 Copiar Prompt Miniatura (${escapeHtml(designOut.displayFont || 'Brand')})</button>
+                      ${designOut.thumbnailVariants
+                        .map(
+                          (v) =>
+                            `<button type="button" class="dv-btn" data-dv-copy-thumb="${escapeAttr(v.id)}">🎨 Miniatura ${escapeHtml(v.id)} (${escapeHtml(v.concept)})</button>`
+                        )
+                        .join('')}
                     </div>
                   `
-                  : ''
+                  : designOut?.thumbnailPrompt
+                    ? `
+                      <div class="dv-edit-ops">
+                        <button type="button" class="dv-btn" id="dvCopyFactoryThumbBtn">🎨 Copiar Prompt Miniatura (${escapeHtml(designOut.displayFont || 'Brand')})</button>
+                      </div>
+                    `
+                    : ''
               }
             </div>
           `
@@ -206,6 +230,12 @@ export function renderDaVinciVideoFactory(
   };
   container.querySelector('#dvCopyFactoryThumbBtn')?.addEventListener('click', () => {
     if (designOut?.thumbnailPrompt) copy(designOut.thumbnailPrompt, 'Prompt Miniatura');
+  });
+  container.querySelectorAll<HTMLButtonElement>('[data-dv-copy-thumb]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const v = designOut?.thumbnailVariants?.find((item) => item.id === btn.dataset.dvCopyThumb);
+      if (v) copy(v.prompt, `Miniatura ${v.id}`);
+    });
   });
   container.querySelector('#dvCopyChaptersBtn')?.addEventListener('click', () => {
     if (brief) copy(brief.chaptersText, 'Capítulos YT');

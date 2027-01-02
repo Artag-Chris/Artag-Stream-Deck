@@ -26,6 +26,15 @@ describe('VideoFactoryService & LocalVideoFactoryStore', () => {
 
       assert.equal(job.status, 'completed');
       assert.equal(job.phases.every((p) => p.status === 'approved'), true);
+      assert.equal(typeof job.totalDurationMs, 'number');
+      assert.equal(job.totalRetries, 0);
+
+      const designOut = job.phases.find((p) => p.phase === 'design_thumbnail')?.output as {
+        thumbnailVariants?: Array<{ id: string }>;
+        variationStyle?: { transitionStyle: string };
+      };
+      assert.equal(designOut.thumbnailVariants?.length, 3);
+      assert.ok(designOut.variationStyle?.transitionStyle);
 
       const loaded = await service.getJob(job.id);
       assert.ok(loaded);

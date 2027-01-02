@@ -21,6 +21,43 @@ export interface RawMediaProbe {
   integratedLufs?: number;
   truePeakDb?: number;
   blackFramesCount?: number;
+  deadAirSegments?: number;
+}
+
+export interface SilenceSegment {
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+}
+
+/**
+ * Parsea la salida de `ffmpeg -af silencedetect` para detectar aire muerto.
+ */
+export function parseSilenceSegments(stderr: string, minDurationSec = 1.2): SilenceSegment[] {
+  const segments: SilenceSegment[] = [];
+  const startRegex = /silence_start:\s*(\d+(?:\.\d+)?)/g;
+  const endRegex = /silence_end:\s*(\d+(?:\.\d+)?)\s*\|\s*silence_duration:\s*(\d+(?:\.\d+)?)/g;
+
+  const starts: number[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = startRegex.exec(stderr)) !== null) {
+    starts.push(Number(m[1]));
+  }
+  let idx = 0;
+  while ((m = endRegex.exec(stderr)) !== null) {
+    const endSec = Number(m[1]);
+    const durationSec = Number(m[2]);
+    const startSec = starts[idx] ?? Math.max(0, endSec - durationSec);
+    idx += 1;
+    if (Number.isFinite(durationSec) && durationSec >= minDurationSec) {
+      segments.push({
+        startSec: Math.round(startSec * 100) / 100,
+        endSec: Math.round(endSec * 100) / 100,
+        durationSec: Math.round(durationSec * 100) / 100,
+      });
+    }
+  }
+  return segments;
 }
 
 export interface MediaAuditTargets {
@@ -118,6 +155,11 @@ export function evaluateMediaProbe(
         `Clipping/pico excesivo (${probe.truePeakDb.toFixed(1)} dBTP > -1.0 dBTP).`
       );
     }
+    if ((probe.deadAirSegments ?? 0) > 0) {
+      issues.push(
+        `Se detectaron ${probe.deadAirSegments} silencio(s) largo(s) (aire muerto >= 1.2s).`
+      );
+    }
   }
 
   return {
@@ -133,6 +175,7 @@ export function evaluateMediaProbe(
     integratedLufs: probe.integratedLufs,
     truePeakDb: probe.truePeakDb,
     blackFramesCount: probe.blackFramesCount,
+    deadAirSegments: probe.deadAirSegments,
     issues,
   };
 }
@@ -193,9 +236,70 @@ export class MediaAssetAuditor {
       const loudness = await this.measureLoudness(filePath);
       probe.integratedLufs = loudness.integratedLufs;
       probe.truePeakDb = loudness.truePeakDb;
+      const silences = await this.detectSilences(filePath);
+      probe.deadAirSegments = silences.length;
     }
 
     return probe;
+  }
+
+  async detectSilences(
+    filePath: string,
+    noiseDb = -35,
+    minDurationSec = 1.2
+  ): Promise<SilenceSegment[]> {
+    try {
+      const { stderr } = await execFileAsync(
+        this.ffmpegBin,
+        [
+          '-i',
+          filePath,
+          '-af',
+          `silencedetect=noise=${noiseDb}dB:d=${minDurationSec}`,
+          '-f',
+          'null',
+          '-',
+        ],
+        { timeout: 30000 }
+      );
+      return parseSilenceSegments(stderr, minDurationSec);
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Genera una hoja de contacto (grilla de frames) para que un agente crítico con visión
+   * audite composición, tipografía y posibles artefactos en una sola imagen.
+   */
+  async extractContactSheet(
+    videoPath: string,
+    outputImagePath: string,
+    options?: { cols?: number; rows?: number; intervalSec?: number; tileWidth?: number }
+  ): Promise<boolean> {
+    const cols = Math.max(1, options?.cols ?? 3);
+    const rows = Math.max(1, options?.rows ?? 2);
+    const intervalSec = Math.max(1, options?.intervalSec ?? 3);
+    const tileWidth = Math.max(160, options?.tileWidth ?? 480);
+    try {
+      await execFileAsync(
+        this.ffmpegBin,
+        [
+          '-y',
+          '-i',
+          videoPath,
+          '-vf',
+          `fps=1/${intervalSec},scale=${tileWidth}:-1,tile=${cols}x${rows}`,
+          '-frames:v',
+          '1',
+          outputImagePath,
+        ],
+        { timeout: 30000 }
+      );
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private async measureLoudness(
