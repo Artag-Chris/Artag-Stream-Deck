@@ -202,6 +202,57 @@ export const FRIENDLY_DEFAULT_VOICES: readonly VoiceProfile[] = [
   },
 ];
 
+export type EditTransitionType =
+  | 'cut'
+  | 'cross_dissolve'
+  | 'zoom_cut'
+  | 'whip_pan'
+  | 'j_cut'
+  | 'fade_black';
+
+export type EditZoomTarget =
+  | 'center'
+  | 'top_left'
+  | 'top_right'
+  | 'bottom_left'
+  | 'bottom_right'
+  | 'top_center';
+
+export interface EditZoomKeyframe {
+  atSec: number;
+  target: EditZoomTarget;
+  scale: number;
+  note?: string;
+}
+
+export interface EditPlanSegment {
+  id: string;
+  actNumber: number;
+  actTitle: string;
+  inSec: number;
+  outSec: number;
+  speed: number;
+  muteSourceAudio: boolean;
+  storyNote: string;
+  overlayText?: string;
+  transitionOut: EditTransitionType;
+  zooms?: EditZoomKeyframe[];
+}
+
+export interface EditPlan {
+  id: string;
+  title: string;
+  sourcePath: string;
+  format: VideoFactoryFormat;
+  fps: number;
+  width: number;
+  height: number;
+  sourceDurationSec: number;
+  segments: EditPlanSegment[];
+  createdAt: number;
+  updatedAt: number;
+}
+
 export const DEFAULT_CHANNEL_PROFILES: readonly ChannelProfile[] = [
   {
     id: 'artag-test-es',
