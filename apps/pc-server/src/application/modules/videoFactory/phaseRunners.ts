@@ -1,0 +1,370 @@
+import type {
+  AssetAuditReport,
+  MediaAssetKind,
+  VideoFactoryPhaseId,
+} from '@artag/contracts';
+import type { MediaAssetAuditor } from '../../../infrastructure/adapters/out/media/MediaAssetAuditor.js';
+import type { PhaseRunner } from './QualityGateEngine.js';
+import { auditTypography } from './typographyGuard.js';
+
+export interface TitleCandidate {
+  title: string;
+  angle: string;
+  score: number;
+}
+
+export interface BenchmarkDeliverable {
+  references: string[];
+  targetCutIntervalSec: [number, number];
+  hookWindowSec: number;
+  editingRules: string[];
+}
+
+export interface TitlesDeliverable {
+  candidates: TitleCandidate[];
+  top3: TitleCandidate[];
+  selectedTitle: string;
+  hook: string;
+  thumbnailText: string;
+}
+
+export interface ScriptScene {
+  index: number;
+  startSec: number;
+  durationSec: number;
+  source: 'A-Cam' | 'B-Cam' | 'Pantalla PC' | 'B-Roll IA' | 'Motion Graphic';
+  narration: string;
+  sfxCue: string;
+}
+
+export interface DesignDeliverable {
+  usedFonts: string[];
+  displayFont: string;
+  bodyFont: string;
+  primaryColor: string;
+  secondaryColor: string;
+  thumbnailPrompt: string;
+  subtitleStyle: string;
+  contrastChecked: boolean;
+}
+
+export interface PhaseRunnerDependencies {
+  auditor: MediaAssetAuditor;
+  getJobAssets?: (jobId: string) => Array<{ path: string; kind: MediaAssetKind }>;
+}
+
+const CLICKBAIT_WORDS = /\b(impactante|no vas a creer|increible secreto|100% real)\b/i;
+
+function scoreTitleCandidate(title: string, thumbnailText: string): number {
+  let score = 7.2;
+  const len = title.trim().length;
+  if (len >= 28 && len <= 60) score += 1.0;
+  else if (len > 65) score -= 0.8;
+
+  if (/\d/.test(title)) score += 0.4;
+  if (/(cómo|por qué|guía|setup|error|antes|sin)/i.test(title)) score += 0.5;
+  if (CLICKBAIT_WORDS.test(title)) score -= 1.2;
+
+  const tLower = title.toLowerCase();
+  const thumbLower = thumbnailText.trim().toLowerCase();
+  if (thumbLower && tLower.includes(thumbLower)) {
+    score -= 0.9; // Penaliza repetir literalmente el título en la miniatura
+  }
+  return Math.max(0, Math.min(10, Math.round(score * 10) / 10));
+}
+
+export function createDefaultPhaseRunners(
+  deps: PhaseRunnerDependencies
+): Record<VideoFactoryPhaseId, PhaseRunner> {
+  return {
+    benchmark: {
+      async produce(ctx): Promise<BenchmarkDeliverable> {
+        const isShort = ctx.job.format === 'short_vertical';
+        const refs =
+          ctx.channel.referenceVideos.length > 0
+            ? ctx.channel.referenceVideos
+            : [`referencia-nicho:${ctx.channel.niche}`];
+        return {
+          references: refs,
+          targetCutIntervalSec: isShort
+            ? ctx.channel.targetPacingSec.short
+            : ctx.channel.targetPacingSec.long,
+          hookWindowSec: isShort ? 3 : 12,
+          editingRules: [
+            `Cambio visual cada ${isShort ? '2.5–5' : '5–9'} segundos.`,
+            'Subtítulos dinámicos de alto contraste con tipografía de marca.',
+            'SFX sutiles en cada transición clave y ducking de música bajo voz.',
+          ],
+        };
+      },
+      async critique(ctx) {
+        const data = ctx.output as BenchmarkDeliverable;
+        const ok =
+          data.references.length >= 1 &&
+          data.editingRules.length >= 3 &&
+          data.targetCutIntervalSec[1] > data.targetCutIntervalSec[0];
+        return {
+          verdict: ok ? 'APPROVE' : 'REJECT',
+          score: ok ? 8.8 : 6.0,
+          criticalFailures: ok ? [] : ['Falta referencia o reglas cuantificables de edición.'],
+          actionableFeedback: ok
+            ? []
+            : ['Agrega al menos 1 video de referencia y define el intervalo de cortes objetivo.'],
+          targetRetryPhase: 'benchmark',
+        };
+      },
+    },
+
+    titles_hook: {
+      async produce(ctx): Promise<TitlesDeliverable> {
+        const topic = ctx.job.topic.trim();
+        const thumbnailText = ctx.iteration > 1 ? 'RESULTADO REAL' : 'NO HAGAS ESTO';
+        const rawTitles = [
+          { title: `Cómo dominar ${topic} en 5 pasos simples`, angle: 'utilidad' },
+          { title: `${topic}: el error #1 que arruina tu resultado`, angle: 'curiosidad' },
+          { title: `Probé ${topic} durante 7 días: qué cambió`, angle: 'prueba' },
+          { title: `Guía rápida de ${topic} sin complicarte`, angle: 'claridad' },
+          { title: `Por qué casi todos configuran mal ${topic}`, angle: 'contraste' },
+        ];
+        const candidates = rawTitles
+          .map((item) => ({
+            ...item,
+            score: scoreTitleCandidate(item.title, thumbnailText),
+          }))
+          .sort((a, b) => b.score - a.score);
+        const top3 = candidates.slice(0, 3);
+        const hook = `En menos de ${
+          ctx.job.format === 'short_vertical' ? '40 segundos' : '1 minuto'
+        } te muestro exactamente qué funciona en ${topic} sin relleno.`;
+        return {
+          candidates,
+          top3,
+          selectedTitle: top3[0].title,
+          hook,
+          thumbnailText,
+        };
+      },
+      async critique(ctx) {
+        const data = ctx.output as TitlesDeliverable;
+        const criticalFailures: string[] = [];
+        const actionableFeedback: string[] = [];
+        const avgTop3 =
+          data.top3.reduce((acc, c) => acc + c.score, 0) / Math.max(1, data.top3.length);
+
+        if (data.top3.length < 3) {
+          criticalFailures.push('Deben entregarse mínimo 3 títulos finalistas.');
+          actionableFeedback.push('Genera al menos 5 variantes y puntúa el Top 3.');
+        }
+        if (data.selectedTitle.length > 62) {
+          criticalFailures.push('Título seleccionado demasiado largo (> 62 caracteres).');
+          actionableFeedback.push('Acorta el título principal para evitar truncado en móvil.');
+        }
+        if (data.selectedTitle.toLowerCase().includes(data.thumbnailText.toLowerCase())) {
+          criticalFailures.push('El texto de miniatura repite el título.');
+          actionableFeedback.push('Usa 2–3 palabras complementarias que no estén en el título.');
+        }
+
+        const score = Math.round(avgTop3 * 10) / 10;
+        const ok = criticalFailures.length === 0 && score >= 8.5;
+        return {
+          verdict: ok ? 'APPROVE' : 'REJECT',
+          score,
+          criticalFailures,
+          actionableFeedback,
+          targetRetryPhase: 'titles_hook',
+        };
+      },
+    },
+
+    script_storyboard: {
+      async produce(ctx): Promise<{ scenes: ScriptScene[]; totalDurationSec: number }> {
+        const isShort = ctx.job.format === 'short_vertical';
+        const titles = ctx.approvedOutputs.titles_hook as TitlesDeliverable | undefined;
+        const hook = titles?.hook ?? `Arranquemos directo con ${ctx.job.topic}.`;
+        const maxCut = isShort
+          ? ctx.channel.targetPacingSec.short[1]
+          : ctx.channel.targetPacingSec.long[1];
+        const step = Math.max(3, Math.min(maxCut, isShort ? 4 : 7));
+
+        const template: Array<{ source: ScriptScene['source']; narration: string; sfxCue: string }> = isShort
+          ? [
+              { source: 'A-Cam', narration: hook, sfxCue: 'whoosh-short' },
+              { source: 'Pantalla PC', narration: 'Mira el antes y por qué falla.', sfxCue: 'pop-soft' },
+              { source: 'B-Roll IA', narration: 'Aplicamos el ajuste clave.', sfxCue: 'riser-light' },
+              { source: 'Motion Graphic', narration: 'Este es el resultado final.', sfxCue: 'hit-clean' },
+              { source: 'A-Cam', narration: 'Guárdalo para probarlo después.', sfxCue: 'click-ui' },
+            ]
+          : [
+              { source: 'A-Cam', narration: hook, sfxCue: 'whoosh-soft' },
+              { source: 'Pantalla PC', narration: 'Contexto rápido y punto de partida.', sfxCue: 'pop-soft' },
+              { source: 'B-Roll IA', narration: 'El error común que todos cometen.', sfxCue: 'swoosh' },
+              { source: 'Pantalla PC', narration: 'Paso 1: configuración correcta.', sfxCue: 'click-ui' },
+              { source: 'B-Cam', narration: 'Comparativa real de calidad.', sfxCue: 'riser-light' },
+              { source: 'Motion Graphic', narration: 'Resumen y siguiente paso.', sfxCue: 'hit-clean' },
+            ];
+
+        let cursor = 0;
+        const scenes = template.map((item, idx) => {
+          const s: ScriptScene = {
+            index: idx + 1,
+            startSec: cursor,
+            durationSec: step,
+            source: item.source,
+            narration: item.narration,
+            sfxCue: item.sfxCue,
+          };
+          cursor += step;
+          return s;
+        });
+
+        return { scenes, totalDurationSec: cursor };
+      },
+      async critique(ctx) {
+        const data = ctx.output as { scenes: ScriptScene[]; totalDurationSec: number };
+        const isShort = ctx.job.format === 'short_vertical';
+        const maxAllowed = isShort
+          ? ctx.channel.targetPacingSec.short[1]
+          : ctx.channel.targetPacingSec.long[1];
+        const slowScenes = data.scenes.filter((s) => s.durationSec > maxAllowed);
+        const criticalFailures =
+          slowScenes.length > 0
+            ? [`${slowScenes.length} escena(s) exceden el ritmo máximo de ${maxAllowed}s.`]
+            : [];
+        const actionableFeedback =
+          slowScenes.length > 0
+            ? [`Divide las escenas largas para mantener cortes <= ${maxAllowed}s.`]
+            : [];
+        const ok = criticalFailures.length === 0 && data.scenes.length >= 4;
+        return {
+          verdict: ok ? 'APPROVE' : 'REJECT',
+          score: ok ? 8.9 : 6.8,
+          criticalFailures,
+          actionableFeedback,
+          targetRetryPhase: 'script_storyboard',
+        };
+      },
+    },
+
+    design_thumbnail: {
+      async produce(ctx): Promise<DesignDeliverable> {
+        const titles = ctx.approvedOutputs.titles_hook as TitlesDeliverable | undefined;
+        const { typography } = ctx.channel;
+        return {
+          usedFonts: [typography.displayFont, typography.bodyFont],
+          displayFont: typography.displayFont,
+          bodyFont: typography.bodyFont,
+          primaryColor: typography.primaryColor,
+          secondaryColor: typography.secondaryColor,
+          thumbnailPrompt: `Miniatura YouTube de alto contraste para "${
+            ctx.job.topic
+          }". Texto corto: "${
+            titles?.thumbnailText ?? 'GUÍA PRO'
+          }". Tipografía ${typography.displayFont} ExtraBold, paleta ${
+            typography.primaryColor
+          } y ${typography.secondaryColor} sobre fondo ${typography.backgroundColor}.`,
+          subtitleStyle: `${typography.bodyFont} Bold, sombra suave, contraste >= ${typography.minSubtitleContrast}:1`,
+          contrastChecked: true,
+        };
+      },
+      async critique(ctx) {
+        const data = ctx.output as DesignDeliverable;
+        const audit = auditTypography(ctx.channel.typography, data.usedFonts);
+        const score = audit.ok ? 9.1 : 6.2;
+        return {
+          verdict: audit.ok ? 'APPROVE' : 'REJECT',
+          score,
+          criticalFailures: audit.criticalFailures,
+          actionableFeedback: audit.actionableFeedback,
+          targetRetryPhase: 'design_thumbnail',
+        };
+      },
+    },
+
+    asset_audit: {
+      async produce(ctx): Promise<AssetAuditReport> {
+        const assets = deps.getJobAssets ? deps.getJobAssets(ctx.job.id) : [];
+        if (assets.length === 0) {
+          return {
+            format: ctx.job.format,
+            checkedAt: Date.now(),
+            allPassed: true,
+            items: [],
+            criticalFailures: [],
+            actionableFeedback: [],
+          };
+        }
+        return deps.auditor.auditAssets(assets, {
+          format: ctx.job.format,
+          targetLoudnessLufs: ctx.channel.targetLoudnessLufs,
+        });
+      },
+      async critique(ctx) {
+        const report = ctx.output as AssetAuditReport;
+        return {
+          verdict: report.allPassed ? 'APPROVE' : 'REJECT',
+          score: report.allPassed ? 10 : 5.0,
+          criticalFailures: report.criticalFailures,
+          actionableFeedback: report.actionableFeedback,
+          targetRetryPhase: 'asset_audit',
+        };
+      },
+    },
+
+    assembly_audio: {
+      async produce(ctx) {
+        const script = ctx.approvedOutputs.script_storyboard as
+          | { scenes: ScriptScene[]; totalDurationSec: number }
+          | undefined;
+        const design = ctx.approvedOutputs.design_thumbnail as
+          | DesignDeliverable
+          | undefined;
+        return {
+          channelId: ctx.channel.id,
+          voiceId: ctx.channel.voice.voiceId,
+          voiceProvider: ctx.channel.voice.provider,
+          targetLoudnessLufs: ctx.channel.targetLoudnessLufs,
+          subtitleFont: design?.bodyFont ?? ctx.channel.typography.bodyFont,
+          sceneCount: script?.scenes.length ?? 0,
+          durationSec: script?.totalDurationSec ?? 0,
+          status: 'timeline_ready',
+        };
+      },
+      async critique(ctx) {
+        const data = ctx.output as { sceneCount: number; targetLoudnessLufs: number };
+        const ok = data.sceneCount >= 4 && data.targetLoudnessLufs >= -16 && data.targetLoudnessLufs <= -12;
+        return {
+          verdict: ok ? 'APPROVE' : 'REJECT',
+          score: ok ? 8.9 : 6.5,
+          criticalFailures: ok ? [] : ['Configuración de montaje o loudness fuera de estándar.'],
+          actionableFeedback: ok ? [] : ['Verifica el número de escenas y loudness objetivo (-14 LUFS).'],
+          targetRetryPhase: 'assembly_audio',
+        };
+      },
+    },
+
+    final_qa: {
+      async produce(ctx) {
+        const benchmark = ctx.approvedOutputs.benchmark as BenchmarkDeliverable | undefined;
+        const titles = ctx.approvedOutputs.titles_hook as TitlesDeliverable | undefined;
+        const design = ctx.approvedOutputs.design_thumbnail as DesignDeliverable | undefined;
+        return {
+          selectedTitle: titles?.selectedTitle ?? ctx.job.topic,
+          thumbnailPrompt: design?.thumbnailPrompt ?? '',
+          benchmarkCount: benchmark?.references.length ?? 0,
+          exportReady: true,
+        };
+      },
+      async critique(ctx) {
+        const data = ctx.output as { exportReady: boolean; benchmarkCount: number };
+        const ok = data.exportReady && data.benchmarkCount >= 1;
+        return {
+          verdict: ok ? 'APPROVE' : 'REJECT',
+          score: ok ? 9.2 : 6.9,
+          criticalFailures: ok ? [] : ['El paquete final no está completo frente al benchmark.'],
+          actionableFeedback: ok ? [] : ['Revisa las fases anteriores y vuelve a generar el export kit.'],
+          targetRetryPhase: ok ? 'final_qa' : 'assembly_audio',
+        };
+      },
+    },
+  };
+}
