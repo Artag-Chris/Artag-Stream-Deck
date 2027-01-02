@@ -51,6 +51,26 @@ export interface VariationStyle {
   colorMood: string;
 }
 
+export interface StoryAct {
+  number: number;
+  name: string;
+  purpose: 'hook_conflict' | 'context_escalation' | 'climax' | 'payoff';
+  sceneIndices: number[];
+}
+
+export interface StoryArc {
+  conflict: string;
+  stakes: string;
+  curiosityQuestion: string;
+  acts: StoryAct[];
+}
+
+export interface ScriptDeliverable {
+  storyArc: StoryArc;
+  scenes: ScriptScene[];
+  totalDurationSec: number;
+}
+
 export interface DesignDeliverable {
   usedFonts: string[];
   displayFont: string;
@@ -218,7 +238,7 @@ export function createDefaultPhaseRunners(
     },
 
     script_storyboard: {
-      async produce(ctx): Promise<{ scenes: ScriptScene[]; totalDurationSec: number }> {
+      async produce(ctx): Promise<ScriptDeliverable> {
         const isShort = ctx.job.format === 'short_vertical';
         const titles = ctx.approvedOutputs.titles_hook as TitlesDeliverable | undefined;
         const hook = titles?.hook ?? `Arranquemos directo con ${ctx.job.topic}.`;
@@ -258,27 +278,46 @@ export function createDefaultPhaseRunners(
           return s;
         });
 
-        return { scenes, totalDurationSec: cursor };
+        const storyArc: StoryArc = {
+          conflict: `Resolver el reto principal de ${ctx.job.topic} sin perder calidad.`,
+          stakes: 'Si se hace mal se pierde retención o tiempo de producción.',
+          curiosityQuestion: `¿Realmente se nota la diferencia al aplicar este ajuste en ${ctx.job.topic}?`,
+          acts: [
+            { number: 1, name: 'Gancho y Conflicto', purpose: 'hook_conflict', sceneIndices: [1] },
+            { number: 2, name: 'Contexto y Escalada', purpose: 'context_escalation', sceneIndices: [2, 3] },
+            { number: 3, name: 'Clímax', purpose: 'climax', sceneIndices: [4] },
+            {
+              number: 4,
+              name: 'Payoff y Cierre',
+              purpose: 'payoff',
+              sceneIndices: scenes.slice(4).map((s) => s.index),
+            },
+          ],
+        };
+
+        return { storyArc, scenes, totalDurationSec: cursor };
       },
       async critique(ctx) {
-        const data = ctx.output as { scenes: ScriptScene[]; totalDurationSec: number };
+        const data = ctx.output as ScriptDeliverable;
         const isShort = ctx.job.format === 'short_vertical';
         const maxAllowed = isShort
           ? ctx.channel.targetPacingSec.short[1]
           : ctx.channel.targetPacingSec.long[1];
         const slowScenes = data.scenes.filter((s) => s.durationSec > maxAllowed);
-        const criticalFailures =
-          slowScenes.length > 0
-            ? [`${slowScenes.length} escena(s) exceden el ritmo máximo de ${maxAllowed}s.`]
-            : [];
-        const actionableFeedback =
-          slowScenes.length > 0
-            ? [`Divide las escenas largas para mantener cortes <= ${maxAllowed}s.`]
-            : [];
+        const criticalFailures: string[] = [];
+        const actionableFeedback: string[] = [];
+        if (slowScenes.length > 0) {
+          criticalFailures.push(`${slowScenes.length} escena(s) exceden el ritmo máximo de ${maxAllowed}s.`);
+          actionableFeedback.push(`Divide las escenas largas para mantener cortes <= ${maxAllowed}s.`);
+        }
+        if (!data.storyArc?.conflict?.trim() || !data.storyArc.acts || data.storyArc.acts.length < 3) {
+          criticalFailures.push('Falta estructura narrativa por actos o conflicto claro (ACT_STRUCTURE_REQUIRED).');
+          actionableFeedback.push('Define conflicto, stakes y al menos 3–4 actos antes de editar.');
+        }
         const ok = criticalFailures.length === 0 && data.scenes.length >= 4;
         return {
           verdict: ok ? 'APPROVE' : 'REJECT',
-          score: ok ? 8.9 : 6.8,
+          score: ok ? 9.0 : 6.5,
           criticalFailures,
           actionableFeedback,
           targetRetryPhase: 'script_storyboard',
@@ -377,9 +416,7 @@ export function createDefaultPhaseRunners(
 
     assembly_audio: {
       async produce(ctx) {
-        const script = ctx.approvedOutputs.script_storyboard as
-          | { scenes: ScriptScene[]; totalDurationSec: number }
-          | undefined;
+        const script = ctx.approvedOutputs.script_storyboard as ScriptDeliverable | undefined;
         const design = ctx.approvedOutputs.design_thumbnail as
           | DesignDeliverable
           | undefined;
@@ -390,18 +427,42 @@ export function createDefaultPhaseRunners(
           targetLoudnessLufs: ctx.channel.targetLoudnessLufs,
           subtitleFont: design?.bodyFont ?? ctx.channel.typography.bodyFont,
           sceneCount: script?.scenes.length ?? 0,
+          actCount: script?.storyArc?.acts.length ?? 0,
           durationSec: script?.totalDurationSec ?? 0,
+          maxAudioTempo: 1.0,
+          muteSpeedRampSourceAudio: true,
           status: 'timeline_ready',
         };
       },
       async critique(ctx) {
-        const data = ctx.output as { sceneCount: number; targetLoudnessLufs: number };
-        const ok = data.sceneCount >= 4 && data.targetLoudnessLufs >= -16 && data.targetLoudnessLufs <= -12;
+        const data = ctx.output as {
+          sceneCount: number;
+          targetLoudnessLufs: number;
+          maxAudioTempo?: number;
+          muteSpeedRampSourceAudio?: boolean;
+        };
+        const criticalFailures: string[] = [];
+        const actionableFeedback: string[] = [];
+        if (data.sceneCount < 4) {
+          criticalFailures.push('Faltan escenas para el montaje.');
+          actionableFeedback.push('Completa el guion antes de ensamblar.');
+        }
+        if (data.targetLoudnessLufs < -16 || data.targetLoudnessLufs > -12) {
+          criticalFailures.push('Loudness objetivo fuera del estándar (-14 ± 2 LUFS).');
+          actionableFeedback.push('Ajusta el loudness objetivo a -14 LUFS.');
+        }
+        if ((data.maxAudioTempo ?? 1.0) > 1.25) {
+          criticalFailures.push('Audio acelerado detectado (NO_SPED_UP_AUDIO).');
+          actionableFeedback.push(
+            'Silencia el audio original de los clips en cámara rápida y usa ambiente/música a velocidad 1.0x.'
+          );
+        }
+        const ok = criticalFailures.length === 0;
         return {
           verdict: ok ? 'APPROVE' : 'REJECT',
-          score: ok ? 8.9 : 6.5,
-          criticalFailures: ok ? [] : ['Configuración de montaje o loudness fuera de estándar.'],
-          actionableFeedback: ok ? [] : ['Verifica el número de escenas y loudness objetivo (-14 LUFS).'],
+          score: ok ? 9.1 : 6.0,
+          criticalFailures,
+          actionableFeedback,
           targetRetryPhase: 'assembly_audio',
         };
       },
